@@ -1,12 +1,6 @@
 TODO
 ====
 
-The history lines look different from recently added lines. I don't want this. I want them to look the same. E.g.
-[21:56] <allan> heyman
-vs
-<allan> super
-There should always be timestamps on recently written lines. All chat lines should look similar.
-
 There should be a settings page (take inspiration from the config settings page in the ../filesremote/ project), and it should have an option to hide noisy messages like
 [22:06] <HistServ> allan quit (connection closed)
 [22:07] <HistServ> allan joined the channel
@@ -26,6 +20,12 @@ We probably need a simple help dialog that lists the builtin slash commands.
 
 DONE
 ====
+The history lines look different from recently added lines. I don't want this. I want them to look the same. E.g.
+[21:56] <allan> heyman
+vs
+<allan> super
+There should always be timestamps on recently written lines. All chat lines should look similar.
+
 In the add server dialog, the "Use TLS" and "Verify TLS" checkboxes are misaligned. Also, probably verify should be grayed out if use is off. Also, is this bad UX in your opionion actually? Should it be negative and be called something like "Ignore certificate errors" instead?
 
 It should be possible to edit a server. So that is, to arrive back at the same dialog as when adding, but for editing.

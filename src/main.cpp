@@ -722,7 +722,7 @@ private:
     }
 
     wxString FormatChatLine(const IrcMessage &message, const std::string &nick, const std::string &text) {
-        wxString timestamp;
+        wxString timestamp = wxDateTime::Now().ToUTC().Format("[%H:%M] ");
         auto time = message.tags.find("time");
         if (time != message.tags.end() && time->second.size() >= 16) {
             timestamp = "[" + wxString::FromUTF8(time->second.substr(11, 5)) + "] ";
