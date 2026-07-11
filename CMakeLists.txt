@@ -102,6 +102,7 @@ target_include_directories(ircprotocol PUBLIC src)
 add_executable(ircclient
     src/main.cpp
     src/serverdialog.cpp
+    src/settingspage.cpp
     src/licenses.cpp
 )
 

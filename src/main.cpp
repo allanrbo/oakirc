@@ -1,5 +1,6 @@
 #include <wx/aboutdlg.h>
 #include <wx/fileconf.h>
+#include <wx/preferences.h>
 #include <wx/secretstore.h>
 #include <wx/socket.h>
 #include <wx/timer.h>
@@ -27,6 +28,7 @@
 #include "ircmessage.h"
 #include "licenses.h"
 #include "serverdialog.h"
+#include "settingspage.h"
 
 namespace {
 enum
@@ -160,6 +162,8 @@ private:
         server_menu->Append(ID_DisconnectServer, "Disconnec&t");
         server_menu->Append(ID_DeleteServer, "&Delete Server...");
         server_menu->AppendSeparator();
+        server_menu->Append(wxID_PREFERENCES);
+        server_menu->AppendSeparator();
         server_menu->Append(wxID_EXIT, "E&xit\tCtrl-Q");
         menu_bar->Append(server_menu, "&Server");
 
@@ -174,6 +178,7 @@ private:
         this->Bind(wxEVT_MENU, &MainFrame::OnConnectServer, this, ID_ConnectServer);
         this->Bind(wxEVT_MENU, &MainFrame::OnDisconnectServer, this, ID_DisconnectServer);
         this->Bind(wxEVT_MENU, &MainFrame::OnDeleteServer, this, ID_DeleteServer);
+        this->Bind(wxEVT_MENU, &MainFrame::OnSettings, this, wxID_PREFERENCES);
         this->Bind(wxEVT_MENU, &MainFrame::OnExit, this, wxID_EXIT);
         this->Bind(wxEVT_MENU, &MainFrame::OnShowLicenses, this, ID_ShowLicenses);
         this->Bind(wxEVT_MENU, &MainFrame::OnAbout, this, wxID_ABOUT);
@@ -834,6 +839,12 @@ private:
         }
 
         if (message.command == "PRIVMSG" && message.params.size() >= 2) {
+            if (this->config_->ReadBool("/hide_histserv_events", false) &&
+                    IrcEquals(message.Nick(), "HistServ") &&
+                    (message.params[1].find(" joined the channel") != std::string::npos ||
+                            message.params[1].find(" quit (") != std::string::npos)) {
+                return;
+            }
             auto target = message.params[0];
             if (IrcEquals(target, server.config.nickname)) {
                 target = message.Nick();
@@ -1152,6 +1163,12 @@ private:
                 this->ContinueTlsHandshake(*server);
             }
         }
+    }
+
+    void OnSettings(wxCommandEvent &event) {
+        auto *editor = new wxPreferencesEditor;
+        editor->AddPage(new SettingsPage(this->config_));
+        editor->Show(this);
     }
 
     void OnExit(wxCommandEvent &event) {
