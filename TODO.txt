@@ -1,7 +1,5 @@
 TODO
 ====
-When we are disconnected from a server, I still want to see the channels list.
-
 Implement TLS.
 
 I think Ergo and/or ircv3 has an auth mechanism too? Implement that.
@@ -25,3 +23,5 @@ Pressing arrow up in the input field moves the cursor up to the output field. Th
 Pressing the arrow keys in the server tree only works for up arrow. And actually kind of seems to get stuck when going from channel to server level.
 
 Rather than the Add Server window have a "Connect on startup", let's just always save state by default of which servers we are connected to, which channels, and whether we are desired connected or not.
+
+When we are disconnected from a server, I still want to see the channels list.

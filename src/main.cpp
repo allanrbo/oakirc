@@ -216,6 +216,7 @@ private:
                         path + "/channels/" + std::to_string(channel), "").ToStdString(wxMBConvUTF8());
                 if (!name.empty()) {
                     saved_server->config.channels.push_back(name);
+                    this->EnsureBuffer(*saved_server, name);
                 }
             }
         }
