@@ -39,12 +39,18 @@ ServerDialog::ServerDialog(wxWindow *parent, const ServerConfig &server, bool ed
     fields->Add(this->password_, 1, wxEXPAND);
     sizer->Add(fields, 0, wxEXPAND | wxALL, 12);
 
+    auto *tls_options = new wxBoxSizer(wxVERTICAL);
     this->tls_ = new wxCheckBox(this, wxID_ANY, "Use TLS");
     this->tls_->SetValue(server.tls);
-    sizer->Add(this->tls_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 6);
+    tls_options->Add(this->tls_, 0, wxBOTTOM, 6);
     this->verify_tls_ = new wxCheckBox(this, wxID_ANY, "Verify TLS certificate");
     this->verify_tls_->SetValue(server.verify_tls);
-    sizer->Add(this->verify_tls_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
+    this->verify_tls_->Enable(server.tls);
+    tls_options->Add(this->verify_tls_);
+    sizer->Add(tls_options, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
+    this->tls_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &event) {
+        this->verify_tls_->Enable(this->tls_->GetValue());
+    });
 
     auto *buttons = this->CreateSeparatedButtonSizer(wxOK | wxCANCEL);
     sizer->Add(buttons, 0, wxEXPAND | wxALL, 12);

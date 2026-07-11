@@ -1,8 +1,6 @@
 TODO
 ====
 
-In the add server dialog, the "Use TLS" and "Verify TLS" checkboxes are misaligned. Also, probably verify should be grayed out if use is off. Also, is this bad UX in your opionion actually? Should it be negative and be called something like "Ignore certificate errors" instead?
-
 The history lines look different from recently added lines. I don't want this. I want them to look the same. E.g.
 [21:56] <allan> heyman
 vs
@@ -28,6 +26,8 @@ We probably need a simple help dialog that lists the builtin slash commands.
 
 DONE
 ====
+In the add server dialog, the "Use TLS" and "Verify TLS" checkboxes are misaligned. Also, probably verify should be grayed out if use is off. Also, is this bad UX in your opionion actually? Should it be negative and be called something like "Ignore certificate errors" instead?
+
 It should be possible to edit a server. So that is, to arrive back at the same dialog as when adding, but for editing.
 
 I think Ergo and/or ircv3 has an auth mechanism too? Implement that.
