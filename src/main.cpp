@@ -1,6 +1,7 @@
 #include <wx/aboutdlg.h>
 #include <wx/fileconf.h>
 #include <wx/socket.h>
+#include <wx/timer.h>
 #include <wx/treectrl.h>
 #include <wx/wx.h>
 
@@ -56,6 +57,9 @@ struct Server {
     std::set<std::string> offered_capabilities;
     std::set<std::string> enabled_capabilities;
     bool cap_ended = false;
+    bool desired_connected = false;
+    int reconnect_attempt = 0;
+    std::unique_ptr<wxTimer> reconnect_timer;
 };
 
 class BufferTreeData : public wxTreeItemData {
@@ -249,6 +253,10 @@ private:
         server->config = config;
         server->saved = saved;
         auto result = server.get();
+        result->reconnect_timer = std::make_unique<wxTimer>();
+        result->reconnect_timer->Bind(wxEVT_TIMER, [this, result](wxTimerEvent &event) {
+            this->StartConnection(*result);
+        });
         result->tree_item = this->tree_->AppendItem(
                 this->tree_root_,
                 "[-] " + wxString::FromUTF8(config.name),
@@ -343,6 +351,12 @@ private:
     }
 
     void Connect(Server &server) {
+        server.desired_connected = true;
+        server.reconnect_timer->Stop();
+        this->StartConnection(server);
+    }
+
+    void StartConnection(Server &server) {
         if (server.state != ConnectionState::Disconnected) {
             return;
         }
@@ -350,6 +364,7 @@ private:
         wxIPV4address address;
         if (!address.Hostname(wxString::FromUTF8(server.config.host)) || !address.Service(server.config.port)) {
             this->Append(server, "", "Could not resolve " + wxString::FromUTF8(server.config.host) + ".");
+            this->ScheduleReconnect(server);
             return;
         }
 
@@ -375,6 +390,8 @@ private:
     }
 
     void Disconnect(Server &server, const wxString &reason) {
+        server.desired_connected = false;
+        server.reconnect_timer->Stop();
         if (server.socket != nullptr) {
             server.socket->Notify(false);
             server.socket->Close();
@@ -386,6 +403,20 @@ private:
         }
         server.state = ConnectionState::Disconnected;
         this->UpdateServerLabel(server);
+    }
+
+    void ScheduleReconnect(Server &server) {
+        if (!server.desired_connected || server.reconnect_timer->IsRunning()) {
+            return;
+        }
+
+        int delay = 1;
+        for (int attempt = 0; attempt < server.reconnect_attempt && delay < 30; ++attempt) {
+            delay = std::min(delay * 2, 30);
+        }
+        ++server.reconnect_attempt;
+        this->Append(server, "", "Reconnecting in " + std::to_string(delay) + " seconds...");
+        server.reconnect_timer->StartOnce(delay * 1000);
     }
 
     void Send(Server &server, const std::string &line) {
@@ -495,6 +526,8 @@ private:
         }
         if (message.command == "001") {
             server.state = ConnectionState::Connected;
+            server.reconnect_attempt = 0;
+            server.reconnect_timer->Stop();
             this->UpdateServerLabel(server);
             this->Append(server, "", "Connected as " + wxString::FromUTF8(server.config.nickname) + ".");
             for (auto &channel : server.config.channels) {
@@ -787,6 +820,7 @@ private:
             this->UpdateServerLabel(*server);
             this->Append(*server, "", "Connection closed.");
             socket->Destroy();
+            this->ScheduleReconnect(*server);
         }
     }
 
