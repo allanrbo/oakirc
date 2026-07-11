@@ -1,9 +1,9 @@
 TODO
 ====
-I think Ergo and/or ircv3 has an auth mechanism too? Implement that.
-
 DONE
 ====
+I think Ergo and/or ircv3 has an auth mechanism too? Implement that.
+
 Implement TLS.
 
 Can we make the main font monospaced?

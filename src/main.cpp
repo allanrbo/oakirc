@@ -1,11 +1,13 @@
 #include <wx/aboutdlg.h>
 #include <wx/fileconf.h>
+#include <wx/secretstore.h>
 #include <wx/socket.h>
 #include <wx/timer.h>
 #include <wx/treectrl.h>
 #include <wx/wx.h>
 
 #include <openssl/err.h>
+#include <openssl/evp.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 
@@ -57,6 +59,8 @@ struct Server {
     SSL_CTX *ssl_context = nullptr;
     SSL *ssl = nullptr;
     bool tls_ready = false;
+    wxSecretValue password;
+    bool sasl_in_progress = false;
     std::string received;
     wxString transcript;
     wxTreeItemId tree_item;
@@ -117,7 +121,7 @@ public:
         this->CallAfter([this]() {
             for (auto &server : this->servers_) {
                 if (server->desired_connected) {
-                    this->StartConnection(*server);
+                    this->Connect(*server);
                 }
             }
         });
@@ -226,6 +230,7 @@ private:
             server.host = this->config_->Read(path + "/host", "").ToStdString(wxMBConvUTF8());
             server.port = this->config_->ReadLong(path + "/port", 6697);
             server.nickname = this->config_->Read(path + "/nickname", "").ToStdString(wxMBConvUTF8());
+            server.account = this->config_->Read(path + "/account", "").ToStdString(wxMBConvUTF8());
             server.tls = this->config_->ReadBool(path + "/tls", server.port != 6667);
             if (server.name.empty() || server.host.empty() || server.nickname.empty()) {
                 continue;
@@ -260,6 +265,7 @@ private:
             this->config_->Write(path + "/host", wxString::FromUTF8(server->config.host));
             this->config_->Write(path + "/port", server->config.port);
             this->config_->Write(path + "/nickname", wxString::FromUTF8(server->config.nickname));
+            this->config_->Write(path + "/account", wxString::FromUTF8(server->config.account));
             this->config_->Write(path + "/tls", server->config.tls);
             this->config_->Write(path + "/desired_connected", server->desired_connected);
             this->config_->Write(path + "/channels/count", static_cast<long>(server->config.channels.size()));
@@ -471,11 +477,43 @@ private:
         this->ContinueTlsHandshake(server);
     }
 
+    bool GetAuthenticationPassword(Server &server) {
+        if (server.config.account.empty()) {
+            return true;
+        }
+        if (!server.config.tls) {
+            this->Append(server, "", "SASL account authentication requires TLS.");
+            return false;
+        }
+        if (server.password.GetSize() != 0) {
+            return true;
+        }
+
+        this->RequestUserAttention(wxUSER_ATTENTION_INFO);
+        wxTextEntryDialog dialog(
+                this,
+                "Password for IRC account " + wxString::FromUTF8(server.config.account),
+                "IRC Account Password",
+                wxEmptyString,
+                wxOK | wxCANCEL | wxTE_PASSWORD);
+        if (dialog.ShowModal() != wxID_OK || dialog.GetValue().empty()) {
+            return false;
+        }
+        server.password = wxSecretValue(dialog.GetValue());
+        return true;
+    }
+
     void Connect(Server &server) {
         server.desired_connected = true;
         server.reconnect_timer->Stop();
+        if (!this->GetAuthenticationPassword(server)) {
+            server.desired_connected = false;
+        }
         if (server.saved) {
             this->SaveServers();
+        }
+        if (!server.desired_connected) {
+            return;
         }
         this->StartConnection(server);
     }
@@ -508,6 +546,7 @@ private:
         server.offered_capabilities.clear();
         server.enabled_capabilities.clear();
         server.cap_ended = false;
+        server.sasl_in_progress = false;
         this->CleanupTls(server);
         this->UpdateServerLabel(server);
         this->Append(
@@ -575,6 +614,34 @@ private:
         }
     }
 
+    void EndCapabilityNegotiation(Server &server) {
+        this->Send(server, "CAP END");
+        server.cap_ended = true;
+    }
+
+    void SendSaslPlainResponse(Server &server) {
+        std::string response = server.config.account;
+        response.push_back('\0');
+        response += server.config.account;
+        response.push_back('\0');
+        response.append(static_cast<const char *>(server.password.GetData()), server.password.GetSize());
+
+        std::string encoded(4 * ((response.size() + 2) / 3), '\0');
+        EVP_EncodeBlock(
+                reinterpret_cast<unsigned char *>(encoded.data()),
+                reinterpret_cast<const unsigned char *>(response.data()),
+                response.size());
+        wxSecretValue::Wipe(response.size(), response.data());
+
+        for (size_t offset = 0; offset < encoded.size(); offset += 400) {
+            this->Send(server, "AUTHENTICATE " + encoded.substr(offset, 400));
+        }
+        if (encoded.size() % 400 == 0) {
+            this->Send(server, "AUTHENTICATE +");
+        }
+        wxSecretValue::Wipe(encoded.size(), encoded.data());
+    }
+
     void FinishCapabilityList(Server &server) {
         std::vector<std::string> requested;
         for (auto capability : {"message-tags", "server-time", "batch", "draft/chathistory"}) {
@@ -582,10 +649,16 @@ private:
                 requested.push_back(capability);
             }
         }
+        if (!server.config.account.empty()) {
+            if (server.offered_capabilities.count("sasl") == 0) {
+                this->Disconnect(server, "Server does not support SASL authentication.");
+                return;
+            }
+            requested.push_back("sasl");
+        }
 
         if (requested.empty()) {
-            this->Send(server, "CAP END");
-            server.cap_ended = true;
+            this->EndCapabilityNegotiation(server);
             return;
         }
 
@@ -625,10 +698,18 @@ private:
             while (capabilities >> capability) {
                 server.enabled_capabilities.insert(capability);
             }
+            if (server.enabled_capabilities.count("sasl") != 0 && !server.config.account.empty()) {
+                server.sasl_in_progress = true;
+                this->Send(server, "AUTHENTICATE PLAIN");
+                return;
+            }
         }
         if ((subcommand == "ACK" || subcommand == "NAK") && !server.cap_ended) {
-            this->Send(server, "CAP END");
-            server.cap_ended = true;
+            if (subcommand == "NAK" && !server.config.account.empty()) {
+                this->Disconnect(server, "Server rejected SASL authentication.");
+                return;
+            }
+            this->EndCapabilityNegotiation(server);
         }
     }
 
@@ -669,6 +750,24 @@ private:
         }
         if (message.command == "CAP") {
             this->HandleCapabilityMessage(server, message);
+            return;
+        }
+        if (message.command == "AUTHENTICATE" && server.sasl_in_progress &&
+                !message.params.empty() && message.params[0] == "+") {
+            this->SendSaslPlainResponse(server);
+            return;
+        }
+        if (message.command == "903" && server.sasl_in_progress) {
+            server.sasl_in_progress = false;
+            this->Append(server, "", "Authenticated as " + wxString::FromUTF8(server.config.account) + ".");
+            this->EndCapabilityNegotiation(server);
+            return;
+        }
+        if ((message.command == "902" || message.command == "904" || message.command == "905" ||
+                    message.command == "906" || message.command == "907") && server.sasl_in_progress) {
+            server.sasl_in_progress = false;
+            server.password = wxSecretValue();
+            this->Disconnect(server, wxString::FromUTF8(message.params.back()));
             return;
         }
         if (message.command == "001") {
@@ -867,6 +966,7 @@ private:
             return;
         }
         auto server = this->AddServer(dialog.GetServer(), true);
+        server->password = dialog.GetPassword();
         this->SaveServers();
         this->tree_->SelectItem(server->tree_item);
         this->Connect(*server);

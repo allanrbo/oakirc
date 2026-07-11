@@ -26,6 +26,12 @@ ServerDialog::ServerDialog(wxWindow *parent) : wxDialog(
     fields->Add(new wxStaticText(this, wxID_ANY, "Nickname"), 0, wxALIGN_CENTER_VERTICAL);
     this->nickname_ = new wxTextCtrl(this, wxID_ANY, wxGetUserId());
     fields->Add(this->nickname_, 1, wxEXPAND);
+    fields->Add(new wxStaticText(this, wxID_ANY, "Account"), 0, wxALIGN_CENTER_VERTICAL);
+    this->account_ = new wxTextCtrl(this, wxID_ANY);
+    fields->Add(this->account_, 1, wxEXPAND);
+    fields->Add(new wxStaticText(this, wxID_ANY, "Password"), 0, wxALIGN_CENTER_VERTICAL);
+    this->password_ = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PASSWORD);
+    fields->Add(this->password_, 1, wxEXPAND);
     sizer->Add(fields, 0, wxEXPAND | wxALL, 12);
 
     this->tls_ = new wxCheckBox(this, wxID_ANY, "Use TLS");
@@ -49,8 +55,13 @@ ServerConfig ServerDialog::GetServer() const {
     this->port_->GetValue().ToLong(&port);
     server.port = port;
     server.nickname = this->nickname_->GetValue().ToStdString(wxMBConvUTF8());
+    server.account = this->account_->GetValue().ToStdString(wxMBConvUTF8());
     server.tls = this->tls_->GetValue();
     return server;
+}
+
+wxSecretValue ServerDialog::GetPassword() const {
+    return wxSecretValue(this->password_->GetValue());
 }
 
 bool ServerDialog::TransferDataFromWindow() {
@@ -62,6 +73,15 @@ bool ServerDialog::TransferDataFromWindow() {
     }
     if (!this->port_->GetValue().ToLong(&port) || port < 1 || port > 65535) {
         wxMessageBox("Port must be between 1 and 65535.", "Invalid Server", wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    if (this->account_->GetValue().empty() != this->password_->GetValue().empty()) {
+        wxMessageBox("Account and password must both be filled in for authentication.",
+                "Invalid Server", wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    if (!this->account_->GetValue().empty() && !this->tls_->GetValue()) {
+        wxMessageBox("Account authentication requires TLS.", "Invalid Server", wxOK | wxICON_ERROR, this);
         return false;
     }
     return true;
