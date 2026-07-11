@@ -73,6 +73,19 @@ Download and run Ergo from `/tmp`:
 
 The local plaintext and TLS ports are `6667` and `6697`.
 
+Ergo keeps history in memory by default. An unregistered channel can lose that
+history when it becomes empty, and all in-memory history is lost when Ergo
+restarts. To test history across empty channels and server restarts, enable
+these values in `ircd.yaml`:
+
+    datastore:
+        sqlite:
+            enabled: true
+    history:
+        persistent:
+            enabled: true
+            unregistered-channels: true
+
 ### Cleaning build directories
 
     rm -rf build-linux build-windows build-macos
