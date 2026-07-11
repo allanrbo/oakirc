@@ -33,6 +33,7 @@ enum
 {
     ID_ShowLicenses = wxID_HIGHEST + 1,
     ID_AddServer,
+    ID_EditServer,
     ID_ConnectServer,
     ID_DisconnectServer,
     ID_DeleteServer,
@@ -154,6 +155,7 @@ private:
 
         auto *server_menu = new wxMenu;
         server_menu->Append(ID_AddServer, "&Add Server...\tCtrl-N");
+        server_menu->Append(ID_EditServer, "&Edit Server...");
         server_menu->Append(ID_ConnectServer, "&Connect");
         server_menu->Append(ID_DisconnectServer, "Disconnec&t");
         server_menu->Append(ID_DeleteServer, "&Delete Server...");
@@ -168,6 +170,7 @@ private:
 
         this->SetMenuBar(menu_bar);
         this->Bind(wxEVT_MENU, &MainFrame::OnAddServer, this, ID_AddServer);
+        this->Bind(wxEVT_MENU, &MainFrame::OnEditServer, this, ID_EditServer);
         this->Bind(wxEVT_MENU, &MainFrame::OnConnectServer, this, ID_ConnectServer);
         this->Bind(wxEVT_MENU, &MainFrame::OnDisconnectServer, this, ID_DisconnectServer);
         this->Bind(wxEVT_MENU, &MainFrame::OnDeleteServer, this, ID_DeleteServer);
@@ -984,6 +987,37 @@ private:
         }
     }
 
+    void OnEditServer(wxCommandEvent &event) {
+        auto server = this->SelectedServer();
+        if (server == nullptr || !server->saved) {
+            return;
+        }
+
+        ServerDialog dialog(this, server->config);
+        if (dialog.ShowModal() != wxID_OK) {
+            return;
+        }
+
+        bool reconnect = server->desired_connected;
+        if (server->state != ConnectionState::Disconnected) {
+            this->Disconnect(*server, "Disconnected to apply server changes.");
+        }
+        auto old_account = server->config.account;
+        server->config = dialog.GetServer();
+        auto password = dialog.GetPassword();
+        if (password.GetSize() != 0) {
+            server->password = password;
+        } else if (server->config.account != old_account) {
+            server->password = wxSecretValue();
+        }
+        server->desired_connected = reconnect;
+        this->UpdateServerLabel(*server);
+        this->SaveServers();
+        if (reconnect) {
+            this->Connect(*server);
+        }
+    }
+
     void OnDisconnectServer(wxCommandEvent &event) {
         auto server = this->SelectedServer();
         if (server != nullptr) {
@@ -1029,10 +1063,13 @@ private:
         }
 
         wxMenu menu;
+        menu.Append(ID_EditServer, "Edit Server...");
+        menu.AppendSeparator();
         menu.Append(ID_ConnectServer, "Connect");
         menu.Append(ID_DisconnectServer, "Disconnect");
         menu.AppendSeparator();
         menu.Append(ID_DeleteServer, "Delete Server...");
+        menu.Enable(ID_EditServer, server->saved);
         menu.Enable(ID_ConnectServer, server->state == ConnectionState::Disconnected);
         menu.Enable(ID_DisconnectServer, server->state != ConnectionState::Disconnected);
         this->PopupMenu(&menu);

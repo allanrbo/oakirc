@@ -1,7 +1,35 @@
 TODO
 ====
+
+In the add server dialog, the "Use TLS" and "Verify TLS" checkboxes are misaligned. Also, probably verify should be grayed out if use is off. Also, is this bad UX in your opionion actually? Should it be negative and be called something like "Ignore certificate errors" instead?
+
+The history lines look different from recently added lines. I don't want this. I want them to look the same. E.g.
+[21:56] <allan> heyman
+vs
+<allan> super
+There should always be timestamps on recently written lines. All chat lines should look similar.
+
+There should be a settings page (take inspiration from the config settings page in the ../filesremote/ project), and it should have an option to hide noisy messages like
+[22:06] <HistServ> allan quit (connection closed)
+[22:07] <HistServ> allan joined the channel
+
+Is the margin between the UI elements the default right now? If it's indeed already oS default, then leave it alone. If it's arbitrarily chosen, then please make it smaller. So, less margin between the UI elements.
+
+implement DMs. I guess just represent DM threads as channels. Does it make sense to let them be channels that begin with @ instead of #? Do what makes sense.
+
+The server console should have timestamps on its lines
+
+I think you mentioned you didn't have a way of saving passwords. I believe in ../filesremote/ I used some wxwidgets mechanism that used whatever OS key store exists. Use that.
+
+Was the /connect command silly? Or is that a thing in other IRC clients like mirc or hexchat or irssi normally? Keep it if yes. Otherwise kill it.
+
+We probably need a simple help dialog that lists the builtin slash commands.
+
+
 DONE
 ====
+It should be possible to edit a server. So that is, to arrive back at the same dialog as when adding, but for editing.
+
 I think Ergo and/or ircv3 has an auth mechanism too? Implement that.
 
 Implement TLS.

@@ -21,12 +21,16 @@ struct ServerConfig {
 class ServerDialog : public wxDialog {
 public:
     explicit ServerDialog(wxWindow *parent);
+    ServerDialog(wxWindow *parent, const ServerConfig &server);
 
     ServerConfig GetServer() const;
     wxSecretValue GetPassword() const;
     bool TransferDataFromWindow() override;
 
 private:
+    ServerDialog(wxWindow *parent, const ServerConfig &server, bool editing);
+
+    bool editing_;
     wxTextCtrl *name_;
     wxTextCtrl *host_;
     wxTextCtrl *port_;
