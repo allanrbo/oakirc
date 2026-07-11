@@ -38,6 +38,7 @@ namespace {
 enum
 {
     ID_ShowLicenses = wxID_HIGHEST + 1,
+    ID_ShowCommands,
     ID_AddServer,
     ID_EditServer,
     ID_ConnectServer,
@@ -181,6 +182,7 @@ private:
         menu_bar->Append(server_menu, "&Server");
 
         auto *help_menu = new wxMenu;
+        help_menu->Append(ID_ShowCommands, "&Commands...");
         help_menu->Append(ID_ShowLicenses, "&Licenses");
         help_menu->Append(wxID_ABOUT);
         menu_bar->Append(help_menu, "&Help");
@@ -194,6 +196,7 @@ private:
         this->Bind(wxEVT_MENU, &MainFrame::OnSettings, this, wxID_PREFERENCES);
         this->Bind(wxEVT_MENU, &MainFrame::OnExit, this, wxID_EXIT);
         this->Bind(wxEVT_MENU, &MainFrame::OnShowLicenses, this, ID_ShowLicenses);
+        this->Bind(wxEVT_MENU, &MainFrame::OnShowCommands, this, ID_ShowCommands);
         this->Bind(wxEVT_MENU, &MainFrame::OnAbout, this, wxID_ABOUT);
     }
 
@@ -1049,6 +1052,10 @@ private:
             this->Connect(*server);
             return;
         }
+        if (command == "help") {
+            this->ShowCommands();
+            return;
+        }
 
         auto server = this->SelectedServer();
         if (server == nullptr) {
@@ -1302,6 +1309,23 @@ private:
         dialog.SetSizer(sizer);
         dialog.CentreOnParent();
         dialog.ShowModal();
+    }
+
+    void ShowCommands() {
+        wxMessageDialog dialog(
+                this,
+                "/connect host[:port]  Connect to an unsaved server\n"
+                "/join #channel       Join a channel on the selected server\n"
+                "/query nickname      Open a direct message on the selected server\n"
+                "/disconnect          Disconnect the selected server\n"
+                "/help                Show this dialog",
+                "IRC Commands",
+                wxOK | wxICON_INFORMATION);
+        dialog.ShowModal();
+    }
+
+    void OnShowCommands(wxCommandEvent &event) {
+        this->ShowCommands();
     }
 
     void OnAbout(wxCommandEvent &event) {
