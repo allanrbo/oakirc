@@ -1,4 +1,5 @@
 #include <wx/aboutdlg.h>
+#include <wx/cmdline.h>
 #include <wx/fileconf.h>
 #include <wx/preferences.h>
 #include <wx/secretstore.h>
@@ -113,11 +114,6 @@ wxString CurrentTimestamp() {
     return wxDateTime::Now().ToUTC().Format("[%H:%M] ");
 }
 
-wxString PasswordKey(const ServerConfig &server) {
-    return "ircclient/" + wxString::FromUTF8(server.host) + ":" + std::to_string(server.port) + "/" +
-            wxString::FromUTF8(server.account);
-}
-
 wxString OpenSslError(const wxString &message) {
     unsigned long code = ERR_get_error();
     if (code == 0) {
@@ -130,7 +126,12 @@ wxString OpenSslError(const wxString &message) {
 
 class MainFrame : public wxFrame {
 public:
-    explicit MainFrame(wxConfigBase *config) : wxFrame(nullptr, wxID_ANY, "IRC Client"), config_(config) {
+    MainFrame(wxConfigBase *config, std::string profile) :
+            wxFrame(
+                    nullptr,
+                    wxID_ANY,
+                    profile.empty() ? "IRC Client" : "IRC Client - " + wxString::FromUTF8(profile)),
+            config_(config), profile_(std::move(profile)) {
         this->CreateMenus();
         this->CreateContent();
         this->ApplyIcon();
@@ -171,6 +172,7 @@ public:
 
 private:
     wxConfigBase *config_;
+    std::string profile_;
     wxTreeCtrl *tree_;
     wxTextCtrl *chat_output_;
     wxTextCtrl *input_;
@@ -558,13 +560,22 @@ private:
         this->ContinueTlsHandshake(server);
     }
 
+    wxString PasswordKey(const ServerConfig &server) const {
+        wxString key = "ircclient/";
+        if (!this->profile_.empty()) {
+            key += wxString::FromUTF8(this->profile_) + "/";
+        }
+        return key + wxString::FromUTF8(server.host) + ":" + std::to_string(server.port) + "/" +
+                wxString::FromUTF8(server.account);
+    }
+
     void SaveAuthenticationPassword(Server &server) {
         if (server.config.account.empty() || server.password.GetSize() == 0) {
             return;
         }
         auto store = wxSecretStore::GetDefault();
         if (store.IsOk()) {
-            store.Save(PasswordKey(server.config), wxString::FromUTF8(server.config.account), server.password);
+            store.Save(this->PasswordKey(server.config), wxString::FromUTF8(server.config.account), server.password);
         }
     }
 
@@ -574,7 +585,7 @@ private:
         }
         auto store = wxSecretStore::GetDefault();
         if (store.IsOk()) {
-            store.Delete(PasswordKey(server));
+            store.Delete(this->PasswordKey(server));
         }
     }
 
@@ -592,7 +603,7 @@ private:
 
         auto store = wxSecretStore::GetDefault();
         wxString username;
-        if (store.IsOk() && store.Load(PasswordKey(server.config), username, server.password)) {
+        if (store.IsOk() && store.Load(this->PasswordKey(server.config), username, server.password)) {
             return true;
         }
 
@@ -1177,7 +1188,7 @@ private:
         } else if (server->config.account != old_account) {
             server->password = wxSecretValue();
         }
-        if (PasswordKey(old_config) != PasswordKey(server->config)) {
+        if (this->PasswordKey(old_config) != this->PasswordKey(server->config)) {
             this->DeleteAuthenticationPassword(old_config);
         }
         this->SaveAuthenticationPassword(*server);
@@ -1435,17 +1446,44 @@ private:
 
 class IrcClientApp : public wxApp {
 public:
+    void OnInitCmdLine(wxCmdLineParser &parser) override {
+        wxApp::OnInitCmdLine(parser);
+        parser.AddOption(wxEmptyString, "profile", "use an independent settings profile", wxCMD_LINE_VAL_STRING);
+    }
+
+    bool OnCmdLineParsed(wxCmdLineParser &parser) override {
+        if (!wxApp::OnCmdLineParsed(parser)) {
+            return false;
+        }
+        parser.Found("profile", &this->profile_);
+        auto profile = this->profile_.ToStdString(wxMBConvUTF8());
+        if (std::any_of(profile.begin(), profile.end(), [](unsigned char c) {
+                    return !std::isalnum(c) && c != '-' && c != '_';
+                })) {
+            wxLogError("Profile names may only contain letters, numbers, '-' and '_'.");
+            return false;
+        }
+        return true;
+    }
+
     bool OnInit() override {
+        if (!wxApp::OnInit()) {
+            return false;
+        }
         auto empty = wxEmptyString;
-        auto *config = new wxFileConfig("ircclient", empty, empty, empty, wxCONFIG_USE_LOCAL_FILE);
+        auto app_name = this->profile_.empty() ? "ircclient" : "ircclient-" + this->profile_;
+        auto *config = new wxFileConfig(app_name, empty, empty, empty, wxCONFIG_USE_LOCAL_FILE);
         config->EnableAutoSave();
         wxConfigBase::Set(config);
 
-        auto *frame = new MainFrame(config);
+        auto *frame = new MainFrame(config, this->profile_.ToStdString(wxMBConvUTF8()));
         frame->Show();
         this->SetTopWindow(frame);
         return true;
     }
+
+private:
+    wxString profile_;
 };
 
 wxIMPLEMENT_APP(IrcClientApp);

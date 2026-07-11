@@ -21,3 +21,8 @@ passwords are stored in the operating system key store and are never written
 to the settings file.
 
 See `README.DEVELOPER.md` for build instructions.
+
+Run independent saved identities with named profiles:
+
+    ./ircclient --profile work
+    ./ircclient --profile test
