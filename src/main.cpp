@@ -325,15 +325,16 @@ private:
     }
 
     void Append(Server &server, const std::string &target, const wxString &line) {
+        auto plain_line = wxString::FromUTF8(StripIrcFormatting(line.ToStdString(wxMBConvUTF8())));
         wxString *transcript = &server.transcript;
         if (!target.empty()) {
             transcript = &this->EnsureBuffer(server, target).transcript;
         }
-        *transcript += line + "\n";
+        *transcript += plain_line + "\n";
 
         auto selected = this->SelectedItem();
         if (selected != nullptr && selected->server == &server && selected->target == target) {
-            this->chat_output_->AppendText(line + "\n");
+            this->chat_output_->AppendText(plain_line + "\n");
         }
     }
 

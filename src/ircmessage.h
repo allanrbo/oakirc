@@ -15,4 +15,6 @@ struct IrcMessage {
     std::string Nick() const;
 };
 
+std::string StripIrcFormatting(const std::string &text);
+
 #endif  // IRCMESSAGE_H

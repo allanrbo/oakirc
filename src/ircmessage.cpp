@@ -1,8 +1,37 @@
 #include "ircmessage.h"
 
+#include <cctype>
 #include <sstream>
 
 namespace {
+bool IsHexDigit(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+size_t ConsumeColor(const std::string &text, size_t position, size_t digits, bool hex) {
+    size_t count = 0;
+    while (position < text.size() && count < digits &&
+            (hex ? IsHexDigit(text[position]) : std::isdigit(static_cast<unsigned char>(text[position])))) {
+        ++position;
+        ++count;
+    }
+
+    // A comma only belongs to the color sequence when a background color follows it.
+    if (position < text.size() && text[position] == ',' && position + 1 < text.size() &&
+            (hex ? IsHexDigit(text[position + 1]) :
+                   std::isdigit(static_cast<unsigned char>(text[position + 1])))) {
+        ++position;
+        count = 0;
+        while (position < text.size() && count < digits &&
+                (hex ? IsHexDigit(text[position]) :
+                       std::isdigit(static_cast<unsigned char>(text[position])))) {
+            ++position;
+            ++count;
+        }
+    }
+    return position;
+}
+
 std::string UnescapeTag(const std::string &value) {
     std::string result;
     bool escaped = false;
@@ -89,4 +118,27 @@ IrcMessage IrcMessage::Parse(const std::string &line) {
 std::string IrcMessage::Nick() const {
     auto end = this->prefix.find('!');
     return this->prefix.substr(0, end);
+}
+
+std::string StripIrcFormatting(const std::string &text) {
+    std::string result;
+    size_t position = 0;
+    while (position < text.size()) {
+        unsigned char c = text[position];
+        if (c == 0x03) {
+            position = ConsumeColor(text, position + 1, 2, false);
+            continue;
+        }
+        if (c == 0x04) {
+            position = ConsumeColor(text, position + 1, 6, true);
+            continue;
+        }
+        if (c < 0x20 || c == 0x7f) {
+            ++position;
+            continue;
+        }
+        result += text[position];
+        ++position;
+    }
+    return result;
 }
