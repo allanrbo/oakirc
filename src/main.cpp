@@ -28,6 +28,7 @@ enum
     ID_AddServer,
     ID_ConnectServer,
     ID_DisconnectServer,
+    ID_DeleteServer,
     ID_ServerSocket
 };
 
@@ -124,7 +125,8 @@ private:
         auto *server_menu = new wxMenu;
         server_menu->Append(ID_AddServer, "&Add Server...\tCtrl-N");
         server_menu->Append(ID_ConnectServer, "&Connect");
-        server_menu->Append(ID_DisconnectServer, "&Disconnect");
+        server_menu->Append(ID_DisconnectServer, "Disconnec&t");
+        server_menu->Append(ID_DeleteServer, "&Delete Server...");
         server_menu->AppendSeparator();
         server_menu->Append(wxID_EXIT, "E&xit\tCtrl-Q");
         menu_bar->Append(server_menu, "&Server");
@@ -138,6 +140,7 @@ private:
         this->Bind(wxEVT_MENU, &MainFrame::OnAddServer, this, ID_AddServer);
         this->Bind(wxEVT_MENU, &MainFrame::OnConnectServer, this, ID_ConnectServer);
         this->Bind(wxEVT_MENU, &MainFrame::OnDisconnectServer, this, ID_DisconnectServer);
+        this->Bind(wxEVT_MENU, &MainFrame::OnDeleteServer, this, ID_DeleteServer);
         this->Bind(wxEVT_MENU, &MainFrame::OnExit, this, wxID_EXIT);
         this->Bind(wxEVT_MENU, &MainFrame::OnShowLicenses, this, ID_ShowLicenses);
         this->Bind(wxEVT_MENU, &MainFrame::OnAbout, this, wxID_ABOUT);
@@ -156,6 +159,7 @@ private:
                 wxTR_HIDE_ROOT | wxTR_HAS_BUTTONS | wxTR_LINES_AT_ROOT | wxTR_SINGLE);
         this->tree_root_ = this->tree_->AddRoot("Servers");
         this->tree_->Bind(wxEVT_TREE_SEL_CHANGED, &MainFrame::OnTreeSelection, this);
+        this->tree_->Bind(wxEVT_TREE_ITEM_MENU, &MainFrame::OnTreeMenu, this);
         window_sizer->Add(this->tree_, 0, wxEXPAND | wxALL, 8);
 
         // Keep the conversation and message entry in the center.
@@ -684,6 +688,53 @@ private:
         if (server != nullptr) {
             this->Disconnect(*server, "Disconnected.");
         }
+    }
+
+    void OnDeleteServer(wxCommandEvent &event) {
+        auto server = this->SelectedServer();
+        if (server == nullptr) {
+            return;
+        }
+
+        wxMessageDialog dialog(
+                this,
+                "Delete server '" + wxString::FromUTF8(server->config.name) + "'?",
+                "Delete Server",
+                wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+        if (dialog.ShowModal() != wxID_YES) {
+            return;
+        }
+
+        // Disconnect and remove the complete server subtree.
+        this->Disconnect(*server, "Disconnected.");
+        this->tree_->Delete(server->tree_item);
+        this->servers_.erase(
+                std::remove_if(this->servers_.begin(), this->servers_.end(), [&](const auto &candidate) {
+                    return candidate.get() == server;
+                }),
+                this->servers_.end());
+        this->SaveServers();
+        this->ShowWelcome();
+    }
+
+    void OnTreeMenu(wxTreeEvent &event) {
+        if (!event.GetItem().IsOk()) {
+            return;
+        }
+        this->tree_->SelectItem(event.GetItem());
+        auto server = this->SelectedServer();
+        if (server == nullptr) {
+            return;
+        }
+
+        wxMenu menu;
+        menu.Append(ID_ConnectServer, "Connect");
+        menu.Append(ID_DisconnectServer, "Disconnect");
+        menu.AppendSeparator();
+        menu.Append(ID_DeleteServer, "Delete Server...");
+        menu.Enable(ID_ConnectServer, server->state == ConnectionState::Disconnected);
+        menu.Enable(ID_DisconnectServer, server->state != ConnectionState::Disconnected);
+        this->PopupMenu(&menu);
     }
 
     void OnTreeSelection(wxTreeEvent &event) {
