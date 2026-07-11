@@ -21,18 +21,16 @@ ServerDialog::ServerDialog(wxWindow *parent) : wxDialog(
     this->host_ = new wxTextCtrl(this, wxID_ANY, "127.0.0.1");
     fields->Add(this->host_, 1, wxEXPAND);
     fields->Add(new wxStaticText(this, wxID_ANY, "Port"), 0, wxALIGN_CENTER_VERTICAL);
-    this->port_ = new wxTextCtrl(this, wxID_ANY, "6667");
+    this->port_ = new wxTextCtrl(this, wxID_ANY, "6697");
     fields->Add(this->port_, 1, wxEXPAND);
     fields->Add(new wxStaticText(this, wxID_ANY, "Nickname"), 0, wxALIGN_CENTER_VERTICAL);
     this->nickname_ = new wxTextCtrl(this, wxID_ANY, wxGetUserId());
     fields->Add(this->nickname_, 1, wxEXPAND);
     sizer->Add(fields, 0, wxEXPAND | wxALL, 12);
 
-    sizer->Add(
-            new wxStaticText(this, wxID_ANY, "Connections are currently plaintext; TLS is not implemented yet."),
-            0,
-            wxLEFT | wxRIGHT | wxBOTTOM,
-            12);
+    this->tls_ = new wxCheckBox(this, wxID_ANY, "Use TLS");
+    this->tls_->SetValue(true);
+    sizer->Add(this->tls_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
     auto *buttons = this->CreateSeparatedButtonSizer(wxOK | wxCANCEL);
     sizer->Add(buttons, 0, wxEXPAND | wxALL, 12);
@@ -51,6 +49,7 @@ ServerConfig ServerDialog::GetServer() const {
     this->port_->GetValue().ToLong(&port);
     server.port = port;
     server.nickname = this->nickname_->GetValue().ToStdString(wxMBConvUTF8());
+    server.tls = this->tls_->GetValue();
     return server;
 }
 

@@ -1,11 +1,11 @@
 TODO
 ====
-Implement TLS.
-
 I think Ergo and/or ircv3 has an auth mechanism too? Implement that.
 
 DONE
 ====
+Implement TLS.
+
 Can we make the main font monospaced?
 
 Looks like the ergo MOTD has a bunch of non ascii chars. We probably need a way to handle this. Colors and stuff? Or if colors is not a normal IRC thing, then at least we need a way to strip out the non ascii so it doesn't have these weird boxes.

@@ -14,7 +14,6 @@ message entry:
     /join #channel
     /disconnect
 
-Connections are currently plaintext. Do not use the client with public servers
-until TLS support is implemented.
+TLS connections verify the server certificate and hostname by default.
 
 See `README.DEVELOPER.md` for build instructions.

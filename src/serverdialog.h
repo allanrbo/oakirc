@@ -9,8 +9,9 @@
 struct ServerConfig {
     std::string name;
     std::string host;
-    int port = 6667;
+    int port = 6697;
     std::string nickname;
+    bool tls = true;
     std::vector<std::string> channels;
 };
 
@@ -26,6 +27,7 @@ private:
     wxTextCtrl *host_;
     wxTextCtrl *port_;
     wxTextCtrl *nickname_;
+    wxCheckBox *tls_;
 };
 
 #endif  // SERVERDIALOG_H

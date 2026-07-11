@@ -5,6 +5,10 @@
 #include <wx/treectrl.h>
 #include <wx/wx.h>
 
+#include <openssl/err.h>
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
+
 #include <algorithm>
 #include <cctype>
 #include <map>
@@ -50,6 +54,9 @@ struct Server {
     bool saved = false;
     ConnectionState state = ConnectionState::Disconnected;
     wxSocketClient *socket = nullptr;
+    SSL_CTX *ssl_context = nullptr;
+    SSL *ssl = nullptr;
+    bool tls_ready = false;
     std::string received;
     wxString transcript;
     wxTreeItemId tree_item;
@@ -81,6 +88,16 @@ bool IrcEquals(const std::string &left, const std::string &right) {
     return Lowercase(left) == Lowercase(right);
 }
 
+wxString OpenSslError(const wxString &message) {
+    unsigned long code = ERR_get_error();
+    if (code == 0) {
+        return message;
+    }
+    char detail[256];
+    ERR_error_string_n(code, detail, sizeof(detail));
+    return message + ": " + wxString::FromUTF8(detail);
+}
+
 class MainFrame : public wxFrame {
 public:
     explicit MainFrame(wxConfigBase *config) : wxFrame(nullptr, wxID_ANY, "IRC Client"), config_(config) {
@@ -92,6 +109,8 @@ public:
         this->Centre();
 
         this->Bind(wxEVT_SOCKET, &MainFrame::OnSocket, this, ID_ServerSocket);
+        this->tls_poll_timer_.Bind(wxEVT_TIMER, &MainFrame::OnTlsPoll, this);
+        this->tls_poll_timer_.Start(50);
         this->LoadServers();
         this->ShowWelcome();
 
@@ -105,7 +124,9 @@ public:
     }
 
     ~MainFrame() override {
+        this->tls_poll_timer_.Stop();
         for (auto &server : this->servers_) {
+            this->CleanupTls(*server);
             if (server->socket != nullptr) {
                 server->socket->Notify(false);
                 server->socket->Destroy();
@@ -121,6 +142,7 @@ private:
     wxTextCtrl *input_;
     wxListBox *people_;
     wxTreeItemId tree_root_;
+    wxTimer tls_poll_timer_;
     std::vector<std::unique_ptr<Server>> servers_;
 
     void CreateMenus() {
@@ -202,8 +224,9 @@ private:
             ServerConfig server;
             server.name = this->config_->Read(path + "/name", "").ToStdString(wxMBConvUTF8());
             server.host = this->config_->Read(path + "/host", "").ToStdString(wxMBConvUTF8());
-            server.port = this->config_->ReadLong(path + "/port", 6667);
+            server.port = this->config_->ReadLong(path + "/port", 6697);
             server.nickname = this->config_->Read(path + "/nickname", "").ToStdString(wxMBConvUTF8());
+            server.tls = this->config_->ReadBool(path + "/tls", server.port != 6667);
             if (server.name.empty() || server.host.empty() || server.nickname.empty()) {
                 continue;
             }
@@ -237,6 +260,7 @@ private:
             this->config_->Write(path + "/host", wxString::FromUTF8(server->config.host));
             this->config_->Write(path + "/port", server->config.port);
             this->config_->Write(path + "/nickname", wxString::FromUTF8(server->config.nickname));
+            this->config_->Write(path + "/tls", server->config.tls);
             this->config_->Write(path + "/desired_connected", server->desired_connected);
             this->config_->Write(path + "/channels/count", static_cast<long>(server->config.channels.size()));
             for (size_t channel = 0; channel < server->config.channels.size(); ++channel) {
@@ -291,7 +315,7 @@ private:
         if (this->servers_.empty()) {
             this->chat_output_->ChangeValue(
                     "No servers have been added.\n\n"
-                    "Use Server > Add Server... or type /connect 127.0.0.1:6667 below.");
+                    "Use Server > Add Server... or type /connect localhost:6697 below.");
         }
     }
 
@@ -352,6 +376,101 @@ private:
         }
     }
 
+    void CleanupTls(Server &server) {
+        if (server.ssl != nullptr) {
+            SSL_free(server.ssl);
+            server.ssl = nullptr;
+        }
+        if (server.ssl_context != nullptr) {
+            SSL_CTX_free(server.ssl_context);
+            server.ssl_context = nullptr;
+        }
+        server.tls_ready = false;
+    }
+
+    void ConnectionFailed(Server &server, const wxString &message) {
+        this->CleanupTls(server);
+        if (server.socket != nullptr) {
+            server.socket->Notify(false);
+            server.socket->Destroy();
+            server.socket = nullptr;
+        }
+        server.state = ConnectionState::Disconnected;
+        this->UpdateServerLabel(server);
+        this->Append(server, "", message);
+        this->ScheduleReconnect(server);
+    }
+
+    bool VerifyTlsPeer(Server &server) {
+        if (SSL_get_verify_result(server.ssl) != X509_V_OK) {
+            return false;
+        }
+
+        X509 *certificate = SSL_get1_peer_certificate(server.ssl);
+        if (certificate == nullptr) {
+            return false;
+        }
+        bool ip_literal = server.config.host.find(':') != std::string::npos ||
+                std::all_of(server.config.host.begin(), server.config.host.end(), [](unsigned char c) {
+                    return std::isdigit(c) || c == '.';
+                });
+        int matches = ip_literal ? X509_check_ip_asc(certificate, server.config.host.c_str(), 0) :
+                                   X509_check_host(
+                                           certificate,
+                                           server.config.host.c_str(),
+                                           server.config.host.size(),
+                                           0,
+                                           nullptr);
+        X509_free(certificate);
+        return matches == 1;
+    }
+
+    void RegisterWithIrc(Server &server) {
+        this->Append(server, "", "Socket connected. Registering with IRC...");
+        this->Send(server, "CAP LS 302");
+        this->Send(server, "NICK " + server.config.nickname);
+        this->Send(server, "USER " + server.config.nickname + " 0 * :" + server.config.nickname);
+    }
+
+    void ContinueTlsHandshake(Server &server) {
+        int result = SSL_connect(server.ssl);
+        if (result == 1) {
+            if (!this->VerifyTlsPeer(server)) {
+                this->ConnectionFailed(server, "TLS certificate hostname verification failed.");
+                return;
+            }
+            server.tls_ready = true;
+            server.socket->SetNotify(wxSOCKET_INPUT_FLAG | wxSOCKET_LOST_FLAG);
+            this->Append(server, "", "TLS connection established.");
+            this->RegisterWithIrc(server);
+            return;
+        }
+
+        int error = SSL_get_error(server.ssl, result);
+        if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) {
+            return;
+        }
+        this->ConnectionFailed(server, OpenSslError("TLS handshake failed"));
+    }
+
+    void StartTls(Server &server) {
+        server.ssl_context = SSL_CTX_new(TLS_client_method());
+        if (server.ssl_context == nullptr || SSL_CTX_set_min_proto_version(server.ssl_context, TLS1_2_VERSION) != 1 ||
+                SSL_CTX_set_default_verify_paths(server.ssl_context) != 1) {
+            this->ConnectionFailed(server, OpenSslError("Could not initialize TLS"));
+            return;
+        }
+        SSL_CTX_set_verify(server.ssl_context, SSL_VERIFY_PEER, nullptr);
+
+        server.ssl = SSL_new(server.ssl_context);
+        if (server.ssl == nullptr || SSL_set_tlsext_host_name(server.ssl, server.config.host.c_str()) != 1 ||
+                SSL_set_fd(server.ssl, static_cast<int>(server.socket->GetSocket())) != 1) {
+            this->ConnectionFailed(server, OpenSslError("Could not initialize the TLS connection"));
+            return;
+        }
+        this->ContinueTlsHandshake(server);
+    }
+
     void Connect(Server &server) {
         server.desired_connected = true;
         server.reconnect_timer->Stop();
@@ -377,7 +496,11 @@ private:
         server.socket = new wxSocketClient;
         server.socket->SetClientData(&server);
         server.socket->SetEventHandler(*this, ID_ServerSocket);
-        server.socket->SetNotify(wxSOCKET_CONNECTION_FLAG | wxSOCKET_INPUT_FLAG | wxSOCKET_LOST_FLAG);
+        int notifications = wxSOCKET_CONNECTION_FLAG | wxSOCKET_INPUT_FLAG | wxSOCKET_LOST_FLAG;
+        if (server.config.tls) {
+            notifications |= wxSOCKET_OUTPUT_FLAG;
+        }
+        server.socket->SetNotify(notifications);
         server.socket->SetFlags(wxSOCKET_NOWAIT);
         server.socket->Notify(true);
         server.state = ConnectionState::Connecting;
@@ -385,6 +508,7 @@ private:
         server.offered_capabilities.clear();
         server.enabled_capabilities.clear();
         server.cap_ended = false;
+        this->CleanupTls(server);
         this->UpdateServerLabel(server);
         this->Append(
                 server,
@@ -401,6 +525,10 @@ private:
             this->SaveServers();
         }
         if (server.socket != nullptr) {
+            if (server.tls_ready) {
+                SSL_shutdown(server.ssl);
+            }
+            this->CleanupTls(server);
             server.socket->Notify(false);
             server.socket->Close();
             server.socket->Destroy();
@@ -433,7 +561,18 @@ private:
             return;
         }
         auto data = line + "\r\n";
-        server.socket->Write(data.data(), data.size());
+        if (server.config.tls) {
+            if (!server.tls_ready) {
+                return;
+            }
+            int written = SSL_write(server.ssl, data.data(), data.size());
+            BIO_flush(SSL_get_wbio(server.ssl));
+            if (written != static_cast<int>(data.size())) {
+                this->ConnectionFailed(server, OpenSslError("TLS write failed"));
+            }
+        } else {
+            server.socket->Write(data.data(), data.size());
+        }
     }
 
     void FinishCapabilityList(Server &server) {
@@ -617,10 +756,26 @@ private:
 
     void ReadSocket(Server &server) {
         char buffer[4096];
-        do {
-            server.socket->Read(buffer, sizeof(buffer));
-            server.received.append(buffer, server.socket->LastCount());
-        } while (server.socket->LastCount() == sizeof(buffer));
+        if (server.config.tls) {
+            while (true) {
+                int count = SSL_read(server.ssl, buffer, sizeof(buffer));
+                if (count > 0) {
+                    server.received.append(buffer, count);
+                    continue;
+                }
+                int error = SSL_get_error(server.ssl, count);
+                if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) {
+                    break;
+                }
+                this->ConnectionFailed(server, OpenSslError("TLS read failed"));
+                return;
+            }
+        } else {
+            do {
+                server.socket->Read(buffer, sizeof(buffer));
+                server.received.append(buffer, server.socket->LastCount());
+            } while (server.socket->LastCount() == sizeof(buffer));
+        }
 
         size_t line_end;
         while ((line_end = server.received.find("\r\n")) != std::string::npos) {
@@ -820,21 +975,40 @@ private:
         auto socket = event.GetSocket();
         auto server = static_cast<Server *>(socket->GetClientData());
         if (event.GetSocketEvent() == wxSOCKET_CONNECTION) {
-            this->Append(*server, "", "Socket connected. Registering with IRC...");
-            this->Send(*server, "CAP LS 302");
-            this->Send(*server, "NICK " + server->config.nickname);
-            this->Send(
-                    *server,
-                    "USER " + server->config.nickname + " 0 * :" + server->config.nickname);
+            if (server->config.tls) {
+                this->StartTls(*server);
+            } else {
+                this->RegisterWithIrc(*server);
+            }
+        } else if (event.GetSocketEvent() == wxSOCKET_OUTPUT && server->ssl != nullptr && !server->tls_ready) {
+            this->ContinueTlsHandshake(*server);
         } else if (event.GetSocketEvent() == wxSOCKET_INPUT) {
-            this->ReadSocket(*server);
+            if (server->ssl != nullptr && !server->tls_ready) {
+                this->ContinueTlsHandshake(*server);
+            } else {
+                this->ReadSocket(*server);
+            }
         } else if (event.GetSocketEvent() == wxSOCKET_LOST) {
+            this->CleanupTls(*server);
             server->socket = nullptr;
             server->state = ConnectionState::Disconnected;
             this->UpdateServerLabel(*server);
             this->Append(*server, "", "Connection closed.");
             socket->Destroy();
             this->ScheduleReconnect(*server);
+        }
+    }
+
+    void OnTlsPoll(wxTimerEvent &event) {
+        for (auto &server : this->servers_) {
+            if (!server->config.tls || server->socket == nullptr || server->ssl == nullptr) {
+                continue;
+            }
+            if (server->tls_ready) {
+                this->ReadSocket(*server);
+            } else {
+                this->ContinueTlsHandshake(*server);
+            }
         }
     }
 

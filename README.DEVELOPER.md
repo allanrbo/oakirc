@@ -7,7 +7,7 @@ You need CMake plus GTK 3 on Linux, the Xcode command line tools on macOS, or Mi
 
 Linux (Debian/Ubuntu):
 
-    sudo apt install build-essential libgtk-3-dev cmake
+    sudo apt install build-essential libgtk-3-dev libssl-dev cmake
 
 macOS:
 
@@ -21,6 +21,7 @@ Windows (MSYS2 MINGW64 shell, blue icon):
     pacman -S base-devel
     pacman -S mingw-w64-x86_64-toolchain
     pacman -S mingw-w64-x86_64-cmake
+    pacman -S mingw-w64-x86_64-openssl
     # Restart shell at this point.
 
     # Optional useful extras for msys2

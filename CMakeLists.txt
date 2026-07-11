@@ -91,6 +91,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(wxWidgets CONFIG REQUIRED COMPONENTS core base net)
+find_package(OpenSSL REQUIRED)
 
 add_library(ircprotocol
     src/ircmessage.cpp
@@ -104,7 +105,7 @@ add_executable(ircclient
     src/licenses.cpp
 )
 
-target_link_libraries(ircclient PRIVATE ircprotocol wx::core wx::base wx::net)
+target_link_libraries(ircclient PRIVATE ircprotocol wx::core wx::base wx::net OpenSSL::SSL)
 
 include(CTest)
 if(BUILD_TESTING)
