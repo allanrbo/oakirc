@@ -11,7 +11,6 @@ struct ServerConfig {
     std::string host;
     int port = 6667;
     std::string nickname;
-    bool auto_connect = false;
     std::vector<std::string> channels;
 };
 
@@ -27,7 +26,6 @@ private:
     wxTextCtrl *host_;
     wxTextCtrl *port_;
     wxTextCtrl *nickname_;
-    wxCheckBox *auto_connect_;
 };
 
 #endif  // SERVERDIALOG_H

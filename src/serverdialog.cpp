@@ -28,8 +28,6 @@ ServerDialog::ServerDialog(wxWindow *parent) : wxDialog(
     fields->Add(this->nickname_, 1, wxEXPAND);
     sizer->Add(fields, 0, wxEXPAND | wxALL, 12);
 
-    this->auto_connect_ = new wxCheckBox(this, wxID_ANY, "Connect automatically on startup");
-    sizer->Add(this->auto_connect_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
     sizer->Add(
             new wxStaticText(this, wxID_ANY, "Connections are currently plaintext; TLS is not implemented yet."),
             0,
@@ -53,7 +51,6 @@ ServerConfig ServerDialog::GetServer() const {
     this->port_->GetValue().ToLong(&port);
     server.port = port;
     server.nickname = this->nickname_->GetValue().ToStdString(wxMBConvUTF8());
-    server.auto_connect = this->auto_connect_->GetValue();
     return server;
 }
 

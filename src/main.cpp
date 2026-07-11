@@ -97,8 +97,8 @@ public:
 
         this->CallAfter([this]() {
             for (auto &server : this->servers_) {
-                if (server->config.auto_connect) {
-                    this->Connect(*server);
+                if (server->desired_connected) {
+                    this->StartConnection(*server);
                 }
             }
         });
@@ -204,12 +204,12 @@ private:
             server.host = this->config_->Read(path + "/host", "").ToStdString(wxMBConvUTF8());
             server.port = this->config_->ReadLong(path + "/port", 6667);
             server.nickname = this->config_->Read(path + "/nickname", "").ToStdString(wxMBConvUTF8());
-            server.auto_connect = this->config_->ReadBool(path + "/auto_connect", false);
             if (server.name.empty() || server.host.empty() || server.nickname.empty()) {
                 continue;
             }
 
             auto saved_server = this->AddServer(server, true);
+            saved_server->desired_connected = this->config_->ReadBool(path + "/desired_connected", false);
             long channel_count = this->config_->ReadLong(path + "/channels/count", 0);
             for (long channel = 0; channel < channel_count; ++channel) {
                 auto name = this->config_->Read(
@@ -236,7 +236,7 @@ private:
             this->config_->Write(path + "/host", wxString::FromUTF8(server->config.host));
             this->config_->Write(path + "/port", server->config.port);
             this->config_->Write(path + "/nickname", wxString::FromUTF8(server->config.nickname));
-            this->config_->Write(path + "/auto_connect", server->config.auto_connect);
+            this->config_->Write(path + "/desired_connected", server->desired_connected);
             this->config_->Write(path + "/channels/count", static_cast<long>(server->config.channels.size()));
             for (size_t channel = 0; channel < server->config.channels.size(); ++channel) {
                 this->config_->Write(
@@ -354,6 +354,9 @@ private:
     void Connect(Server &server) {
         server.desired_connected = true;
         server.reconnect_timer->Stop();
+        if (server.saved) {
+            this->SaveServers();
+        }
         this->StartConnection(server);
     }
 
@@ -393,6 +396,9 @@ private:
     void Disconnect(Server &server, const wxString &reason) {
         server.desired_connected = false;
         server.reconnect_timer->Stop();
+        if (server.saved) {
+            this->SaveServers();
+        }
         if (server.socket != nullptr) {
             server.socket->Notify(false);
             server.socket->Close();
