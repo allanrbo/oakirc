@@ -179,6 +179,7 @@ private:
         this->input_ = new wxTextCtrl(panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
         this->input_->SetHint("Type a message or a command such as /join #channel");
         this->input_->Bind(wxEVT_TEXT_ENTER, &MainFrame::OnInput, this);
+        this->input_->Bind(wxEVT_KEY_DOWN, &MainFrame::OnInputKeyDown, this);
         chat_sizer->Add(this->input_, 0, wxEXPAND);
         window_sizer->Add(chat_sizer, 1, wxEXPAND | wxTOP | wxBOTTOM, 8);
 
@@ -800,6 +801,13 @@ private:
                 *selected->server,
                 selected->target,
                 this->FormatChatLine(IrcMessage(), selected->server->config.nickname, input));
+    }
+
+    void OnInputKeyDown(wxKeyEvent &event) {
+        if (event.GetKeyCode() == WXK_UP) {
+            return;
+        }
+        event.Skip();
     }
 
     void OnSocket(wxSocketEvent &event) {
