@@ -5,26 +5,30 @@
 #include <wx/preferences.h>
 #include <wx/wx.h>
 
+#include <functional>
+
 class SettingsPanel : public wxPanel {
 public:
-    SettingsPanel(wxWindow *parent, wxConfigBase *config);
+    SettingsPanel(wxWindow *parent, wxConfigBase *config, std::function<void()> settings_changed);
 
     bool TransferDataToWindow() override;
     bool TransferDataFromWindow() override;
 
 private:
     wxConfigBase *config_;
+    std::function<void()> settings_changed_;
     wxCheckBox *hide_histserv_events_;
 };
 
 class SettingsPage : public wxStockPreferencesPage {
 public:
-    explicit SettingsPage(wxConfigBase *config);
+    SettingsPage(wxConfigBase *config, std::function<void()> settings_changed);
 
     wxWindow *CreateWindow(wxWindow *parent) override;
 
 private:
     wxConfigBase *config_;
+    std::function<void()> settings_changed_;
 };
 
 #endif  // SETTINGSPAGE_H

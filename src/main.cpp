@@ -100,6 +100,10 @@ bool IrcEquals(const std::string &left, const std::string &right) {
     return Lowercase(left) == Lowercase(right);
 }
 
+bool IsNoisyHistServText(const std::string &text) {
+    return text.find(" joined the channel") != std::string::npos || text.find(" quit (") != std::string::npos;
+}
+
 wxString CurrentTimestamp() {
     return wxDateTime::Now().ToUTC().Format("[%H:%M] ");
 }
@@ -407,6 +411,25 @@ private:
         for (auto &nick : buffer.people) {
             this->people_->Append(wxString::FromUTF8(nick));
         }
+    }
+
+    void ApplyMessagePreferences() {
+        if (this->config_->ReadBool("/hide_histserv_events", false)) {
+            for (auto &server : this->servers_) {
+                for (auto &entry : server->buffers) {
+                    std::istringstream lines(entry.second.transcript.ToStdString(wxMBConvUTF8()));
+                    std::string line;
+                    wxString filtered;
+                    while (std::getline(lines, line)) {
+                        if (line.find("<HistServ>") == std::string::npos || !IsNoisyHistServText(line)) {
+                            filtered += wxString::FromUTF8(line) + "\n";
+                        }
+                    }
+                    entry.second.transcript = filtered;
+                }
+            }
+        }
+        this->DisplaySelection();
     }
 
     void Append(Server &server, const std::string &target, const wxString &line) {
@@ -906,9 +929,7 @@ private:
 
         if (message.command == "PRIVMSG" && message.params.size() >= 2) {
             if (this->config_->ReadBool("/hide_histserv_events", false) &&
-                    IrcEquals(message.Nick(), "HistServ") &&
-                    (message.params[1].find(" joined the channel") != std::string::npos ||
-                            message.params[1].find(" quit (") != std::string::npos)) {
+                    IrcEquals(message.Nick(), "HistServ") && IsNoisyHistServText(message.params[1])) {
                 return;
             }
             auto target = message.params[0];
@@ -1279,7 +1300,9 @@ private:
 
     void OnSettings(wxCommandEvent &event) {
         auto *editor = new wxPreferencesEditor;
-        editor->AddPage(new SettingsPage(this->config_));
+        editor->AddPage(new SettingsPage(this->config_, [this]() {
+            this->ApplyMessagePreferences();
+        }));
         editor->Show(this);
     }
 
