@@ -15,6 +15,7 @@ message entry:
     /disconnect
 
 TLS connections verify the server certificate and hostname by default.
+Certificate verification can be disabled per server for self-signed certificates.
 An optional IRC account can be authenticated with IRCv3 SASL PLAIN. Account
 passwords are kept in memory and are not written to the settings file.
 

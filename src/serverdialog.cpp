@@ -36,7 +36,10 @@ ServerDialog::ServerDialog(wxWindow *parent) : wxDialog(
 
     this->tls_ = new wxCheckBox(this, wxID_ANY, "Use TLS");
     this->tls_->SetValue(true);
-    sizer->Add(this->tls_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
+    sizer->Add(this->tls_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 6);
+    this->verify_tls_ = new wxCheckBox(this, wxID_ANY, "Verify TLS certificate");
+    this->verify_tls_->SetValue(true);
+    sizer->Add(this->verify_tls_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
     auto *buttons = this->CreateSeparatedButtonSizer(wxOK | wxCANCEL);
     sizer->Add(buttons, 0, wxEXPAND | wxALL, 12);
@@ -57,6 +60,7 @@ ServerConfig ServerDialog::GetServer() const {
     server.nickname = this->nickname_->GetValue().ToStdString(wxMBConvUTF8());
     server.account = this->account_->GetValue().ToStdString(wxMBConvUTF8());
     server.tls = this->tls_->GetValue();
+    server.verify_tls = this->verify_tls_->GetValue();
     return server;
 }
 

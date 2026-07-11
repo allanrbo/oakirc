@@ -14,6 +14,7 @@ struct ServerConfig {
     std::string nickname;
     std::string account;
     bool tls = true;
+    bool verify_tls = true;
     std::vector<std::string> channels;
 };
 
@@ -33,6 +34,7 @@ private:
     wxTextCtrl *account_;
     wxTextCtrl *password_;
     wxCheckBox *tls_;
+    wxCheckBox *verify_tls_;
 };
 
 #endif  // SERVERDIALOG_H

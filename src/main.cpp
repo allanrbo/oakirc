@@ -232,6 +232,7 @@ private:
             server.nickname = this->config_->Read(path + "/nickname", "").ToStdString(wxMBConvUTF8());
             server.account = this->config_->Read(path + "/account", "").ToStdString(wxMBConvUTF8());
             server.tls = this->config_->ReadBool(path + "/tls", server.port != 6667);
+            server.verify_tls = this->config_->ReadBool(path + "/verify_tls", true);
             if (server.name.empty() || server.host.empty() || server.nickname.empty()) {
                 continue;
             }
@@ -267,6 +268,7 @@ private:
             this->config_->Write(path + "/nickname", wxString::FromUTF8(server->config.nickname));
             this->config_->Write(path + "/account", wxString::FromUTF8(server->config.account));
             this->config_->Write(path + "/tls", server->config.tls);
+            this->config_->Write(path + "/verify_tls", server->config.verify_tls);
             this->config_->Write(path + "/desired_connected", server->desired_connected);
             this->config_->Write(path + "/channels/count", static_cast<long>(server->config.channels.size()));
             for (size_t channel = 0; channel < server->config.channels.size(); ++channel) {
@@ -441,7 +443,7 @@ private:
     void ContinueTlsHandshake(Server &server) {
         int result = SSL_connect(server.ssl);
         if (result == 1) {
-            if (!this->VerifyTlsPeer(server)) {
+            if (server.config.verify_tls && !this->VerifyTlsPeer(server)) {
                 this->ConnectionFailed(server, "TLS certificate hostname verification failed.");
                 return;
             }
@@ -461,12 +463,15 @@ private:
 
     void StartTls(Server &server) {
         server.ssl_context = SSL_CTX_new(TLS_client_method());
-        if (server.ssl_context == nullptr || SSL_CTX_set_min_proto_version(server.ssl_context, TLS1_2_VERSION) != 1 ||
-                SSL_CTX_set_default_verify_paths(server.ssl_context) != 1) {
+        if (server.ssl_context == nullptr || SSL_CTX_set_min_proto_version(server.ssl_context, TLS1_2_VERSION) != 1) {
             this->ConnectionFailed(server, OpenSslError("Could not initialize TLS"));
             return;
         }
-        SSL_CTX_set_verify(server.ssl_context, SSL_VERIFY_PEER, nullptr);
+        if (server.config.verify_tls && SSL_CTX_set_default_verify_paths(server.ssl_context) != 1) {
+            this->ConnectionFailed(server, OpenSslError("Could not load TLS certificate authorities"));
+            return;
+        }
+        SSL_CTX_set_verify(server.ssl_context, server.config.verify_tls ? SSL_VERIFY_PEER : SSL_VERIFY_NONE, nullptr);
 
         server.ssl = SSL_new(server.ssl_context);
         if (server.ssl == nullptr || SSL_set_tlsext_host_name(server.ssl, server.config.host.c_str()) != 1 ||
