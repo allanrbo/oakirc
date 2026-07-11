@@ -7,7 +7,7 @@ You need CMake plus GTK 3 on Linux, the Xcode command line tools on macOS, or Mi
 
 Linux (Debian/Ubuntu):
 
-    sudo apt install build-essential libgtk-3-dev libssl-dev cmake
+    sudo apt install build-essential libgtk-3-dev libsecret-1-dev libssl-dev cmake
 
 macOS:
 

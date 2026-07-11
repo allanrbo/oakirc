@@ -30,6 +30,10 @@
 #include "serverdialog.h"
 #include "settingspage.h"
 
+#if !wxUSE_SECRETSTORE
+#error "wxWidgets must be built with secret store support"
+#endif
+
 namespace {
 enum
 {
@@ -97,6 +101,11 @@ bool IrcEquals(const std::string &left, const std::string &right) {
 
 wxString CurrentTimestamp() {
     return wxDateTime::Now().ToUTC().Format("[%H:%M] ");
+}
+
+wxString PasswordKey(const ServerConfig &server) {
+    return "ircclient/" + wxString::FromUTF8(server.host) + ":" + std::to_string(server.port) + "/" +
+            wxString::FromUTF8(server.account);
 }
 
 wxString OpenSslError(const wxString &message) {
@@ -511,6 +520,26 @@ private:
         this->ContinueTlsHandshake(server);
     }
 
+    void SaveAuthenticationPassword(Server &server) {
+        if (server.config.account.empty() || server.password.GetSize() == 0) {
+            return;
+        }
+        auto store = wxSecretStore::GetDefault();
+        if (store.IsOk()) {
+            store.Save(PasswordKey(server.config), wxString::FromUTF8(server.config.account), server.password);
+        }
+    }
+
+    void DeleteAuthenticationPassword(const ServerConfig &server) {
+        if (server.account.empty()) {
+            return;
+        }
+        auto store = wxSecretStore::GetDefault();
+        if (store.IsOk()) {
+            store.Delete(PasswordKey(server));
+        }
+    }
+
     bool GetAuthenticationPassword(Server &server) {
         if (server.config.account.empty()) {
             return true;
@@ -520,6 +549,12 @@ private:
             return false;
         }
         if (server.password.GetSize() != 0) {
+            return true;
+        }
+
+        auto store = wxSecretStore::GetDefault();
+        wxString username;
+        if (store.IsOk() && store.Load(PasswordKey(server.config), username, server.password)) {
             return true;
         }
 
@@ -534,6 +569,7 @@ private:
             return false;
         }
         server.password = wxSecretValue(dialog.GetValue());
+        this->SaveAuthenticationPassword(server);
         return true;
     }
 
@@ -800,6 +836,7 @@ private:
         if ((message.command == "902" || message.command == "904" || message.command == "905" ||
                     message.command == "906" || message.command == "907") && server.sasl_in_progress) {
             server.sasl_in_progress = false;
+            this->DeleteAuthenticationPassword(server.config);
             server.password = wxSecretValue();
             this->Disconnect(server, wxString::FromUTF8(message.params.back()));
             return;
@@ -1047,6 +1084,7 @@ private:
         }
         auto server = this->AddServer(dialog.GetServer(), true);
         server->password = dialog.GetPassword();
+        this->SaveAuthenticationPassword(*server);
         this->SaveServers();
         this->tree_->SelectItem(server->tree_item);
         this->Connect(*server);
@@ -1071,6 +1109,7 @@ private:
         }
 
         bool reconnect = server->desired_connected;
+        auto old_config = server->config;
         if (server->state != ConnectionState::Disconnected) {
             this->Disconnect(*server, "Disconnected to apply server changes.");
         }
@@ -1082,6 +1121,10 @@ private:
         } else if (server->config.account != old_account) {
             server->password = wxSecretValue();
         }
+        if (PasswordKey(old_config) != PasswordKey(server->config)) {
+            this->DeleteAuthenticationPassword(old_config);
+        }
+        this->SaveAuthenticationPassword(*server);
         server->desired_connected = reconnect;
         this->UpdateServerLabel(*server);
         this->SaveServers();
@@ -1114,6 +1157,7 @@ private:
 
         // Disconnect and remove the complete server subtree.
         this->Disconnect(*server, "Disconnected.");
+        this->DeleteAuthenticationPassword(server->config);
         this->tree_->Delete(server->tree_item);
         this->servers_.erase(
                 std::remove_if(this->servers_.begin(), this->servers_.end(), [&](const auto &candidate) {

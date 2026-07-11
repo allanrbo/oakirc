@@ -17,6 +17,7 @@ message entry:
 TLS connections verify the server certificate and hostname by default.
 Certificate verification can be disabled per server for self-signed certificates.
 An optional IRC account can be authenticated with IRCv3 SASL PLAIN. Account
-passwords are kept in memory and are not written to the settings file.
+passwords are stored in the operating system key store and are never written
+to the settings file.
 
 See `README.DEVELOPER.md` for build instructions.

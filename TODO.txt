@@ -1,8 +1,6 @@
 TODO
 ====
 
-I think you mentioned you didn't have a way of saving passwords. I believe in ../filesremote/ I used some wxwidgets mechanism that used whatever OS key store exists. Use that.
-
 Was the /connect command silly? Or is that a thing in other IRC clients like mirc or hexchat or irssi normally? Keep it if yes. Otherwise kill it.
 
 We probably need a simple help dialog that lists the builtin slash commands.
@@ -10,6 +8,8 @@ We probably need a simple help dialog that lists the builtin slash commands.
 
 DONE
 ====
+I think you mentioned you didn't have a way of saving passwords. I believe in ../filesremote/ I used some wxwidgets mechanism that used whatever OS key store exists. Use that.
+
 The server console should have timestamps on its lines
 
 implement DMs. I guess just represent DM threads as channels. Does it make sense to let them be channels that begin with @ instead of #? Do what makes sense.

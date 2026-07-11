@@ -56,6 +56,7 @@ if(SUPERBUILD)
             -DwxUSE_SVG=OFF
             -DwxUSE_XML=OFF
             -DwxUSE_SOCKETS=ON
+            -DwxUSE_SECRETSTORE=ON
             -DwxUSE_URL=OFF
             -DwxUSE_PROTOCOL=OFF
             -DwxUSE_FS_INET=OFF
