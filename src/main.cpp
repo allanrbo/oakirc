@@ -77,6 +77,8 @@ struct Server {
     std::map<std::string, Buffer> buffers;
     std::set<std::string> offered_capabilities;
     std::set<std::string> enabled_capabilities;
+    std::map<std::string, std::string> history_batches;
+    std::map<std::string, wxString> pending_join_lines;
     bool cap_ended = false;
     bool desired_connected = false;
     int reconnect_attempt = 0;
@@ -664,6 +666,8 @@ private:
         server.received.clear();
         server.offered_capabilities.clear();
         server.enabled_capabilities.clear();
+        server.history_batches.clear();
+        server.pending_join_lines.clear();
         server.cap_ended = false;
         server.sasl_in_progress = false;
         server.last_received = std::chrono::steady_clock::now();
@@ -835,13 +839,18 @@ private:
         }
     }
 
-    wxString FormatChatLine(const IrcMessage &message, const std::string &nick, const std::string &text) {
+    wxString FormatEventLine(const IrcMessage &message, const wxString &text) {
         wxString timestamp = CurrentTimestamp();
         auto time = message.tags.find("time");
         if (time != message.tags.end() && time->second.size() >= 16) {
             timestamp = "[" + wxString::FromUTF8(time->second.substr(11, 5)) + "] ";
         }
-        return timestamp + "<" + wxString::FromUTF8(nick) + "> " + wxString::FromUTF8(text);
+        return timestamp + text;
+    }
+
+    wxString FormatChatLine(const IrcMessage &message, const std::string &nick, const std::string &text) {
+        return this->FormatEventLine(
+                message, "<" + wxString::FromUTF8(nick) + "> " + wxString::FromUTF8(text));
     }
 
     void AddPerson(Buffer &buffer, std::string nick) {
@@ -917,16 +926,47 @@ private:
             return;
         }
 
+        if (message.command == "BATCH" && !message.params.empty()) {
+            auto reference = message.params[0];
+            if (reference[0] == '+' && message.params.size() >= 3 && message.params[1] == "chathistory") {
+                server.history_batches[reference.substr(1)] = message.params[2];
+            } else if (reference[0] == '-') {
+                auto batch = server.history_batches.find(reference.substr(1));
+                if (batch != server.history_batches.end()) {
+                    auto pending = std::find_if(
+                            server.pending_join_lines.begin(), server.pending_join_lines.end(), [&](const auto &join) {
+                                return IrcEquals(join.first, batch->second);
+                            });
+                    if (pending != server.pending_join_lines.end()) {
+                        this->Append(server, pending->first, pending->second);
+                        server.pending_join_lines.erase(pending);
+                    }
+                    server.history_batches.erase(batch);
+                }
+            }
+            return;
+        }
+
         if (message.command == "JOIN" && !message.params.empty()) {
             auto channel = message.params[0];
             auto &buffer = this->EnsureBuffer(server, channel);
             this->AddPerson(buffer, message.Nick());
-            this->Append(server, channel, "* " + wxString::FromUTF8(message.Nick()) + " joined");
+            auto join_line = this->FormatEventLine(
+                    message, "* " + wxString::FromUTF8(message.Nick()) + " joined");
             if (IrcEquals(message.Nick(), server.config.nickname)) {
                 this->tree_->SelectItem(buffer.tree_item);
                 if (server.enabled_capabilities.count("draft/chathistory") != 0) {
+                    if (server.enabled_capabilities.count("batch") != 0) {
+                        server.pending_join_lines[channel] = join_line;
+                    } else {
+                        this->Append(server, channel, join_line);
+                    }
                     this->Send(server, "CHATHISTORY LATEST " + channel + " * 100");
+                } else {
+                    this->Append(server, channel, join_line);
                 }
+            } else {
+                this->Append(server, channel, join_line);
             }
             return;
         }
