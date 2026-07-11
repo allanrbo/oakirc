@@ -95,6 +95,10 @@ bool IrcEquals(const std::string &left, const std::string &right) {
     return Lowercase(left) == Lowercase(right);
 }
 
+wxString CurrentTimestamp() {
+    return wxDateTime::Now().ToUTC().Format("[%H:%M] ");
+}
+
 wxString OpenSslError(const wxString &message) {
     unsigned long code = ERR_get_error();
     if (code == 0) {
@@ -398,6 +402,8 @@ private:
         wxString *transcript = &server.transcript;
         if (!target.empty()) {
             transcript = &this->EnsureBuffer(server, target).transcript;
+        } else {
+            plain_line = CurrentTimestamp() + plain_line;
         }
         *transcript += plain_line + "\n";
 
@@ -742,7 +748,7 @@ private:
     }
 
     wxString FormatChatLine(const IrcMessage &message, const std::string &nick, const std::string &text) {
-        wxString timestamp = wxDateTime::Now().ToUTC().Format("[%H:%M] ");
+        wxString timestamp = CurrentTimestamp();
         auto time = message.tags.find("time");
         if (time != message.tags.end() && time->second.size() >= 16) {
             timestamp = "[" + wxString::FromUTF8(time->second.substr(11, 5)) + "] ";
