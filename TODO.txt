@@ -1,7 +1,5 @@
 TODO
 ====
-Pressing the arrow keys in the server tree only works for up arrow. And actually kind of seems to get stuck when going from channel to server level.
-
 Rather than the Add Server window have a "Connect on startup", let's just always save state by default of which servers we are connected to, which channels, and whether we are desired connected or not.
 
 When we are disconnected from a server, I still want to see the channels list.
@@ -25,3 +23,5 @@ Also the tree list is kind of strange. It has some weird dashed lines overlappin
 It doesn't seem like history is working. Like, when I type something in a channel, then restart the app, I don't see that message in the channel anymore. Is this a feature that needs to be enabled on Ergo? Or did we just not implement that feature in our protocol yet? Or have I misunderstood how history works in IRCv3?
 
 Pressing arrow up in the input field moves the cursor up to the output field. This should not happen.
+
+Pressing the arrow keys in the server tree only works for up arrow. And actually kind of seems to get stuck when going from channel to server level.

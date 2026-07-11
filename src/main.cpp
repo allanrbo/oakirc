@@ -773,7 +773,6 @@ private:
 
     void OnTreeSelection(wxTreeEvent &event) {
         this->DisplaySelection();
-        this->input_->SetFocus();
     }
 
     void OnInput(wxCommandEvent &event) {
