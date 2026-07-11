@@ -174,6 +174,11 @@ private:
         chat_sizer->Add(this->input_, 0, wxEXPAND);
         window_sizer->Add(chat_sizer, 1, wxEXPAND | wxTOP | wxBOTTOM, 8);
 
+        // Use a fixed-width font for conversation text and message composition.
+        wxFont chat_font(wxFontInfo(this->GetFont().GetPointSize()).Family(wxFONTFAMILY_TELETYPE));
+        this->chat_output_->SetFont(chat_font);
+        this->input_->SetFont(chat_font);
+
         // Show the people in the active channel on the right.
         this->people_ = new wxListBox(panel, wxID_ANY);
         this->people_->SetMinSize(wxSize(180, -1));

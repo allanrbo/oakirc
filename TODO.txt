@@ -1,7 +1,5 @@
 TODO
 ====
-Can we make the main font monospaced?
-
 Looks like the ergo MOTD has a bunch of non ascii chars. We probably need a way to handle this. Colors and stuff? Or if colors is not a normal IRC thing, then at least we need a way to strip out the non ascii so it doesn't have these weird boxes.
 
 Looks like there is no way to delete servers once they are added? Also maybe a right click menu with the ability to connect or disconnect would be great.
@@ -26,3 +24,4 @@ I think Ergo and/or ircv3 has an auth mechanism too? Implement that.
 
 DONE
 ====
+Can we make the main font monospaced?
