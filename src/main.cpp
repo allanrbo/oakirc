@@ -1181,7 +1181,10 @@ private:
             this->Disconnect(*server, "Disconnected to apply server changes.");
         }
         auto old_account = server->config.account;
-        server->config = dialog.GetServer();
+        auto updated_config = dialog.GetServer();
+        updated_config.channels = server->config.channels;
+        updated_config.queries = server->config.queries;
+        server->config = std::move(updated_config);
         auto password = dialog.GetPassword();
         if (password.GetSize() != 0) {
             server->password = password;
