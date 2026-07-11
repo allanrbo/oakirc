@@ -1,7 +1,5 @@
 TODO
 ====
-Also the tree list is kind of strange. It has some weird dashed lines overlapping with the items? Is this something custom you added or something normal? If custom, remove it. If normal, let's assess it later. Or maybe I feel like it's strange because the dashed lines are native and the "[+]" is something you added as part of the label? Yea this might be the case actually. Probably remove the [+].
-
 It doesn't seem like history is working. Like, when I type something in a channel, then restart the app, I don't see that message in the channel anymore. Is this a feature that needs to be enabled on Ergo? Or did we just not implement that feature in our protocol yet? Or have I misunderstood how history works in IRCv3?
 
 Pressing arrow up in the input field moves the cursor up to the output field. This should not happen.
@@ -25,3 +23,5 @@ Looks like the ergo MOTD has a bunch of non ascii chars. We probably need a way 
 Looks like there is no way to delete servers once they are added? Also maybe a right click menu with the ability to connect or disconnect would be great.
 
 Maybe auto reconnection? Thought it should of course also be possible to be in a desired disconnect state. So like, for each server, there should be an option to be desired connected or desired disconnected, and when desired connected, it should auto retry (maybe with exponential backoff?)
+
+Also the tree list is kind of strange. It has some weird dashed lines overlapping with the items? Is this something custom you added or something normal? If custom, remove it. If normal, let's assess it later. Or maybe I feel like it's strange because the dashed lines are native and the "[+]" is something you added as part of the label? Yea this might be the case actually. Probably remove the [+].

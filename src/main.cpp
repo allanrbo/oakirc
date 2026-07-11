@@ -160,7 +160,7 @@ private:
                 wxID_ANY,
                 wxDefaultPosition,
                 wxSize(200, -1),
-                wxTR_HIDE_ROOT | wxTR_HAS_BUTTONS | wxTR_LINES_AT_ROOT | wxTR_SINGLE);
+                wxTR_HIDE_ROOT | wxTR_HAS_BUTTONS | wxTR_NO_LINES | wxTR_SINGLE);
         this->tree_root_ = this->tree_->AddRoot("Servers");
         this->tree_->Bind(wxEVT_TREE_SEL_CHANGED, &MainFrame::OnTreeSelection, this);
         this->tree_->Bind(wxEVT_TREE_ITEM_MENU, &MainFrame::OnTreeMenu, this);
@@ -259,7 +259,7 @@ private:
         });
         result->tree_item = this->tree_->AppendItem(
                 this->tree_root_,
-                "[-] " + wxString::FromUTF8(config.name),
+                wxString::FromUTF8(config.name) + " (disconnected)",
                 -1,
                 -1,
                 new BufferTreeData(result, ""));
@@ -294,13 +294,13 @@ private:
     }
 
     void UpdateServerLabel(Server &server) {
-        wxString prefix = "[-] ";
+        wxString label = wxString::FromUTF8(server.config.name) + " (disconnected)";
         if (server.state == ConnectionState::Connecting) {
-            prefix = "[...] ";
+            label = wxString::FromUTF8(server.config.name) + " (connecting)";
         } else if (server.state == ConnectionState::Connected) {
-            prefix = "[+] ";
+            label = wxString::FromUTF8(server.config.name);
         }
-        this->tree_->SetItemText(server.tree_item, prefix + wxString::FromUTF8(server.config.name));
+        this->tree_->SetItemText(server.tree_item, label);
     }
 
     BufferTreeData *SelectedItem() const {
