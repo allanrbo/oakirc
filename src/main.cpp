@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <set>
@@ -79,6 +80,10 @@ struct Server {
     bool desired_connected = false;
     int reconnect_attempt = 0;
     std::unique_ptr<wxTimer> reconnect_timer;
+    std::chrono::steady_clock::time_point last_received;
+    std::chrono::steady_clock::time_point ping_sent;
+    std::string ping_token;
+    int ping_ms = -1;
 };
 
 class BufferTreeData : public wxTreeItemData {
@@ -132,10 +137,13 @@ public:
         this->SetMinSize(wxSize(720, 480));
         this->SetSize(wxSize(1000, 650));
         this->Centre();
+        this->CreateStatusBar();
 
         this->Bind(wxEVT_SOCKET, &MainFrame::OnSocket, this, ID_ServerSocket);
         this->tls_poll_timer_.Bind(wxEVT_TIMER, &MainFrame::OnTlsPoll, this);
         this->tls_poll_timer_.Start(50);
+        this->health_timer_.Bind(wxEVT_TIMER, &MainFrame::OnHealthTimer, this);
+        this->health_timer_.Start(1000);
         this->LoadServers();
         this->ShowWelcome();
 
@@ -150,6 +158,7 @@ public:
 
     ~MainFrame() override {
         this->tls_poll_timer_.Stop();
+        this->health_timer_.Stop();
         for (auto &server : this->servers_) {
             this->CleanupTls(*server);
             if (server->socket != nullptr) {
@@ -168,6 +177,7 @@ private:
     wxListBox *people_;
     wxTreeItemId tree_root_;
     wxTimer tls_poll_timer_;
+    wxTimer health_timer_;
     std::vector<std::unique_ptr<Server>> servers_;
 
     void CreateMenus() {
@@ -643,6 +653,9 @@ private:
         server.enabled_capabilities.clear();
         server.cap_ended = false;
         server.sasl_in_progress = false;
+        server.last_received = std::chrono::steady_clock::now();
+        server.ping_token.clear();
+        server.ping_ms = -1;
         this->CleanupTls(server);
         this->UpdateServerLabel(server);
         this->Append(
@@ -844,6 +857,13 @@ private:
             this->Send(server, "PONG :" + message.params.back());
             return;
         }
+        if (message.command == "PONG" && !server.ping_token.empty() &&
+                !message.params.empty() && message.params.back() == server.ping_token) {
+            server.ping_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - server.ping_sent).count();
+            server.ping_token.clear();
+            return;
+        }
         if (message.command == "CAP") {
             this->HandleCapabilityMessage(server, message);
             return;
@@ -969,11 +989,13 @@ private:
 
     void ReadSocket(Server &server) {
         char buffer[4096];
+        bool received_data = false;
         if (server.config.tls) {
             while (true) {
                 int count = SSL_read(server.ssl, buffer, sizeof(buffer));
                 if (count > 0) {
                     server.received.append(buffer, count);
+                    received_data = true;
                     continue;
                 }
                 int error = SSL_get_error(server.ssl, count);
@@ -987,7 +1009,11 @@ private:
             do {
                 server.socket->Read(buffer, sizeof(buffer));
                 server.received.append(buffer, server.socket->LastCount());
+                received_data = received_data || server.socket->LastCount() != 0;
             } while (server.socket->LastCount() == sizeof(buffer));
+        }
+        if (received_data) {
+            server.last_received = std::chrono::steady_clock::now();
         }
 
         size_t line_end;
@@ -1295,6 +1321,36 @@ private:
             } else {
                 this->ContinueTlsHandshake(*server);
             }
+        }
+    }
+
+    void OnHealthTimer(wxTimerEvent &event) {
+        auto now = std::chrono::steady_clock::now();
+        for (auto &server : this->servers_) {
+            if (server->state != ConnectionState::Connected || !server->ping_token.empty()) {
+                continue;
+            }
+            if (server->ping_sent.time_since_epoch().count() == 0 ||
+                    now - server->ping_sent >= std::chrono::seconds(30)) {
+                server->ping_token = std::to_string(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
+                server->ping_sent = now;
+                this->Send(*server, "PING " + server->ping_token);
+            }
+        }
+
+        auto server = this->SelectedServer();
+        if (server == nullptr) {
+            this->SetStatusText("No server selected");
+        } else if (server->state == ConnectionState::Disconnected) {
+            this->SetStatusText("Disconnected");
+        } else if (server->state == ConnectionState::Connecting) {
+            this->SetStatusText("Connecting");
+        } else {
+            auto age = std::chrono::duration_cast<std::chrono::seconds>(now - server->last_received).count();
+            wxString ping = server->ping_token.empty() ? std::to_string(server->ping_ms) + " ms" : "waiting";
+            this->SetStatusText("Connected | Ping " + ping + " | Last server message " +
+                    std::to_string(age) + " s ago");
         }
     }
 

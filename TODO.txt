@@ -1,8 +1,6 @@
 TODO
 ====
 
-I want some kind of indication that the TCP stream is alive and the client is connected to the server. Is it at all possible to do some socket operation that explictely just sends an empty keepalive frame, so we can show in the UI how many seconds since last frame? Or is that only possible with the socket option and then it happens in the background? Is there such a thing as a ping irc command? If so, can we use this and also show the ping time somewhere?
-
 I don't think I agree with preferences being under the server menu item... Maybe under an "Edit" menu item or something? Or any other ideas? Look also in ../filesremote/ for inspiration.
 
 I need to be able to run multiple different instances in parallel. But right now doing so causes them to try to connect to the same servers with the same usernames and then fails i guess.
@@ -14,6 +12,8 @@ Hm, when I joined a channel, I got the history printout _after_ the "* allan2 jo
 
 DONE
 ====
+I want some kind of indication that the TCP stream is alive and the client is connected to the server. Is it at all possible to do some socket operation that explictely just sends an empty keepalive frame, so we can show in the UI how many seconds since last frame? Or is that only possible with the socket option and then it happens in the background? Is there such a thing as a ping irc command? If so, can we use this and also show the ping time somewhere?
+
 looks like the "hide histserv" setting only applied after restarting the app. It should apply instantly.
 
 We probably need a simple help dialog that lists the builtin slash commands.
