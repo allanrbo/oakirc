@@ -1,0 +1,72 @@
+#include "serverdialog.h"
+
+#include <wx/utils.h>
+
+ServerDialog::ServerDialog(wxWindow *parent) : wxDialog(
+        parent,
+        wxID_ANY,
+        "Add IRC Server",
+        wxDefaultPosition,
+        wxDefaultSize,
+        wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER) {
+    auto *sizer = new wxBoxSizer(wxVERTICAL);
+    auto *fields = new wxFlexGridSizer(2, 5, 8);
+    fields->AddGrowableCol(1);
+
+    // Collect the saved server details.
+    fields->Add(new wxStaticText(this, wxID_ANY, "Name"), 0, wxALIGN_CENTER_VERTICAL);
+    this->name_ = new wxTextCtrl(this, wxID_ANY, "Local Ergo");
+    fields->Add(this->name_, 1, wxEXPAND);
+    fields->Add(new wxStaticText(this, wxID_ANY, "Host"), 0, wxALIGN_CENTER_VERTICAL);
+    this->host_ = new wxTextCtrl(this, wxID_ANY, "127.0.0.1");
+    fields->Add(this->host_, 1, wxEXPAND);
+    fields->Add(new wxStaticText(this, wxID_ANY, "Port"), 0, wxALIGN_CENTER_VERTICAL);
+    this->port_ = new wxTextCtrl(this, wxID_ANY, "6667");
+    fields->Add(this->port_, 1, wxEXPAND);
+    fields->Add(new wxStaticText(this, wxID_ANY, "Nickname"), 0, wxALIGN_CENTER_VERTICAL);
+    this->nickname_ = new wxTextCtrl(this, wxID_ANY, wxGetUserId());
+    fields->Add(this->nickname_, 1, wxEXPAND);
+    sizer->Add(fields, 0, wxEXPAND | wxALL, 12);
+
+    this->auto_connect_ = new wxCheckBox(this, wxID_ANY, "Connect automatically on startup");
+    sizer->Add(this->auto_connect_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
+    sizer->Add(
+            new wxStaticText(this, wxID_ANY, "Connections are currently plaintext; TLS is not implemented yet."),
+            0,
+            wxLEFT | wxRIGHT | wxBOTTOM,
+            12);
+
+    auto *buttons = this->CreateSeparatedButtonSizer(wxOK | wxCANCEL);
+    sizer->Add(buttons, 0, wxEXPAND | wxALL, 12);
+    this->FindWindow(wxID_OK)->SetLabel("&Connect");
+
+    this->SetSizerAndFit(sizer);
+    this->SetMinSize(wxSize(440, -1));
+    this->CentreOnParent();
+}
+
+ServerConfig ServerDialog::GetServer() const {
+    ServerConfig server;
+    server.name = this->name_->GetValue().ToStdString(wxMBConvUTF8());
+    server.host = this->host_->GetValue().ToStdString(wxMBConvUTF8());
+    long port;
+    this->port_->GetValue().ToLong(&port);
+    server.port = port;
+    server.nickname = this->nickname_->GetValue().ToStdString(wxMBConvUTF8());
+    server.auto_connect = this->auto_connect_->GetValue();
+    return server;
+}
+
+bool ServerDialog::TransferDataFromWindow() {
+    long port;
+    if (this->name_->GetValue().empty() || this->host_->GetValue().empty() ||
+            this->nickname_->GetValue().empty()) {
+        wxMessageBox("Name, host, and nickname are required.", "Invalid Server", wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    if (!this->port_->GetValue().ToLong(&port) || port < 1 || port > 65535) {
+        wxMessageBox("Port must be between 1 and 65535.", "Invalid Server", wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    return true;
+}

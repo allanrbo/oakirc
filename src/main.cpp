@@ -1,36 +1,133 @@
 #include <wx/aboutdlg.h>
+#include <wx/fileconf.h>
+#include <wx/socket.h>
+#include <wx/treectrl.h>
 #include <wx/wx.h>
+
+#include <algorithm>
+#include <cctype>
+#include <map>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
 
 #if !defined(__WXMSW__)
 #include "../graphics/appicon/appicon.xpm"
 #endif
 
+#include "ircmessage.h"
 #include "licenses.h"
+#include "serverdialog.h"
 
 namespace {
 enum
 {
-    ID_ShowLicenses = wxID_HIGHEST + 1
+    ID_ShowLicenses = wxID_HIGHEST + 1,
+    ID_AddServer,
+    ID_ConnectServer,
+    ID_DisconnectServer,
+    ID_ServerSocket
 };
+
+enum class ConnectionState {
+    Disconnected,
+    Connecting,
+    Connected
+};
+
+struct Buffer {
+    wxString transcript;
+    std::vector<std::string> people;
+    wxTreeItemId tree_item;
+};
+
+struct Server {
+    ServerConfig config;
+    bool saved = false;
+    ConnectionState state = ConnectionState::Disconnected;
+    wxSocketClient *socket = nullptr;
+    std::string received;
+    wxString transcript;
+    wxTreeItemId tree_item;
+    std::map<std::string, Buffer> buffers;
+    std::set<std::string> offered_capabilities;
+    std::set<std::string> enabled_capabilities;
+    bool cap_ended = false;
+};
+
+class BufferTreeData : public wxTreeItemData {
+public:
+    BufferTreeData(Server *server, std::string target) : server(server), target(std::move(target)) {}
+
+    Server *server;
+    std::string target;
+};
+
+std::string Lowercase(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
+        return std::tolower(c);
+    });
+    return value;
+}
+
+bool IrcEquals(const std::string &left, const std::string &right) {
+    return Lowercase(left) == Lowercase(right);
+}
 
 class MainFrame : public wxFrame {
 public:
-    MainFrame() : wxFrame(nullptr, wxID_ANY, "IRC Client") {
+    explicit MainFrame(wxConfigBase *config) : wxFrame(nullptr, wxID_ANY, "IRC Client"), config_(config) {
         this->CreateMenus();
         this->CreateContent();
         this->ApplyIcon();
         this->SetMinSize(wxSize(720, 480));
         this->SetSize(wxSize(1000, 650));
         this->Centre();
+
+        this->Bind(wxEVT_SOCKET, &MainFrame::OnSocket, this, ID_ServerSocket);
+        this->LoadServers();
+        this->ShowWelcome();
+
+        this->CallAfter([this]() {
+            for (auto &server : this->servers_) {
+                if (server->config.auto_connect) {
+                    this->Connect(*server);
+                }
+            }
+        });
+    }
+
+    ~MainFrame() override {
+        for (auto &server : this->servers_) {
+            if (server->socket != nullptr) {
+                server->socket->Notify(false);
+                server->socket->Destroy();
+                server->socket = nullptr;
+            }
+        }
     }
 
 private:
+    wxConfigBase *config_;
+    wxTreeCtrl *tree_;
+    wxTextCtrl *chat_output_;
+    wxTextCtrl *input_;
+    wxListBox *people_;
+    wxTreeItemId tree_root_;
+    std::vector<std::unique_ptr<Server>> servers_;
+
     void CreateMenus() {
         auto *menu_bar = new wxMenuBar;
 
-        auto *file_menu = new wxMenu;
-        file_menu->Append(wxID_EXIT, "E&xit\tCtrl-Q");
-        menu_bar->Append(file_menu, "&File");
+        auto *server_menu = new wxMenu;
+        server_menu->Append(ID_AddServer, "&Add Server...\tCtrl-N");
+        server_menu->Append(ID_ConnectServer, "&Connect");
+        server_menu->Append(ID_DisconnectServer, "&Disconnect");
+        server_menu->AppendSeparator();
+        server_menu->Append(wxID_EXIT, "E&xit\tCtrl-Q");
+        menu_bar->Append(server_menu, "&Server");
 
         auto *help_menu = new wxMenu;
         help_menu->Append(ID_ShowLicenses, "&Licenses");
@@ -38,7 +135,9 @@ private:
         menu_bar->Append(help_menu, "&Help");
 
         this->SetMenuBar(menu_bar);
-
+        this->Bind(wxEVT_MENU, &MainFrame::OnAddServer, this, ID_AddServer);
+        this->Bind(wxEVT_MENU, &MainFrame::OnConnectServer, this, ID_ConnectServer);
+        this->Bind(wxEVT_MENU, &MainFrame::OnDisconnectServer, this, ID_DisconnectServer);
         this->Bind(wxEVT_MENU, &MainFrame::OnExit, this, wxID_EXIT);
         this->Bind(wxEVT_MENU, &MainFrame::OnShowLicenses, this, ID_ShowLicenses);
         this->Bind(wxEVT_MENU, &MainFrame::OnAbout, this, wxID_ABOUT);
@@ -48,34 +147,501 @@ private:
         auto *panel = new wxPanel(this);
         auto *window_sizer = new wxBoxSizer(wxHORIZONTAL);
 
-        // Show networks and channels on the left.
-        auto *channel_sizer = new wxBoxSizer(wxVERTICAL);
-        auto *channels = new wxListBox(panel, wxID_ANY);
-        channel_sizer->Add(channels, 1, wxEXPAND);
-        window_sizer->Add(channel_sizer, 0, wxEXPAND | wxALL, 8);
+        // Show saved servers and their conversations on the left.
+        this->tree_ = new wxTreeCtrl(
+                panel,
+                wxID_ANY,
+                wxDefaultPosition,
+                wxSize(200, -1),
+                wxTR_HIDE_ROOT | wxTR_HAS_BUTTONS | wxTR_LINES_AT_ROOT | wxTR_SINGLE);
+        this->tree_root_ = this->tree_->AddRoot("Servers");
+        this->tree_->Bind(wxEVT_TREE_SEL_CHANGED, &MainFrame::OnTreeSelection, this);
+        window_sizer->Add(this->tree_, 0, wxEXPAND | wxALL, 8);
 
         // Keep the conversation and message entry in the center.
         auto *chat_sizer = new wxBoxSizer(wxVERTICAL);
-        auto *chat_output = new wxTextCtrl(
+        this->chat_output_ = new wxTextCtrl(
                 panel,
                 wxID_ANY,
                 wxEmptyString,
                 wxDefaultPosition,
                 wxDefaultSize,
                 wxTE_MULTILINE | wxTE_READONLY);
-        chat_sizer->Add(chat_output, 1, wxEXPAND | wxBOTTOM, 8);
-        chat_sizer->Add(new wxTextCtrl(panel, wxID_ANY), 0, wxEXPAND);
+        chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 8);
+        this->input_ = new wxTextCtrl(panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
+        this->input_->SetHint("Type a message or a command such as /join #channel");
+        this->input_->Bind(wxEVT_TEXT_ENTER, &MainFrame::OnInput, this);
+        chat_sizer->Add(this->input_, 0, wxEXPAND);
         window_sizer->Add(chat_sizer, 1, wxEXPAND | wxTOP | wxBOTTOM, 8);
 
         // Show the people in the active channel on the right.
-        auto *people_sizer = new wxBoxSizer(wxVERTICAL);
-        auto *people = new wxListBox(panel, wxID_ANY);
-        people_sizer->Add(people, 1, wxEXPAND);
-        window_sizer->Add(people_sizer, 0, wxEXPAND | wxALL, 8);
-
-        channels->SetMinSize(wxSize(180, -1));
-        people->SetMinSize(wxSize(180, -1));
+        this->people_ = new wxListBox(panel, wxID_ANY);
+        this->people_->SetMinSize(wxSize(180, -1));
+        window_sizer->Add(this->people_, 0, wxEXPAND | wxALL, 8);
         panel->SetSizer(window_sizer);
+    }
+
+    void LoadServers() {
+        long count = this->config_->ReadLong("/servers/count", 0);
+        for (long i = 0; i < count; ++i) {
+            std::string path = "/servers/" + std::to_string(i);
+            ServerConfig server;
+            server.name = this->config_->Read(path + "/name", "").ToStdString(wxMBConvUTF8());
+            server.host = this->config_->Read(path + "/host", "").ToStdString(wxMBConvUTF8());
+            server.port = this->config_->ReadLong(path + "/port", 6667);
+            server.nickname = this->config_->Read(path + "/nickname", "").ToStdString(wxMBConvUTF8());
+            server.auto_connect = this->config_->ReadBool(path + "/auto_connect", false);
+            if (server.name.empty() || server.host.empty() || server.nickname.empty()) {
+                continue;
+            }
+
+            auto saved_server = this->AddServer(server, true);
+            long channel_count = this->config_->ReadLong(path + "/channels/count", 0);
+            for (long channel = 0; channel < channel_count; ++channel) {
+                auto name = this->config_->Read(
+                        path + "/channels/" + std::to_string(channel), "").ToStdString(wxMBConvUTF8());
+                if (!name.empty()) {
+                    saved_server->config.channels.push_back(name);
+                }
+            }
+        }
+    }
+
+    void SaveServers() {
+        this->config_->SetPath("/");
+        this->config_->DeleteGroup("servers");
+
+        long saved_count = 0;
+        for (auto &server : this->servers_) {
+            if (!server->saved) {
+                continue;
+            }
+
+            std::string path = "/servers/" + std::to_string(saved_count);
+            this->config_->Write(path + "/name", wxString::FromUTF8(server->config.name));
+            this->config_->Write(path + "/host", wxString::FromUTF8(server->config.host));
+            this->config_->Write(path + "/port", server->config.port);
+            this->config_->Write(path + "/nickname", wxString::FromUTF8(server->config.nickname));
+            this->config_->Write(path + "/auto_connect", server->config.auto_connect);
+            this->config_->Write(path + "/channels/count", static_cast<long>(server->config.channels.size()));
+            for (size_t channel = 0; channel < server->config.channels.size(); ++channel) {
+                this->config_->Write(
+                        path + "/channels/" + std::to_string(channel),
+                        wxString::FromUTF8(server->config.channels[channel]));
+            }
+            ++saved_count;
+        }
+        this->config_->Write("/servers/count", saved_count);
+        this->config_->Flush();
+    }
+
+    Server *AddServer(const ServerConfig &config, bool saved) {
+        auto server = std::make_unique<Server>();
+        server->config = config;
+        server->saved = saved;
+        auto result = server.get();
+        result->tree_item = this->tree_->AppendItem(
+                this->tree_root_,
+                "[-] " + wxString::FromUTF8(config.name),
+                -1,
+                -1,
+                new BufferTreeData(result, ""));
+        this->servers_.push_back(std::move(server));
+        return result;
+    }
+
+    Buffer &EnsureBuffer(Server &server, const std::string &target) {
+        auto found = server.buffers.find(target);
+        if (found != server.buffers.end()) {
+            return found->second;
+        }
+
+        Buffer buffer;
+        buffer.tree_item = this->tree_->AppendItem(
+                server.tree_item,
+                wxString::FromUTF8(target),
+                -1,
+                -1,
+                new BufferTreeData(&server, target));
+        auto inserted = server.buffers.emplace(target, std::move(buffer));
+        this->tree_->Expand(server.tree_item);
+        return inserted.first->second;
+    }
+
+    void ShowWelcome() {
+        if (this->servers_.empty()) {
+            this->chat_output_->ChangeValue(
+                    "No servers have been added.\n\n"
+                    "Use Server > Add Server... or type /connect 127.0.0.1:6667 below.");
+        }
+    }
+
+    void UpdateServerLabel(Server &server) {
+        wxString prefix = "[-] ";
+        if (server.state == ConnectionState::Connecting) {
+            prefix = "[...] ";
+        } else if (server.state == ConnectionState::Connected) {
+            prefix = "[+] ";
+        }
+        this->tree_->SetItemText(server.tree_item, prefix + wxString::FromUTF8(server.config.name));
+    }
+
+    BufferTreeData *SelectedItem() const {
+        auto selection = this->tree_->GetSelection();
+        if (!selection.IsOk()) {
+            return nullptr;
+        }
+        return static_cast<BufferTreeData *>(this->tree_->GetItemData(selection));
+    }
+
+    Server *SelectedServer() const {
+        auto item = this->SelectedItem();
+        return item == nullptr ? nullptr : item->server;
+    }
+
+    void DisplaySelection() {
+        auto item = this->SelectedItem();
+        this->people_->Clear();
+        if (item == nullptr) {
+            this->ShowWelcome();
+            return;
+        }
+
+        if (item->target.empty()) {
+            this->chat_output_->ChangeValue(item->server->transcript);
+            return;
+        }
+
+        auto &buffer = item->server->buffers[item->target];
+        this->chat_output_->ChangeValue(buffer.transcript);
+        for (auto &nick : buffer.people) {
+            this->people_->Append(wxString::FromUTF8(nick));
+        }
+    }
+
+    void Append(Server &server, const std::string &target, const wxString &line) {
+        wxString *transcript = &server.transcript;
+        if (!target.empty()) {
+            transcript = &this->EnsureBuffer(server, target).transcript;
+        }
+        *transcript += line + "\n";
+
+        auto selected = this->SelectedItem();
+        if (selected != nullptr && selected->server == &server && selected->target == target) {
+            this->chat_output_->AppendText(line + "\n");
+        }
+    }
+
+    void Connect(Server &server) {
+        if (server.state != ConnectionState::Disconnected) {
+            return;
+        }
+
+        wxIPV4address address;
+        if (!address.Hostname(wxString::FromUTF8(server.config.host)) || !address.Service(server.config.port)) {
+            this->Append(server, "", "Could not resolve " + wxString::FromUTF8(server.config.host) + ".");
+            return;
+        }
+
+        // Start an asynchronous connection owned by this server entry.
+        server.socket = new wxSocketClient;
+        server.socket->SetClientData(&server);
+        server.socket->SetEventHandler(*this, ID_ServerSocket);
+        server.socket->SetNotify(wxSOCKET_CONNECTION_FLAG | wxSOCKET_INPUT_FLAG | wxSOCKET_LOST_FLAG);
+        server.socket->SetFlags(wxSOCKET_NOWAIT);
+        server.socket->Notify(true);
+        server.state = ConnectionState::Connecting;
+        server.received.clear();
+        server.offered_capabilities.clear();
+        server.enabled_capabilities.clear();
+        server.cap_ended = false;
+        this->UpdateServerLabel(server);
+        this->Append(
+                server,
+                "",
+                "Connecting to " + wxString::FromUTF8(server.config.host) + ":" +
+                        std::to_string(server.config.port) + "...");
+        server.socket->Connect(address, false);
+    }
+
+    void Disconnect(Server &server, const wxString &reason) {
+        if (server.socket != nullptr) {
+            server.socket->Notify(false);
+            server.socket->Close();
+            server.socket->Destroy();
+            server.socket = nullptr;
+        }
+        if (server.state != ConnectionState::Disconnected) {
+            this->Append(server, "", reason);
+        }
+        server.state = ConnectionState::Disconnected;
+        this->UpdateServerLabel(server);
+    }
+
+    void Send(Server &server, const std::string &line) {
+        if (server.socket == nullptr || !server.socket->IsConnected()) {
+            this->Append(server, "", "Not connected.");
+            return;
+        }
+        auto data = line + "\r\n";
+        server.socket->Write(data.data(), data.size());
+    }
+
+    void FinishCapabilityList(Server &server) {
+        std::vector<std::string> requested;
+        for (auto capability : {"message-tags", "server-time", "batch", "draft/chathistory"}) {
+            if (server.offered_capabilities.count(capability) != 0) {
+                requested.push_back(capability);
+            }
+        }
+
+        if (requested.empty()) {
+            this->Send(server, "CAP END");
+            server.cap_ended = true;
+            return;
+        }
+
+        std::string line = "CAP REQ :";
+        for (size_t i = 0; i < requested.size(); ++i) {
+            if (i != 0) {
+                line += " ";
+            }
+            line += requested[i];
+        }
+        this->Send(server, line);
+    }
+
+    void HandleCapabilityMessage(Server &server, const IrcMessage &message) {
+        if (message.params.size() < 3) {
+            return;
+        }
+
+        auto subcommand = message.params[1];
+        if (subcommand == "LS") {
+            bool continued = message.params.size() >= 4 && message.params[2] == "*";
+            std::istringstream capabilities(message.params.back());
+            std::string capability;
+            while (capabilities >> capability) {
+                auto value = capability.find('=');
+                server.offered_capabilities.insert(capability.substr(0, value));
+            }
+            if (!continued) {
+                this->FinishCapabilityList(server);
+            }
+            return;
+        }
+
+        if (subcommand == "ACK") {
+            std::istringstream capabilities(message.params.back());
+            std::string capability;
+            while (capabilities >> capability) {
+                server.enabled_capabilities.insert(capability);
+            }
+        }
+        if ((subcommand == "ACK" || subcommand == "NAK") && !server.cap_ended) {
+            this->Send(server, "CAP END");
+            server.cap_ended = true;
+        }
+    }
+
+    wxString FormatChatLine(const IrcMessage &message, const std::string &nick, const std::string &text) {
+        wxString timestamp;
+        auto time = message.tags.find("time");
+        if (time != message.tags.end() && time->second.size() >= 16) {
+            timestamp = "[" + wxString::FromUTF8(time->second.substr(11, 5)) + "] ";
+        }
+        return timestamp + "<" + wxString::FromUTF8(nick) + "> " + wxString::FromUTF8(text);
+    }
+
+    void AddPerson(Buffer &buffer, std::string nick) {
+        while (!nick.empty() && std::string("~&@%+").find(nick[0]) != std::string::npos) {
+            nick.erase(0, 1);
+        }
+        auto found = std::find_if(buffer.people.begin(), buffer.people.end(), [&](const std::string &person) {
+            return IrcEquals(person, nick);
+        });
+        if (!nick.empty() && found == buffer.people.end()) {
+            buffer.people.push_back(nick);
+            std::sort(buffer.people.begin(), buffer.people.end());
+        }
+    }
+
+    void RemovePerson(Buffer &buffer, const std::string &nick) {
+        buffer.people.erase(
+                std::remove_if(buffer.people.begin(), buffer.people.end(), [&](const std::string &person) {
+                    return IrcEquals(person, nick);
+                }),
+                buffer.people.end());
+    }
+
+    void HandleMessage(Server &server, const IrcMessage &message) {
+        if (message.command == "PING" && !message.params.empty()) {
+            this->Send(server, "PONG :" + message.params.back());
+            return;
+        }
+        if (message.command == "CAP") {
+            this->HandleCapabilityMessage(server, message);
+            return;
+        }
+        if (message.command == "001") {
+            server.state = ConnectionState::Connected;
+            this->UpdateServerLabel(server);
+            this->Append(server, "", "Connected as " + wxString::FromUTF8(server.config.nickname) + ".");
+            for (auto &channel : server.config.channels) {
+                this->Send(server, "JOIN " + channel);
+            }
+            return;
+        }
+
+        if (message.command == "JOIN" && !message.params.empty()) {
+            auto channel = message.params[0];
+            auto &buffer = this->EnsureBuffer(server, channel);
+            this->AddPerson(buffer, message.Nick());
+            this->Append(server, channel, "* " + wxString::FromUTF8(message.Nick()) + " joined");
+            if (IrcEquals(message.Nick(), server.config.nickname)) {
+                this->tree_->SelectItem(buffer.tree_item);
+                if (server.enabled_capabilities.count("draft/chathistory") != 0) {
+                    this->Send(server, "CHATHISTORY LATEST " + channel + " * 100");
+                }
+            }
+            return;
+        }
+
+        if (message.command == "353" && message.params.size() >= 4) {
+            auto &buffer = this->EnsureBuffer(server, message.params[2]);
+            std::istringstream names(message.params.back());
+            std::string nick;
+            while (names >> nick) {
+                this->AddPerson(buffer, nick);
+            }
+            this->DisplaySelection();
+            return;
+        }
+
+        if ((message.command == "PART" || message.command == "KICK") && !message.params.empty()) {
+            auto found = server.buffers.find(message.params[0]);
+            if (found != server.buffers.end()) {
+                this->RemovePerson(found->second, message.Nick());
+                this->Append(server, message.params[0], "* " + wxString::FromUTF8(message.Nick()) + " left");
+                this->DisplaySelection();
+            }
+            return;
+        }
+
+        if (message.command == "QUIT") {
+            for (auto &buffer : server.buffers) {
+                this->RemovePerson(buffer.second, message.Nick());
+            }
+            this->DisplaySelection();
+            return;
+        }
+
+        if (message.command == "PRIVMSG" && message.params.size() >= 2) {
+            auto target = message.params[0];
+            if (IrcEquals(target, server.config.nickname)) {
+                target = message.Nick();
+            }
+            this->Append(server, target, this->FormatChatLine(message, message.Nick(), message.params[1]));
+            return;
+        }
+
+        if (message.command == "NOTICE" && message.params.size() >= 2) {
+            auto target = message.params[0];
+            if (IrcEquals(target, server.config.nickname) || target == "*") {
+                target = "";
+            }
+            this->Append(server, target, "-" + wxString::FromUTF8(message.Nick()) + "- " +
+                    wxString::FromUTF8(message.params[1]));
+            return;
+        }
+
+        // Show registration, MOTD, and error text in the server buffer.
+        if (!message.command.empty() && std::isdigit(static_cast<unsigned char>(message.command[0])) &&
+                !message.params.empty()) {
+            this->Append(server, "", wxString::FromUTF8(message.params.back()));
+        } else if (message.command == "ERROR" && !message.params.empty()) {
+            this->Append(server, "", "Error: " + wxString::FromUTF8(message.params.back()));
+        }
+    }
+
+    void ReadSocket(Server &server) {
+        char buffer[4096];
+        do {
+            server.socket->Read(buffer, sizeof(buffer));
+            server.received.append(buffer, server.socket->LastCount());
+        } while (server.socket->LastCount() == sizeof(buffer));
+
+        size_t line_end;
+        while ((line_end = server.received.find("\r\n")) != std::string::npos) {
+            auto line = server.received.substr(0, line_end);
+            server.received.erase(0, line_end + 2);
+            this->HandleMessage(server, IrcMessage::Parse(line));
+        }
+    }
+
+    void Join(Server &server, const std::string &channel) {
+        if (server.state != ConnectionState::Connected) {
+            this->Append(server, "", "Connect before joining a channel.");
+            return;
+        }
+        if (channel.empty() || channel[0] != '#') {
+            this->Append(server, "", "Usage: /join #channel");
+            return;
+        }
+
+        auto found = std::find_if(server.config.channels.begin(), server.config.channels.end(), [&](const auto &saved) {
+            return IrcEquals(saved, channel);
+        });
+        if (server.saved && found == server.config.channels.end()) {
+            server.config.channels.push_back(channel);
+            this->SaveServers();
+        }
+        this->Send(server, "JOIN " + channel);
+    }
+
+    void HandleCommand(const std::string &input) {
+        auto space = input.find(' ');
+        auto command = Lowercase(input.substr(1, space == std::string::npos ? space : space - 1));
+        auto argument = space == std::string::npos ? "" : input.substr(space + 1);
+
+        if (command == "connect") {
+            if (argument.empty()) {
+                this->chat_output_->AppendText("Usage: /connect host[:port]\n");
+                return;
+            }
+
+            ServerConfig config;
+            config.name = argument;
+            config.host = argument;
+            config.nickname = wxGetUserId().ToStdString(wxMBConvUTF8());
+            auto colon = argument.rfind(':');
+            if (colon != std::string::npos && argument.find(':') == colon) {
+                long port;
+                if (!wxString::FromUTF8(argument.substr(colon + 1)).ToLong(&port) || port < 1 || port > 65535) {
+                    this->chat_output_->AppendText("Usage: /connect host[:port]\n");
+                    return;
+                }
+                config.host = argument.substr(0, colon);
+                config.port = port;
+            }
+            auto server = this->AddServer(config, false);
+            this->tree_->SelectItem(server->tree_item);
+            this->Connect(*server);
+            return;
+        }
+
+        auto server = this->SelectedServer();
+        if (server == nullptr) {
+            this->chat_output_->AppendText("Select a server first.\n");
+            return;
+        }
+        if (command == "join") {
+            this->Join(*server, argument);
+        } else if (command == "disconnect") {
+            this->Disconnect(*server, "Disconnected.");
+        } else {
+            this->Append(*server, "", "Unknown command: /" + wxString::FromUTF8(command));
+        }
     }
 
     void ApplyIcon() {
@@ -86,6 +652,84 @@ private:
 #endif
         if (icon.IsOk()) {
             this->SetIcon(icon);
+        }
+    }
+
+    void OnAddServer(wxCommandEvent &event) {
+        ServerDialog dialog(this);
+        if (dialog.ShowModal() != wxID_OK) {
+            return;
+        }
+        auto server = this->AddServer(dialog.GetServer(), true);
+        this->SaveServers();
+        this->tree_->SelectItem(server->tree_item);
+        this->Connect(*server);
+    }
+
+    void OnConnectServer(wxCommandEvent &event) {
+        auto server = this->SelectedServer();
+        if (server != nullptr) {
+            this->Connect(*server);
+        }
+    }
+
+    void OnDisconnectServer(wxCommandEvent &event) {
+        auto server = this->SelectedServer();
+        if (server != nullptr) {
+            this->Disconnect(*server, "Disconnected.");
+        }
+    }
+
+    void OnTreeSelection(wxTreeEvent &event) {
+        this->DisplaySelection();
+        this->input_->SetFocus();
+    }
+
+    void OnInput(wxCommandEvent &event) {
+        auto input = this->input_->GetValue().ToStdString(wxMBConvUTF8());
+        this->input_->Clear();
+        if (input.empty()) {
+            return;
+        }
+        if (input[0] == '/') {
+            this->HandleCommand(input);
+            return;
+        }
+
+        auto selected = this->SelectedItem();
+        if (selected == nullptr || selected->target.empty()) {
+            this->chat_output_->AppendText("Select a channel or conversation before sending a message.\n");
+            return;
+        }
+        if (selected->server->state != ConnectionState::Connected) {
+            this->Append(*selected->server, selected->target, "Not connected.");
+            return;
+        }
+        this->Send(*selected->server, "PRIVMSG " + selected->target + " :" + input);
+        this->Append(
+                *selected->server,
+                selected->target,
+                this->FormatChatLine(IrcMessage(), selected->server->config.nickname, input));
+    }
+
+    void OnSocket(wxSocketEvent &event) {
+        auto socket = event.GetSocket();
+        auto server = static_cast<Server *>(socket->GetClientData());
+        if (event.GetSocketEvent() == wxSOCKET_CONNECTION) {
+            this->Append(*server, "", "Socket connected. Registering with IRC...");
+            this->Send(*server, "CAP LS 302");
+            this->Send(*server, "NICK " + server->config.nickname);
+            this->Send(
+                    *server,
+                    "USER " + server->config.nickname + " 0 * :" + server->config.nickname);
+        } else if (event.GetSocketEvent() == wxSOCKET_INPUT) {
+            this->ReadSocket(*server);
+        } else if (event.GetSocketEvent() == wxSOCKET_LOST) {
+            server->socket = nullptr;
+            server->state = ConnectionState::Disconnected;
+            this->UpdateServerLabel(*server);
+            this->Append(*server, "", "Connection closed.");
+            socket->Destroy();
         }
     }
 
@@ -144,7 +788,12 @@ private:
 class IrcClientApp : public wxApp {
 public:
     bool OnInit() override {
-        auto *frame = new MainFrame();
+        auto empty = wxEmptyString;
+        auto *config = new wxFileConfig("ircclient", empty, empty, empty, wxCONFIG_USE_LOCAL_FILE);
+        config->EnableAutoSave();
+        wxConfigBase::Set(config);
+
+        auto *frame = new MainFrame(config);
         frame->Show();
         this->SetTopWindow(frame);
         return true;

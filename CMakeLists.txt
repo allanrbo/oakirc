@@ -55,7 +55,7 @@ if(SUPERBUILD)
             -DwxUSE_OPENGL=OFF
             -DwxUSE_SVG=OFF
             -DwxUSE_XML=OFF
-            -DwxUSE_SOCKETS=OFF
+            -DwxUSE_SOCKETS=ON
             -DwxUSE_URL=OFF
             -DwxUSE_PROTOCOL=OFF
             -DwxUSE_FS_INET=OFF
@@ -90,14 +90,28 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(wxWidgets CONFIG REQUIRED COMPONENTS core base)
+find_package(wxWidgets CONFIG REQUIRED COMPONENTS core base net)
+
+add_library(ircprotocol
+    src/ircmessage.cpp
+)
+
+target_include_directories(ircprotocol PUBLIC src)
 
 add_executable(ircclient
     src/main.cpp
+    src/serverdialog.cpp
     src/licenses.cpp
 )
 
-target_link_libraries(ircclient PRIVATE wx::core wx::base)
+target_link_libraries(ircclient PRIVATE ircprotocol wx::core wx::base wx::net)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(ircmessage_test tests/ircmessage_test.cpp)
+    target_link_libraries(ircmessage_test PRIVATE ircprotocol)
+    add_test(NAME ircmessage_test COMMAND ircmessage_test)
+endif()
 
 if(APPLE)
     target_sources(ircclient PRIVATE graphics/appicon/icon.icns)
