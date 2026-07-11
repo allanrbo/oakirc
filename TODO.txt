@@ -1,8 +1,6 @@
 TODO
 ====
 
-implement DMs. I guess just represent DM threads as channels. Does it make sense to let them be channels that begin with @ instead of #? Do what makes sense.
-
 The server console should have timestamps on its lines
 
 I think you mentioned you didn't have a way of saving passwords. I believe in ../filesremote/ I used some wxwidgets mechanism that used whatever OS key store exists. Use that.
@@ -14,6 +12,8 @@ We probably need a simple help dialog that lists the builtin slash commands.
 
 DONE
 ====
+implement DMs. I guess just represent DM threads as channels. Does it make sense to let them be channels that begin with @ instead of #? Do what makes sense.
+
 Is the margin between the UI elements the default right now? If it's indeed already oS default, then leave it alone. If it's arbitrarily chosen, then please make it smaller. So, less margin between the UI elements.
 
 There should be a settings page (take inspiration from the config settings page in the ../filesremote/ project), and it should have an option to hide noisy messages like

@@ -211,7 +211,7 @@ private:
                 wxTE_MULTILINE | wxTE_READONLY);
         chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 4);
         this->input_ = new wxTextCtrl(panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
-        this->input_->SetHint("Type a message or a command such as /join #channel");
+        this->input_->SetHint("Type a message, /join #channel, or /query nickname");
         this->input_->Bind(wxEVT_TEXT_ENTER, &MainFrame::OnInput, this);
         this->input_->Bind(wxEVT_KEY_DOWN, &MainFrame::OnInputKeyDown, this);
         chat_sizer->Add(this->input_, 0, wxEXPAND);
@@ -256,6 +256,15 @@ private:
                     this->EnsureBuffer(*saved_server, name);
                 }
             }
+            long query_count = this->config_->ReadLong(path + "/queries/count", 0);
+            for (long query = 0; query < query_count; ++query) {
+                auto name = this->config_->Read(
+                        path + "/queries/" + std::to_string(query), "").ToStdString(wxMBConvUTF8());
+                if (!name.empty()) {
+                    saved_server->config.queries.push_back(name);
+                    this->EnsureBuffer(*saved_server, name);
+                }
+            }
         }
     }
 
@@ -283,6 +292,12 @@ private:
                 this->config_->Write(
                         path + "/channels/" + std::to_string(channel),
                         wxString::FromUTF8(server->config.channels[channel]));
+            }
+            this->config_->Write(path + "/queries/count", static_cast<long>(server->config.queries.size()));
+            for (size_t query = 0; query < server->config.queries.size(); ++query) {
+                this->config_->Write(
+                        path + "/queries/" + std::to_string(query),
+                        wxString::FromUTF8(server->config.queries[query]));
             }
             ++saved_count;
         }
@@ -792,6 +807,11 @@ private:
             for (auto &channel : server.config.channels) {
                 this->Send(server, "JOIN " + channel);
             }
+            if (server.enabled_capabilities.count("draft/chathistory") != 0) {
+                for (auto &query : server.config.queries) {
+                    this->Send(server, "CHATHISTORY LATEST " + query + " * 100");
+                }
+            }
             return;
         }
 
@@ -848,6 +868,14 @@ private:
             auto target = message.params[0];
             if (IrcEquals(target, server.config.nickname)) {
                 target = message.Nick();
+                auto found = std::find_if(
+                        server.config.queries.begin(), server.config.queries.end(), [&](const auto &query) {
+                            return IrcEquals(query, target);
+                        });
+                if (server.saved && found == server.config.queries.end()) {
+                    server.config.queries.push_back(target);
+                    this->SaveServers();
+                }
             }
             this->Append(server, target, this->FormatChatLine(message, message.Nick(), message.params[1]));
             return;
@@ -923,6 +951,31 @@ private:
         this->Send(server, "JOIN " + channel);
     }
 
+    void Query(Server &server, const std::string &nick) {
+        if (server.state != ConnectionState::Connected) {
+            this->Append(server, "", "Connect before opening a direct message.");
+            return;
+        }
+        if (nick.empty() || nick.find(' ') != std::string::npos || nick[0] == '#') {
+            this->Append(server, "", "Usage: /query nickname");
+            return;
+        }
+
+        auto found = std::find_if(server.config.queries.begin(), server.config.queries.end(), [&](const auto &query) {
+            return IrcEquals(query, nick);
+        });
+        bool new_query = found == server.config.queries.end();
+        if (server.saved && new_query) {
+            server.config.queries.push_back(nick);
+            this->SaveServers();
+        }
+        auto &buffer = this->EnsureBuffer(server, nick);
+        this->tree_->SelectItem(buffer.tree_item);
+        if (new_query && server.enabled_capabilities.count("draft/chathistory") != 0) {
+            this->Send(server, "CHATHISTORY LATEST " + nick + " * 100");
+        }
+    }
+
     void HandleCommand(const std::string &input) {
         auto space = input.find(' ');
         auto command = Lowercase(input.substr(1, space == std::string::npos ? space : space - 1));
@@ -961,6 +1014,8 @@ private:
         }
         if (command == "join") {
             this->Join(*server, argument);
+        } else if (command == "query") {
+            this->Query(*server, argument);
         } else if (command == "disconnect") {
             this->Disconnect(*server, "Disconnected.");
         } else {

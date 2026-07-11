@@ -16,6 +16,7 @@ struct ServerConfig {
     bool tls = true;
     bool verify_tls = true;
     std::vector<std::string> channels;
+    std::vector<std::string> queries;
 };
 
 class ServerDialog : public wxDialog {
