@@ -1,9 +1,11 @@
 #include <wx/aboutdlg.h>
 #include <wx/cmdline.h>
 #include <wx/fileconf.h>
+#include <wx/filename.h>
 #include <wx/preferences.h>
 #include <wx/secretstore.h>
 #include <wx/socket.h>
+#include <wx/stdpaths.h>
 #include <wx/timer.h>
 #include <wx/treectrl.h>
 #include <wx/wx.h>
@@ -128,12 +130,13 @@ wxString OpenSslError(const wxString &message) {
 
 class MainFrame : public wxFrame {
 public:
-    MainFrame(wxConfigBase *config, std::string profile) :
+    MainFrame(wxConfigBase *config, std::string config_path, bool show_config_name) :
             wxFrame(
                     nullptr,
                     wxID_ANY,
-                    profile.empty() ? "IRC Client" : "IRC Client - " + wxString::FromUTF8(profile)),
-            config_(config), profile_(std::move(profile)) {
+                    show_config_name ? "IRC Client - " + wxFileName(wxString::FromUTF8(config_path)).GetName() :
+                                       "IRC Client"),
+            config_(config), config_path_(std::move(config_path)) {
         this->CreateMenus();
         this->CreateContent();
         this->ApplyIcon();
@@ -174,7 +177,7 @@ public:
 
 private:
     wxConfigBase *config_;
-    std::string profile_;
+    std::string config_path_;
     wxTreeCtrl *tree_;
     wxTextCtrl *chat_output_;
     wxTextCtrl *input_;
@@ -564,9 +567,7 @@ private:
 
     wxString PasswordKey(const ServerConfig &server) const {
         wxString key = "ircclient/";
-        if (!this->profile_.empty()) {
-            key += wxString::FromUTF8(this->profile_) + "/";
-        }
+        key += wxString::FromUTF8(this->config_path_) + "/";
         return key + wxString::FromUTF8(server.host) + ":" + std::to_string(server.port) + "/" +
                 wxString::FromUTF8(server.account);
     }
@@ -1491,21 +1492,14 @@ class IrcClientApp : public wxApp {
 public:
     void OnInitCmdLine(wxCmdLineParser &parser) override {
         wxApp::OnInitCmdLine(parser);
-        parser.AddOption(wxEmptyString, "profile", "use an independent settings profile", wxCMD_LINE_VAL_STRING);
+        parser.AddOption(wxEmptyString, "config", "use an explicit settings file", wxCMD_LINE_VAL_STRING);
     }
 
     bool OnCmdLineParsed(wxCmdLineParser &parser) override {
         if (!wxApp::OnCmdLineParsed(parser)) {
             return false;
         }
-        parser.Found("profile", &this->profile_);
-        auto profile = this->profile_.ToStdString(wxMBConvUTF8());
-        if (std::any_of(profile.begin(), profile.end(), [](unsigned char c) {
-                    return !std::isalnum(c) && c != '-' && c != '_';
-                })) {
-            wxLogError("Profile names may only contain letters, numbers, '-' and '_'.");
-            return false;
-        }
+        this->custom_config_ = parser.Found("config", &this->config_option_);
         return true;
     }
 
@@ -1513,20 +1507,45 @@ public:
         if (!wxApp::OnInit()) {
             return false;
         }
+        wxStandardPaths::Get().SetFileLayout(wxStandardPaths::FileLayout_XDG);
+        wxFileName config_file;
+        if (this->custom_config_) {
+            config_file.Assign(this->config_option_);
+            config_file.MakeAbsolute();
+            if (config_file.GetFullName().empty()) {
+                wxLogError("The config path must name a file.");
+                return false;
+            }
+        } else {
+            config_file.AssignDir(wxStandardPaths::Get().GetUserConfigDir());
+            config_file.AppendDir("ircclient");
+            config_file.SetFullName("ircclient.conf");
+        }
+
+        if (!wxDirExists(config_file.GetPath()) &&
+                !wxFileName::Mkdir(config_file.GetPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
+            wxLogError("Could not create config directory: " + config_file.GetPath());
+            return false;
+        }
+
         auto empty = wxEmptyString;
-        auto app_name = this->profile_.empty() ? "ircclient" : "ircclient-" + this->profile_;
-        auto *config = new wxFileConfig(app_name, empty, empty, empty, wxCONFIG_USE_LOCAL_FILE);
+        auto *config = new wxFileConfig(
+                "ircclient", empty, config_file.GetFullPath(), empty, wxCONFIG_USE_LOCAL_FILE);
         config->EnableAutoSave();
         wxConfigBase::Set(config);
 
-        auto *frame = new MainFrame(config, this->profile_.ToStdString(wxMBConvUTF8()));
+        auto *frame = new MainFrame(
+                config,
+                config_file.GetFullPath().ToStdString(wxMBConvUTF8()),
+                this->custom_config_);
         frame->Show();
         this->SetTopWindow(frame);
         return true;
     }
 
 private:
-    wxString profile_;
+    wxString config_option_;
+    bool custom_config_ = false;
 };
 
 wxIMPLEMENT_APP(IrcClientApp);

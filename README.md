@@ -22,7 +22,9 @@ to the settings file.
 
 See `README.DEVELOPER.md` for build instructions.
 
-Run independent saved identities with named profiles:
+The default settings file follows the XDG convention on Linux and is stored
+at `~/.config/ircclient/ircclient.conf`. Run independent saved identities by
+passing explicit settings files:
 
-    ./ircclient --profile work
-    ./ircclient --profile test
+    ./ircclient --config ~/.config/ircclient/work.conf
+    ./ircclient --config ~/.config/ircclient/test.conf
