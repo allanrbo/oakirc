@@ -1,8 +1,6 @@
 TODO
 ====
 
-Is the margin between the UI elements the default right now? If it's indeed already oS default, then leave it alone. If it's arbitrarily chosen, then please make it smaller. So, less margin between the UI elements.
-
 implement DMs. I guess just represent DM threads as channels. Does it make sense to let them be channels that begin with @ instead of #? Do what makes sense.
 
 The server console should have timestamps on its lines
@@ -16,6 +14,8 @@ We probably need a simple help dialog that lists the builtin slash commands.
 
 DONE
 ====
+Is the margin between the UI elements the default right now? If it's indeed already oS default, then leave it alone. If it's arbitrarily chosen, then please make it smaller. So, less margin between the UI elements.
+
 There should be a settings page (take inspiration from the config settings page in the ../filesremote/ project), and it should have an option to hide noisy messages like
 [22:06] <HistServ> allan quit (connection closed)
 [22:07] <HistServ> allan joined the channel

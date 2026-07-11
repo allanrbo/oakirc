@@ -198,7 +198,7 @@ private:
         this->tree_root_ = this->tree_->AddRoot("Servers");
         this->tree_->Bind(wxEVT_TREE_SEL_CHANGED, &MainFrame::OnTreeSelection, this);
         this->tree_->Bind(wxEVT_TREE_ITEM_MENU, &MainFrame::OnTreeMenu, this);
-        window_sizer->Add(this->tree_, 0, wxEXPAND | wxALL, 8);
+        window_sizer->Add(this->tree_, 0, wxEXPAND | wxALL, 4);
 
         // Keep the conversation and message entry in the center.
         auto *chat_sizer = new wxBoxSizer(wxVERTICAL);
@@ -209,13 +209,13 @@ private:
                 wxDefaultPosition,
                 wxDefaultSize,
                 wxTE_MULTILINE | wxTE_READONLY);
-        chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 8);
+        chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 4);
         this->input_ = new wxTextCtrl(panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
         this->input_->SetHint("Type a message or a command such as /join #channel");
         this->input_->Bind(wxEVT_TEXT_ENTER, &MainFrame::OnInput, this);
         this->input_->Bind(wxEVT_KEY_DOWN, &MainFrame::OnInputKeyDown, this);
         chat_sizer->Add(this->input_, 0, wxEXPAND);
-        window_sizer->Add(chat_sizer, 1, wxEXPAND | wxTOP | wxBOTTOM, 8);
+        window_sizer->Add(chat_sizer, 1, wxEXPAND | wxTOP | wxBOTTOM, 4);
 
         // Use a fixed-width font for conversation text and message composition.
         wxFont chat_font(wxFontInfo(this->GetFont().GetPointSize()).Family(wxFONTFAMILY_TELETYPE));
@@ -225,7 +225,7 @@ private:
         // Show the people in the active channel on the right.
         this->people_ = new wxListBox(panel, wxID_ANY);
         this->people_->SetMinSize(wxSize(180, -1));
-        window_sizer->Add(this->people_, 0, wxEXPAND | wxALL, 8);
+        window_sizer->Add(this->people_, 0, wxEXPAND | wxALL, 4);
         panel->SetSizer(window_sizer);
     }
 
