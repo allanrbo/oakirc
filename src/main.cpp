@@ -190,10 +190,12 @@ private:
         server_menu->Append(ID_DisconnectServer, "Disconnec&t");
         server_menu->Append(ID_DeleteServer, "&Delete Server...");
         server_menu->AppendSeparator();
-        server_menu->Append(wxID_PREFERENCES);
-        server_menu->AppendSeparator();
         server_menu->Append(wxID_EXIT, "E&xit\tCtrl-Q");
         menu_bar->Append(server_menu, "&Server");
+
+        auto *edit_menu = new wxMenu;
+        edit_menu->Append(wxID_PREFERENCES);
+        menu_bar->Append(edit_menu, "&Edit");
 
         auto *help_menu = new wxMenu;
         help_menu->Append(ID_ShowCommands, "&Commands...");

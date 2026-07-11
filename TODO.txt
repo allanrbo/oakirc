@@ -1,8 +1,6 @@
 TODO
 ====
 
-I don't think I agree with preferences being under the server menu item... Maybe under an "Edit" menu item or something? Or any other ideas? Look also in ../filesremote/ for inspiration.
-
 I need to be able to run multiple different instances in parallel. But right now doing so causes them to try to connect to the same servers with the same usernames and then fails i guess.
 
 Also, i noticed that when failing to connect (because of duplicate user name), and then editing the server and then successfully connecting, it seems that I was in a state where the channel was in the selector on the left, but the channel was dead. Nobody in it, and couldnt write to it I think. I was able to revive it by doing a /join. But this should never be the case. If the channel is in the channel selector it should be alive.
@@ -12,6 +10,8 @@ Hm, when I joined a channel, I got the history printout _after_ the "* allan2 jo
 
 DONE
 ====
+I don't think I agree with preferences being under the server menu item... Maybe under an "Edit" menu item or something? Or any other ideas? Look also in ../filesremote/ for inspiration.
+
 I want some kind of indication that the TCP stream is alive and the client is connected to the server. Is it at all possible to do some socket operation that explictely just sends an empty keepalive frame, so we can show in the UI how many seconds since last frame? Or is that only possible with the socket option and then it happens in the background? Is there such a thing as a ping irc command? If so, can we use this and also show the ping time somewhere?
 
 looks like the "hide histserv" setting only applied after restarting the app. It should apply instantly.
