@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=IRC Client
+Comment=IRCv3 desktop client
+Icon=ircclient
+Exec=ircclient
+Terminal=false
+Categories=Utility;
