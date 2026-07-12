@@ -55,6 +55,7 @@ struct IrcTextSpan {
 
 std::string FormatBufferMessage(const BufferMessage &message);
 std::vector<IrcTextSpan> ParseIrcFormatting(const std::string &text);
+std::vector<std::string> ExtractIrcLines(std::string &received);
 std::string IrcCasefold(std::string value, const std::string &case_mapping);
 bool IrcEquals(const std::string &left, const std::string &right, const std::string &case_mapping);
 std::string StripIrcFormatting(const std::string &text);

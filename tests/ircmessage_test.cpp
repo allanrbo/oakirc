@@ -52,6 +52,47 @@ bool TestMessageTags() {
            Check(message.command == "NOTICE", "tagged command was not parsed");
 }
 
+bool TestPartialLines() {
+    //
+    // Arrange
+    //
+    std::string received = ":alice PRIVMSG #test :one\r\n:bob PRIVMSG #test :par";
+
+    //
+    // Act
+    //
+    auto first = ExtractIrcLines(received);
+    received += "tial\r\n";
+    auto second = ExtractIrcLines(received);
+
+    //
+    // Assert
+    //
+    return Check(first.size() == 1 && first[0] == ":alice PRIVMSG #test :one",
+                   "complete line was not extracted") &&
+           Check(second.size() == 1 && second[0] == ":bob PRIVMSG #test :partial",
+                   "fragmented line was not reassembled") &&
+           Check(received.empty(), "received buffer was not consumed");
+}
+
+bool TestMalformedMessage() {
+    //
+    // Arrange
+    //
+    std::string line = "@broken-tag-without-command";
+
+    //
+    // Act
+    //
+    auto message = IrcMessage::Parse(line);
+
+    //
+    // Assert
+    //
+    return Check(message.command.empty(), "malformed tagged message produced a command") &&
+           Check(message.params.empty(), "malformed tagged message produced parameters");
+}
+
 bool TestFormattingRemoval() {
     //
     // Arrange
@@ -168,7 +209,8 @@ bool TestCaseMapping() {
 }  // namespace
 
 int main() {
-    if (!TestPrivmsg() || !TestMessageTags() || !TestFormattingRemoval() || !TestMultilineFormattingRemoval() ||
+    if (!TestPrivmsg() || !TestMessageTags() || !TestPartialLines() || !TestMalformedMessage() ||
+            !TestFormattingRemoval() || !TestMultilineFormattingRemoval() ||
             !TestFormattingSpans() || !TestStructuredMessageFormatting() || !TestCaseMapping()) {
         return 1;
     }

@@ -1,0 +1,157 @@
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+
+def run_server(listener, wire):
+    connection, address = listener.accept()
+    registered = False
+    pending = b""
+    with connection:
+        while True:
+            data = connection.recv(4096)
+            if not data:
+                return
+            pending += data
+            while b"\r\n" in pending:
+                raw, pending = pending.split(b"\r\n", 1)
+                line = raw.decode()
+                wire.append(line)
+                command = line.split(" ", 1)[0]
+                if command == "CAP" and "LS" in line:
+                    connection.sendall(
+                        b":test CAP * LS :message-tags server-time batch draft/chathistory "
+                        b"echo-message labeled-response standard-replies\r\n"
+                    )
+                elif command == "CAP" and "REQ" in line:
+                    capabilities = line.split(" :", 1)[1]
+                    connection.sendall(f":test CAP * ACK :{capabilities}\r\n".encode())
+                elif command == "CAP" and "END" in line and not registered:
+                    registered = True
+                    connection.sendall(b":test 001 integration :Welcome\r\n")
+                    connection.sendall(
+                        b":test 005 integration CHATHISTORY=100 MSGREFTYPES=msgid,timestamp :supported\r\n"
+                    )
+                elif "CHATHISTORY TARGETS" in line:
+                    connection.sendall(b":test BATCH +targets draft/chathistory-targets\r\n")
+                    connection.sendall(b":test BATCH -targets\r\n")
+                elif "JOIN #integration" in line:
+                    connection.sendall(b":integration!u@h JOIN #integration\r\n")
+                    connection.sendall(b":test 353 integration = #integration :integration alice bob\r\n")
+                    connection.sendall(b":test 366 integration #integration :End\r\n")
+                elif "CHATHISTORY LATEST #integration" in line:
+                    connection.sendall(b":test BATCH +history chathistory #integration\r\n")
+                    connection.sendall(
+                        b"@batch=history;time=2026-07-12T10:01:00.000Z;msgid=old "
+                        b":alice!u@h PRIVMSG #integration :history line\r\n"
+                    )
+                    connection.sendall(b":test BATCH -history\r\n")
+                    connection.sendall(
+                        b"@time=2026-07-12T10:02:00.000Z;msgid=live "
+                        b":bob!u@h PRIVMSG #integration :live line\r"
+                    )
+                    time.sleep(0.05)
+                    connection.sendall(b"\n")
+
+
+def wait_for_window(title):
+    for attempt in range(100):
+        result = subprocess.run(
+            ["xdotool", "search", "--onlyvisible", "--name", title],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.splitlines()[0]
+        time.sleep(0.1)
+    raise RuntimeError("client window did not appear")
+
+
+def main():
+    if os.environ.get("IRCCLIENT_TEST_XVFB") != "1":
+        os.environ["IRCCLIENT_TEST_XVFB"] = "1"
+        os.execvp(
+            "xvfb-run",
+            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
+            sys.argv,
+        )
+
+    #
+    # Arrange
+    #
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    wire = []
+    server = threading.Thread(target=run_server, args=(listener, wire))
+    server.start()
+
+    config = tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False)
+    config.write(f"""[servers]
+count=1
+[servers/0]
+name=Protocol Integration
+host=127.0.0.1
+port={port}
+nickname=integration
+account=
+tls=0
+verify_tls=1
+desired_connected=1
+history_since=2026-07-12T09:00:00.000Z
+[servers/0/channels]
+count=1
+0=#integration
+[servers/0/channels/0]
+joined=1
+[servers/0/channel_reads]
+[servers/0/queries]
+count=0
+""")
+    config.close()
+    screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    screenshot.close()
+
+    #
+    # Act
+    #
+    client = subprocess.Popen([sys.argv[1], "--config", config.name])
+    try:
+        window = wait_for_window("IRC Client - " + os.path.basename(config.name).removesuffix(".conf"))
+        time.sleep(2)
+        subprocess.run(["xdotool", "windowfocus", window], check=True)
+        subprocess.run(["xdotool", "mousemove", "--window", window, "450", "575", "click", "1"], check=True)
+        subprocess.run(["xdotool", "type", "--clearmodifiers", "/me waves"], check=True)
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+        time.sleep(0.5)
+        subprocess.run(["import", "-window", window, screenshot.name], check=True)
+        transcript = subprocess.run(
+            ["tesseract", screenshot.name, "stdout"], capture_output=True, text=True, check=True
+        ).stdout
+    finally:
+        client.terminate()
+        client.wait(timeout=5)
+        listener.close()
+        server.join(timeout=5)
+        os.unlink(config.name)
+        os.unlink(screenshot.name)
+
+    #
+    # Assert
+    #
+    assert any(line.startswith("CAP REQ :") and "draft/chathistory" in line for line in wire)
+    assert any("CHATHISTORY TARGETS" in line for line in wire)
+    assert any("CHATHISTORY LATEST #integration" in line for line in wire)
+    assert any("PRIVMSG #integration :\x01ACTION waves\x01" in line for line in wire)
+    assert "history line" in transcript
+    assert "live line" in transcript
+
+
+if __name__ == "__main__":
+    main()

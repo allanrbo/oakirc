@@ -115,6 +115,21 @@ if(BUILD_TESTING)
     add_executable(ircmessage_test tests/ircmessage_test.cpp)
     target_link_libraries(ircmessage_test PRIVATE ircprotocol)
     add_test(NAME ircmessage_test COMMAND ircmessage_test)
+    if(UNIX AND NOT APPLE)
+        find_package(Python3 COMPONENTS Interpreter)
+        find_program(XVFB_RUN xvfb-run)
+        find_program(XDOTOOL xdotool)
+        find_program(IMAGEMAGICK_IMPORT import)
+        find_program(TESSERACT tesseract)
+        if(Python3_Interpreter_FOUND AND XVFB_RUN AND XDOTOOL AND IMAGEMAGICK_IMPORT AND TESSERACT)
+            add_test(
+                NAME protocol_integration_test
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/protocol_integration_test.py
+                        $<TARGET_FILE:ircclient>
+            )
+            set_tests_properties(protocol_integration_test PROPERTIES TIMEOUT 20)
+        endif()
+    endif()
 endif()
 
 if(APPLE)

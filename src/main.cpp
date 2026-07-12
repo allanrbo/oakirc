@@ -2956,10 +2956,7 @@ private:
             server.last_received = std::chrono::steady_clock::now();
         }
 
-        size_t line_end;
-        while ((line_end = server.received.find("\r\n")) != std::string::npos) {
-            auto line = server.received.substr(0, line_end);
-            server.received.erase(0, line_end + 2);
+        for (auto &line : ExtractIrcLines(server.received)) {
             this->HandleMessage(server, IrcMessage::Parse(line));
         }
     }

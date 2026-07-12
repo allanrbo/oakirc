@@ -3,8 +3,6 @@ TODO
 
 (for each of these TODO items that refer to something in ROADMAP.md, probably respect the "## Recommended implementation sequence" in ROADMAP.md)
 
-Implement "### 5. Protocol tests" from ROADMAP.md
-
 Implement "### 16. Synchronized read markers" from ROADMAP.md
     Except the part about offline history. I shuld c
 
@@ -21,6 +19,8 @@ Implement "### 22. Ignore and filtering rules" from ROADMAP.md
 
 DONE
 ====
+Implement "### 5. Protocol tests" from ROADMAP.md
+
 Implement "### 4. Robust connection state machine" from ROADMAP.md
 
 Implement "### 18. Modern message features" from ROADMAP.md

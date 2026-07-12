@@ -188,6 +188,16 @@ std::vector<IrcTextSpan> ParseIrcFormatting(const std::string &text) {
     return spans;
 }
 
+std::vector<std::string> ExtractIrcLines(std::string &received) {
+    std::vector<std::string> lines;
+    size_t line_end;
+    while ((line_end = received.find("\r\n")) != std::string::npos) {
+        lines.push_back(received.substr(0, line_end));
+        received.erase(0, line_end + 2);
+    }
+    return lines;
+}
+
 std::string IrcCasefold(std::string value, const std::string &case_mapping) {
     for (char &c : value) {
         if (c >= 'A' && c <= 'Z') {
