@@ -2,6 +2,7 @@
 #include <wx/cmdline.h>
 #include <wx/fileconf.h>
 #include <wx/filename.h>
+#include <wx/notifmsg.h>
 #include <wx/preferences.h>
 #include <wx/secretstore.h>
 #include <wx/socket.h>
@@ -290,6 +291,9 @@ private:
     size_t completion_index_ = 0;
     long completion_start_ = -1;
     long completion_end_ = -1;
+    std::unique_ptr<wxNotificationMessage> notification_;
+    Server *notification_server_ = nullptr;
+    std::string notification_target_;
 
     void CreateMenus() {
         auto *menu_bar = new wxMenuBar;
@@ -856,6 +860,7 @@ private:
                     this->IsChannel(server, target) ? BufferKind::Channel : BufferKind::Query);
             buffer->messages.push_back(std::move(message));
             this->RecalculateUnread(server, target, *buffer);
+            this->MaybeShowNotification(server, target, *buffer, buffer->messages.back());
         }
 
         auto selected = this->SelectedItem();
@@ -1646,6 +1651,93 @@ private:
         return false;
     }
 
+    void CloseNotification(Server &server, const std::string &target) {
+        if (this->notification_ == nullptr || this->notification_server_ != &server ||
+                !IrcEquals(this->notification_target_, target, server.case_mapping)) {
+            return;
+        }
+        this->notification_->Close();
+        this->notification_.reset();
+        this->notification_server_ = nullptr;
+        this->notification_target_.clear();
+    }
+
+    void OnNotificationClick(wxCommandEvent &event) {
+        if (this->notification_server_ == nullptr) {
+            return;
+        }
+        auto *server = this->notification_server_;
+        auto target = this->notification_target_;
+        this->CallAfter([this, server, target]() {
+            auto buffer = this->FindBuffer(*server, target);
+            if (buffer != nullptr) {
+                this->Show();
+                this->Raise();
+                this->tree_->SelectItem(buffer->tree_item);
+                this->input_->SetFocus();
+            }
+        });
+    }
+
+    void MaybeShowNotification(
+            Server &server,
+            const std::string &target,
+            const Buffer &buffer,
+            const BufferMessage &message) {
+        bool relevant_type = message.type == MessageType::Chat || message.type == MessageType::Notice ||
+                message.type == MessageType::Action;
+        if (!this->config_->ReadBool("/notifications", true) || message.historical || !relevant_type ||
+                this->IsActive() || IrcEquals(message.sender, server.config.nickname, server.case_mapping)) {
+            return;
+        }
+
+        bool direct_message = buffer.kind == BufferKind::Query;
+        bool highlight = !direct_message && this->ContainsHighlight(server, message.text);
+        if (!direct_message && !highlight &&
+                !this->config_->ReadBool("/notify_channel_messages", false)) {
+            return;
+        }
+
+        if (this->notification_ != nullptr) {
+            this->notification_->Close();
+            this->notification_.reset();
+        }
+        wxString title;
+        if (direct_message) {
+            title = "Direct message from " + wxString::FromUTF8(message.sender);
+        } else if (highlight) {
+            title = "Mention by " + wxString::FromUTF8(message.sender) + " in " +
+                    wxString::FromUTF8(target);
+        } else {
+            title = wxString::FromUTF8(message.sender) + " in " + wxString::FromUTF8(target);
+        }
+        auto body = this->config_->ReadBool("/hide_notification_text", false) ?
+                wxString("New message") : wxString::FromUTF8(StripIrcFormatting(message.text));
+        this->notification_ = std::make_unique<wxNotificationMessage>(title, body, this);
+        this->notification_server_ = &server;
+        this->notification_target_ = target;
+        this->notification_->Bind(
+                wxEVT_NOTIFICATION_MESSAGE_CLICK, &MainFrame::OnNotificationClick, this);
+        this->notification_->Bind(
+                wxEVT_NOTIFICATION_MESSAGE_ACTION, &MainFrame::OnNotificationClick, this);
+        this->notification_->AddAction(wxID_OPEN, "Open");
+        auto *notification = this->notification_.get();
+        this->notification_->Bind(wxEVT_NOTIFICATION_MESSAGE_DISMISSED, [this, notification](wxCommandEvent &event) {
+            this->CallAfter([this, notification]() {
+                if (this->notification_.get() == notification) {
+                    this->notification_.reset();
+                    this->notification_server_ = nullptr;
+                    this->notification_target_.clear();
+                }
+            });
+        });
+        if (!this->notification_->Show()) {
+            this->notification_.reset();
+            this->notification_server_ = nullptr;
+            this->notification_target_.clear();
+        }
+    }
+
     void MarkBufferRead(Server &server, const std::string &target, Buffer &buffer) {
         auto latest = this->HistoryBoundary(buffer, false);
         if (latest != nullptr) {
@@ -1655,6 +1747,7 @@ private:
         buffer.unread_count = 0;
         buffer.unread_kind = UnreadKind::None;
         this->UpdateBufferLabel(server, target, buffer);
+        this->CloseNotification(server, target);
     }
 
     void RecalculateUnread(Server &server, const std::string &target, Buffer &buffer) {

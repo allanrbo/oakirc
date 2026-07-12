@@ -48,7 +48,7 @@ if(SUPERBUILD)
             -DwxUSE_WXHTML_HELP=OFF
             -DwxUSE_XRC=OFF
             -DwxUSE_LIBSDL=OFF
-            -DwxUSE_LIBNOTIFY=OFF
+            -DwxUSE_LIBNOTIFY=ON
             -DwxUSE_LIBMSPACK=OFF
             -DwxUSE_LIBGNOMEVFS=OFF
             -DwxUSE_WEBREQUEST=OFF

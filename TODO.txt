@@ -7,9 +7,6 @@ Implement "### 4. Robust connection state machine" from ROADMAP.md
 
 Implement "### 5. Protocol tests" from ROADMAP.md
 
-Implement "### 7. Desktop notifications" from ROADMAP.md
-  I believe wxwidgets has some built-ins for this
-
 Implement "### 11. Buffer management" from ROADMAP.md
 
 Implement "### 12. Logging and search" from ROADMAP.md
@@ -35,6 +32,9 @@ Implement "### 22. Ignore and filtering rules" from ROADMAP.md
 
 DONE
 ====
+Implement "### 7. Desktop notifications" from ROADMAP.md
+  I believe wxwidgets has some built-ins for this
+
 Implement "### 10. Better message rendering" from ROADMAP.md
 
 Implement "### 9. Essential commands" from ROADMAP.md
