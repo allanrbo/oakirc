@@ -351,9 +351,10 @@ private:
                 wxEmptyString,
                 wxDefaultPosition,
                 wxDefaultSize,
-                wxTE_MULTILINE | wxTE_READONLY);
+                wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2 | wxTE_AUTO_URL);
         this->chat_output_->Bind(wxEVT_MOUSEWHEEL, &MainFrame::OnChatMouseWheel, this);
         this->chat_output_->Bind(wxEVT_SCROLLWIN_THUMBRELEASE, &MainFrame::OnChatScroll, this);
+        this->chat_output_->Bind(wxEVT_TEXT_URL, &MainFrame::OnTextUrl, this);
         chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 4);
         this->input_ = new wxTextCtrl(
                 panel,
@@ -598,12 +599,12 @@ private:
         }
 
         if (item->target.empty()) {
-            this->chat_output_->ChangeValue(this->RenderMessages(item->server->messages));
+            this->RenderMessages(item->server->messages);
             return;
         }
 
         auto &buffer = item->server->buffers[item->target];
-        this->chat_output_->ChangeValue(this->RenderBuffer(buffer));
+        this->RenderBuffer(buffer);
         for (auto &person : buffer.people) {
             this->people_->Append(wxString::FromUTF8(person.prefixes + person.nick));
         }
@@ -633,28 +634,139 @@ private:
         this->input_->EnableProofCheck(options);
     }
 
-    wxString RenderMessages(const std::vector<BufferMessage> &messages) const {
-        wxString transcript;
-        for (auto &message : messages) {
-            transcript += wxString::FromUTF8(FormatBufferMessage(message)) + "\n";
-        }
-        return transcript;
+    wxTextAttr MessageStyle() const {
+        wxTextAttr style;
+        style.SetFont(this->chat_output_->GetFont());
+        style.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
+        style.SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
+        return style;
     }
 
-    wxString RenderBuffer(const Buffer &buffer) const {
-        wxString transcript;
+    wxColour IrcColour(const std::string &value, const wxColour &fallback) const {
+        if (value.empty()) {
+            return fallback;
+        }
+        if (value[0] == '#') {
+            wxColour colour(wxString::FromUTF8(value));
+            return colour.IsOk() ? colour : fallback;
+        }
+
+        long index;
+        if (!wxString::FromUTF8(value).ToLong(&index)) {
+            return fallback;
+        }
+        static const char *colours[] = {
+            "#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c", "#fc7f00",
+            "#ffff00", "#00fc00", "#009393", "#00ffff", "#0000fc", "#ff00ff", "#7f7f7f", "#d2d2d2"
+        };
+        if (index < 0 || index >= static_cast<long>(std::size(colours))) {
+            return fallback;
+        }
+        return wxColour(colours[index]);
+    }
+
+    wxColour NickColour(const std::string &nick) const {
+        unsigned int hash = 5381;
+        for (unsigned char c : nick) {
+            hash = hash * 33 + c;
+        }
+        bool dark = wxSystemSettings::GetAppearance().IsDark();
+        static const char *dark_colours[] = {
+            "#65b7ff", "#72d572", "#ff9e80", "#ce93d8", "#ffd166", "#80cbc4"
+        };
+        static const char *light_colours[] = {
+            "#005bbb", "#287a28", "#b52b00", "#7b1fa2", "#986500", "#00796b"
+        };
+        return wxColour(dark ? dark_colours[hash % std::size(dark_colours)] :
+                               light_colours[hash % std::size(light_colours)]);
+    }
+
+    void AppendStyledText(const std::string &text, const wxTextAttr &style) {
+        this->chat_output_->SetDefaultStyle(style);
+        this->chat_output_->AppendText(wxString::FromUTF8(text));
+    }
+
+    void AppendFormattedText(const std::string &text, const wxTextAttr &base) {
+        for (auto &span : ParseIrcFormatting(text)) {
+            auto style = base;
+            auto font = style.GetFont();
+            font.SetWeight(span.bold ? wxFONTWEIGHT_BOLD : font.GetWeight());
+            font.SetStyle(span.italic ? wxFONTSTYLE_ITALIC : font.GetStyle());
+            font.SetUnderlined(span.underline || font.GetUnderlined());
+            font.SetStrikethrough(span.strikethrough || font.GetStrikethrough());
+            style.SetFont(font);
+            style.SetTextColour(this->IrcColour(span.foreground, style.GetTextColour()));
+            style.SetBackgroundColour(this->IrcColour(span.background, style.GetBackgroundColour()));
+            if (span.reverse) {
+                auto foreground = style.GetTextColour();
+                style.SetTextColour(style.GetBackgroundColour());
+                style.SetBackgroundColour(foreground);
+            }
+            this->AppendStyledText(span.text, style);
+        }
+    }
+
+    void AppendRenderedMessage(const BufferMessage &message) {
+        auto normal = this->MessageStyle();
+        auto muted = normal;
+        muted.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+        if (message.timestamp.size() >= 16 && message.timestamp[10] == 'T') {
+            this->AppendStyledText("[" + message.timestamp.substr(11, 5) + "] ", muted);
+        }
+
+        auto body = normal;
+        if (message.type == MessageType::Chat) {
+            this->AppendStyledText("<", normal);
+            auto nick = normal;
+            nick.SetTextColour(this->NickColour(message.sender));
+            auto font = nick.GetFont();
+            font.SetWeight(wxFONTWEIGHT_BOLD);
+            nick.SetFont(font);
+            this->AppendStyledText(message.sender, nick);
+            this->AppendStyledText("> ", normal);
+        } else if (message.type == MessageType::Notice) {
+            this->AppendStyledText("-" + message.sender + "- ", muted);
+            body = muted;
+        } else if (message.type == MessageType::Action) {
+            this->AppendStyledText("* " + message.sender + " ", this->MessageStyle());
+            auto font = body.GetFont();
+            font.SetStyle(wxFONTSTYLE_ITALIC);
+            body.SetFont(font);
+        } else if (message.type == MessageType::Error) {
+            body.SetTextColour(wxColour("#d32f2f"));
+            auto font = body.GetFont();
+            font.SetWeight(wxFONTWEIGHT_BOLD);
+            body.SetFont(font);
+        } else if (message.type == MessageType::Status || message.type == MessageType::Join ||
+                message.type == MessageType::Part) {
+            body = muted;
+        }
+        this->AppendFormattedText(message.text, body);
+        this->AppendStyledText("\n", normal);
+    }
+
+    void RenderMessages(const std::vector<BufferMessage> &messages) {
+        this->chat_output_->Clear();
+        for (auto &message : messages) {
+            this->AppendRenderedMessage(message);
+        }
+    }
+
+    void RenderBuffer(const Buffer &buffer) {
+        this->chat_output_->Clear();
+        auto muted = this->MessageStyle();
+        muted.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
         if (buffer.history_loading) {
-            transcript = "[Loading history...]\n";
+            this->AppendStyledText("[Loading history...]\n", muted);
         } else if (buffer.history_complete) {
-            transcript = "[Beginning of available history]\n";
+            this->AppendStyledText("[Beginning of available history]\n", muted);
         }
         for (size_t i = 0; i < buffer.messages.size(); ++i) {
             if (buffer.first_unread.has_value() && *buffer.first_unread == i) {
-                transcript += "[Unread messages]\n";
+                this->AppendStyledText("[Unread messages]\n", muted);
             }
-            transcript += wxString::FromUTF8(FormatBufferMessage(buffer.messages[i])) + "\n";
+            this->AppendRenderedMessage(buffer.messages[i]);
         }
-        return transcript;
     }
 
     BufferMessage MessageFromIrc(
@@ -673,7 +785,7 @@ private:
         }
         message.target = target;
         message.type = type;
-        message.text = StripIrcFormatting(text);
+        message.text = text;
         message.tags = source.tags;
         auto message_id = source.tags.find("msgid");
         if (message_id == source.tags.end()) {
@@ -734,7 +846,6 @@ private:
             return;
         }
         auto target = message.target;
-        auto line = wxString::FromUTF8(FormatBufferMessage(message)) + "\n";
         Buffer *buffer = nullptr;
         if (target.empty()) {
             server.messages.push_back(std::move(message));
@@ -750,7 +861,7 @@ private:
         auto selected = this->SelectedItem();
         if (selected != nullptr && selected->server == &server &&
                 IrcEquals(selected->target, target, server.case_mapping)) {
-            this->chat_output_->AppendText(line);
+            this->AppendRenderedMessage(target.empty() ? server.messages.back() : buffer->messages.back());
         }
     }
 
@@ -758,7 +869,7 @@ private:
         BufferMessage message;
         message.timestamp = CurrentTimestamp();
         message.target = target;
-        message.text = StripIrcFormatting(text.ToStdString(wxMBConvUTF8()));
+        message.text = text.ToStdString(wxMBConvUTF8());
         this->Append(server, std::move(message));
     }
 
@@ -1238,7 +1349,7 @@ private:
         message.sender = server.config.nickname;
         message.target = target;
         message.type = action ? MessageType::Action : MessageType::Chat;
-        message.text = StripIrcFormatting(text);
+        message.text = text;
         this->Append(server, std::move(message));
     }
 
@@ -2503,7 +2614,7 @@ private:
                     message.sender = server->config.nickname;
                     message.target = target;
                     message.type = MessageType::Notice;
-                    message.text = StripIrcFormatting(text);
+                    message.text = text;
                     this->Append(*server, std::move(message));
                 }
             }
@@ -2756,6 +2867,12 @@ private:
         this->CallAfter([this]() {
             this->MaybeRequestOlderHistory();
         });
+    }
+
+    void OnTextUrl(wxTextUrlEvent &event) {
+        if (event.GetMouseEvent().LeftUp()) {
+            wxLaunchDefaultBrowser(this->chat_output_->GetRange(event.GetURLStart(), event.GetURLEnd()));
+        }
     }
 
     InputHistory &SelectedInputHistory() {

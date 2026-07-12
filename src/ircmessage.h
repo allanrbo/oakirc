@@ -39,7 +39,19 @@ struct BufferMessage {
     bool historical = false;
 };
 
+struct IrcTextSpan {
+    std::string text;
+    std::string foreground;
+    std::string background;
+    bool bold = false;
+    bool italic = false;
+    bool underline = false;
+    bool strikethrough = false;
+    bool reverse = false;
+};
+
 std::string FormatBufferMessage(const BufferMessage &message);
+std::vector<IrcTextSpan> ParseIrcFormatting(const std::string &text);
 std::string IrcCasefold(std::string value, const std::string &case_mapping);
 bool IrcEquals(const std::string &left, const std::string &right, const std::string &case_mapping);
 std::string StripIrcFormatting(const std::string &text);

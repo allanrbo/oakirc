@@ -86,6 +86,30 @@ bool TestMultilineFormattingRemoval() {
     return Check(plain == "first line\nsecond line", "multiline text was not preserved");
 }
 
+bool TestFormattingSpans() {
+    //
+    // Arrange
+    //
+    std::string text = "plain \x02" "bold \x1d" "italic\x1d\x02 \x03" "04,12red \x04" "12ab34hex";
+
+    //
+    // Act
+    //
+    auto spans = ParseIrcFormatting(text);
+
+    //
+    // Assert
+    //
+    return Check(spans.size() == 6, "formatting span count was incorrect") &&
+           Check(spans[0].text == "plain " && !spans[0].bold, "plain span was incorrect") &&
+           Check(spans[1].text == "bold " && spans[1].bold, "bold span was incorrect") &&
+           Check(spans[2].text == "italic" && spans[2].bold && spans[2].italic,
+                   "combined formatting was incorrect") &&
+           Check(spans[4].foreground == "04" && spans[4].background == "12",
+                   "numeric colors were incorrect") &&
+           Check(spans[5].foreground == "#12ab34", "hex color was incorrect");
+}
+
 bool TestStructuredMessageFormatting() {
     //
     // Arrange
@@ -145,7 +169,7 @@ bool TestCaseMapping() {
 
 int main() {
     if (!TestPrivmsg() || !TestMessageTags() || !TestFormattingRemoval() || !TestMultilineFormattingRemoval() ||
-            !TestStructuredMessageFormatting() || !TestCaseMapping()) {
+            !TestFormattingSpans() || !TestStructuredMessageFormatting() || !TestCaseMapping()) {
         return 1;
     }
     return 0;
