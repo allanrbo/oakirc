@@ -83,6 +83,7 @@ bool TestStructuredMessageFormatting() {
     message.tags = {{"account", "alice-account"}, {"msgid", "message-123"}};
     message.message_id = "message-123";
     message.batch = "history-42";
+    message.response_label = "privmsg-7";
     message.historical = true;
 
     //
@@ -99,6 +100,7 @@ bool TestStructuredMessageFormatting() {
            Check(message.tags.at("msgid") == "message-123", "IRCv3 tags were not retained") &&
            Check(message.message_id == "message-123", "message ID was not retained") &&
            Check(message.batch == "history-42", "batch was not retained") &&
+           Check(message.response_label == "privmsg-7", "response label was not retained") &&
            Check(message.historical, "historical state was not retained");
 }
 

@@ -103,6 +103,7 @@ struct Server {
     std::set<std::string> offered_capabilities;
     std::set<std::string> enabled_capabilities;
     std::map<std::string, std::string> history_batches;
+    std::map<std::string, std::string> response_batches;
     std::map<std::string, BufferMessage> pending_join_messages;
     bool cap_ended = false;
     bool desired_connected = false;
@@ -120,6 +121,7 @@ struct Server {
     std::string channel_modes_b = "k";
     std::string channel_modes_c = "l";
     std::set<char> user_modes;
+    unsigned long next_label = 0;
 };
 
 class BufferTreeData : public wxTreeItemData {
@@ -539,10 +541,38 @@ private:
             message.batch = batch->second;
             message.historical = server.history_batches.count(message.batch) != 0;
         }
+        auto label = source.tags.find("label");
+        if (label != source.tags.end()) {
+            message.response_label = label->second;
+        } else if (!message.batch.empty()) {
+            auto response = server.response_batches.find(message.batch);
+            if (response != server.response_batches.end()) {
+                message.response_label = response->second;
+            }
+        }
         return message;
     }
 
+    bool HasMessageId(const Server &server, const std::string &message_id) const {
+        auto matches = [&](const BufferMessage &message) {
+            return message.message_id == message_id;
+        };
+        if (std::find_if(server.messages.begin(), server.messages.end(), matches) != server.messages.end()) {
+            return true;
+        }
+        for (auto &entry : server.buffers) {
+            if (std::find_if(entry.second.messages.begin(), entry.second.messages.end(), matches) !=
+                    entry.second.messages.end()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void Append(Server &server, BufferMessage message) {
+        if (!message.message_id.empty() && this->HasMessageId(server, message.message_id)) {
+            return;
+        }
         auto target = message.target;
         auto line = wxString::FromUTF8(FormatBufferMessage(message)) + "\n";
         if (target.empty()) {
@@ -784,6 +814,7 @@ private:
         server.offered_capabilities.clear();
         server.enabled_capabilities.clear();
         server.history_batches.clear();
+        server.response_batches.clear();
         server.pending_join_messages.clear();
         server.cap_ended = false;
         server.sasl_in_progress = false;
@@ -858,6 +889,18 @@ private:
         }
     }
 
+    void SendLabeled(Server &server, const std::string &line) {
+        if (server.enabled_capabilities.count("labeled-response") == 0) {
+            this->Send(server, line);
+            return;
+        }
+
+        auto command_end = line.find(' ');
+        auto command = Lowercase(line.substr(0, command_end));
+        auto label = command + "-" + std::to_string(++server.next_label);
+        this->Send(server, "@label=" + label + " " + line);
+    }
+
     void EndCapabilityNegotiation(Server &server) {
         this->Send(server, "CAP END");
         server.cap_ended = true;
@@ -892,6 +935,13 @@ private:
             if (server.offered_capabilities.count(capability) != 0) {
                 requested.push_back(capability);
             }
+        }
+        if (server.offered_capabilities.count("labeled-response") != 0 &&
+                server.offered_capabilities.count("batch") != 0) {
+            requested.push_back("labeled-response");
+        }
+        if (server.offered_capabilities.count("standard-replies") != 0) {
+            requested.push_back("standard-replies");
         }
         if (!server.config.account.empty()) {
             if (server.offered_capabilities.count("sasl") == 0) {
@@ -1226,11 +1276,11 @@ private:
                             "Connected as " + server.config.nickname + "."));
             for (auto &channel : server.config.channels) {
                 this->SetChannelState(server, channel, ChannelState::Joining);
-                this->Send(server, "JOIN " + channel);
+                this->SendLabeled(server, "JOIN " + channel);
             }
             if (server.enabled_capabilities.count("draft/chathistory") != 0) {
                 for (auto &query : server.config.queries) {
-                    this->Send(server, "CHATHISTORY LATEST " + query + " * 100");
+                    this->SendLabeled(server, "CHATHISTORY LATEST " + query + " * 100");
                 }
             }
             return;
@@ -1240,6 +1290,12 @@ private:
             auto reference = message.params[0];
             if (reference[0] == '+' && message.params.size() >= 3 && message.params[1] == "chathistory") {
                 server.history_batches[reference.substr(1)] = message.params[2];
+            } else if (reference[0] == '+' && message.params.size() >= 2 &&
+                    message.params[1] == "labeled-response") {
+                auto label = message.tags.find("label");
+                if (label != message.tags.end()) {
+                    server.response_batches[reference.substr(1)] = label->second;
+                }
             } else if (reference[0] == '-') {
                 auto batch = server.history_batches.find(reference.substr(1));
                 if (batch != server.history_batches.end()) {
@@ -1255,6 +1311,7 @@ private:
                     }
                     server.history_batches.erase(batch);
                 }
+                server.response_batches.erase(reference.substr(1));
             }
             return;
         }
@@ -1279,7 +1336,7 @@ private:
                     } else {
                         this->Append(server, std::move(join_message));
                     }
-                    this->Send(server, "CHATHISTORY LATEST " + channel + " * 100");
+                    this->SendLabeled(server, "CHATHISTORY LATEST " + channel + " * 100");
                 } else {
                     this->Append(server, std::move(join_message));
                 }
@@ -1450,6 +1507,35 @@ private:
             return;
         }
 
+        if ((message.command == "FAIL" || message.command == "WARN" || message.command == "NOTE") &&
+                message.params.size() >= 3) {
+            std::string target;
+            if (Lowercase(message.params[0]) == "join") {
+                for (size_t i = 2; i + 1 < message.params.size(); ++i) {
+                    auto buffer = this->FindBuffer(server, message.params[i]);
+                    if (buffer != nullptr && buffer->kind == BufferKind::Channel &&
+                            buffer->channel_state == ChannelState::Joining) {
+                        target = message.params[i];
+                        this->SetChannelState(server, target, ChannelState::Failed);
+                        break;
+                    }
+                }
+            }
+            this->Append(
+                    server,
+                    this->MessageFromIrc(
+                            server,
+                            target,
+                            message.command == "FAIL" ? MessageType::Error : MessageType::Status,
+                            message,
+                            message.command + " " + message.params[0] + " " + message.params[1] + ": " +
+                                    message.params.back()));
+            return;
+        }
+        if (message.command == "ACK") {
+            return;
+        }
+
         static const std::map<std::string, std::string> join_errors = {
                 {"403", "No such channel"},
                 {"405", "Too many channels"},
@@ -1587,7 +1673,7 @@ private:
             this->SaveServers();
         }
         this->SetChannelState(server, channel, ChannelState::Joining);
-        this->Send(server, "JOIN " + channel);
+        this->SendLabeled(server, "JOIN " + channel);
     }
 
     void Query(Server &server, const std::string &nick) {
@@ -1611,7 +1697,7 @@ private:
         auto &buffer = this->EnsureBuffer(server, nick, BufferKind::Query);
         this->tree_->SelectItem(buffer.tree_item);
         if (new_query && server.enabled_capabilities.count("draft/chathistory") != 0) {
-            this->Send(server, "CHATHISTORY LATEST " + nick + " * 100");
+            this->SendLabeled(server, "CHATHISTORY LATEST " + nick + " * 100");
         }
     }
 
@@ -1818,7 +1904,7 @@ private:
             this->Append(*selected->server, selected->target, "Not connected.");
             return;
         }
-        this->Send(*selected->server, "PRIVMSG " + selected->target + " :" + input);
+        this->SendLabeled(*selected->server, "PRIVMSG " + selected->target + " :" + input);
         if (selected->server->enabled_capabilities.count("echo-message") != 0) {
             return;
         }

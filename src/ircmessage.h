@@ -35,6 +35,7 @@ struct BufferMessage {
     std::map<std::string, std::string> tags;
     std::string message_id;
     std::string batch;
+    std::string response_label;
     bool historical = false;
 };
 
