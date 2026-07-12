@@ -68,10 +68,44 @@ bool TestFormattingRemoval() {
     //
     return Check(plain == "Bold and colored text, preserved UTF-8: \xc3\xa6", "formatting was not removed");
 }
+
+bool TestStructuredMessageFormatting() {
+    //
+    // Arrange
+    //
+    BufferMessage message;
+    message.timestamp = "2026-07-12T09:15:30.000Z";
+    message.sender = "alice";
+    message.account = "alice-account";
+    message.target = "#chat";
+    message.type = MessageType::Chat;
+    message.text = "hello there";
+    message.tags = {{"account", "alice-account"}, {"msgid", "message-123"}};
+    message.message_id = "message-123";
+    message.batch = "history-42";
+    message.historical = true;
+
+    //
+    // Act
+    //
+    auto formatted = FormatBufferMessage(message);
+
+    //
+    // Assert
+    //
+    return Check(formatted == "[09:15] <alice> hello there", "structured message was not formatted") &&
+           Check(message.account == "alice-account", "account was not retained") &&
+           Check(message.target == "#chat", "target was not retained") &&
+           Check(message.tags.at("msgid") == "message-123", "IRCv3 tags were not retained") &&
+           Check(message.message_id == "message-123", "message ID was not retained") &&
+           Check(message.batch == "history-42", "batch was not retained") &&
+           Check(message.historical, "historical state was not retained");
+}
 }  // namespace
 
 int main() {
-    if (!TestPrivmsg() || !TestMessageTags() || !TestFormattingRemoval()) {
+    if (!TestPrivmsg() || !TestMessageTags() || !TestFormattingRemoval() ||
+            !TestStructuredMessageFormatting()) {
         return 1;
     }
     return 0;

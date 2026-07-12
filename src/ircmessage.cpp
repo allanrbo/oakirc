@@ -120,6 +120,24 @@ std::string IrcMessage::Nick() const {
     return this->prefix.substr(0, end);
 }
 
+std::string FormatBufferMessage(const BufferMessage &message) {
+    std::string timestamp;
+    if (message.timestamp.size() >= 16 && message.timestamp[10] == 'T') {
+        timestamp = "[" + message.timestamp.substr(11, 5) + "] ";
+    }
+
+    if (message.type == MessageType::Chat) {
+        return timestamp + "<" + message.sender + "> " + message.text;
+    }
+    if (message.type == MessageType::Notice) {
+        return timestamp + "-" + message.sender + "- " + message.text;
+    }
+    if (message.type == MessageType::Action) {
+        return timestamp + "* " + message.sender + " " + message.text;
+    }
+    return timestamp + message.text;
+}
+
 std::string StripIrcFormatting(const std::string &text) {
     std::string result;
     size_t position = 0;

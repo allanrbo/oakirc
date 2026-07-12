@@ -15,6 +15,30 @@ struct IrcMessage {
     std::string Nick() const;
 };
 
+enum class MessageType {
+    Chat,
+    Notice,
+    Action,
+    Join,
+    Part,
+    Status,
+    Error
+};
+
+struct BufferMessage {
+    std::string timestamp;
+    std::string sender;
+    std::string account;
+    std::string target;
+    MessageType type = MessageType::Status;
+    std::string text;
+    std::map<std::string, std::string> tags;
+    std::string message_id;
+    std::string batch;
+    bool historical = false;
+};
+
+std::string FormatBufferMessage(const BufferMessage &message);
 std::string StripIrcFormatting(const std::string &text);
 
 #endif  // IRCMESSAGE_H

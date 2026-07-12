@@ -58,7 +58,7 @@ enum class ConnectionState {
 };
 
 struct Buffer {
-    wxString transcript;
+    std::vector<BufferMessage> messages;
     std::vector<std::string> people;
     wxTreeItemId tree_item;
 };
@@ -74,13 +74,13 @@ struct Server {
     wxSecretValue password;
     bool sasl_in_progress = false;
     std::string received;
-    wxString transcript;
+    std::vector<BufferMessage> messages;
     wxTreeItemId tree_item;
     std::map<std::string, Buffer> buffers;
     std::set<std::string> offered_capabilities;
     std::set<std::string> enabled_capabilities;
     std::map<std::string, std::string> history_batches;
-    std::map<std::string, wxString> pending_join_lines;
+    std::map<std::string, BufferMessage> pending_join_messages;
     bool cap_ended = false;
     bool desired_connected = false;
     int reconnect_attempt = 0;
@@ -114,8 +114,8 @@ bool IsNoisyHistServText(const std::string &text) {
     return text.find(" joined the channel") != std::string::npos || text.find(" quit (") != std::string::npos;
 }
 
-wxString CurrentTimestamp() {
-    return wxDateTime::Now().ToUTC().Format("[%H:%M] ");
+std::string CurrentTimestamp() {
+    return (wxDateTime::Now().ToUTC().FormatISOCombined('T') + "Z").ToStdString(wxMBConvUTF8());
 }
 
 wxString OpenSslError(const wxString &message) {
@@ -421,12 +421,12 @@ private:
         }
 
         if (item->target.empty()) {
-            this->chat_output_->ChangeValue(item->server->transcript);
+            this->chat_output_->ChangeValue(this->RenderMessages(item->server->messages));
             return;
         }
 
         auto &buffer = item->server->buffers[item->target];
-        this->chat_output_->ChangeValue(buffer.transcript);
+        this->chat_output_->ChangeValue(this->RenderMessages(buffer.messages));
         for (auto &nick : buffer.people) {
             this->people_->Append(wxString::FromUTF8(nick));
         }
@@ -436,35 +436,81 @@ private:
         if (this->config_->ReadBool("/hide_histserv_events", false)) {
             for (auto &server : this->servers_) {
                 for (auto &entry : server->buffers) {
-                    std::istringstream lines(entry.second.transcript.ToStdString(wxMBConvUTF8()));
-                    std::string line;
-                    wxString filtered;
-                    while (std::getline(lines, line)) {
-                        if (line.find("<HistServ>") == std::string::npos || !IsNoisyHistServText(line)) {
-                            filtered += wxString::FromUTF8(line) + "\n";
-                        }
-                    }
-                    entry.second.transcript = filtered;
+                    auto &messages = entry.second.messages;
+                    messages.erase(
+                            std::remove_if(messages.begin(), messages.end(), [](const BufferMessage &message) {
+                                return IrcEquals(message.sender, "HistServ") &&
+                                        IsNoisyHistServText(message.text);
+                            }),
+                            messages.end());
                 }
             }
         }
         this->DisplaySelection();
     }
 
-    void Append(Server &server, const std::string &target, const wxString &line) {
-        auto plain_line = wxString::FromUTF8(StripIrcFormatting(line.ToStdString(wxMBConvUTF8())));
-        wxString *transcript = &server.transcript;
-        if (!target.empty()) {
-            transcript = &this->EnsureBuffer(server, target).transcript;
-        } else {
-            plain_line = CurrentTimestamp() + plain_line;
+    wxString RenderMessages(const std::vector<BufferMessage> &messages) const {
+        wxString transcript;
+        for (auto &message : messages) {
+            transcript += wxString::FromUTF8(FormatBufferMessage(message)) + "\n";
         }
-        *transcript += plain_line + "\n";
+        return transcript;
+    }
+
+    BufferMessage MessageFromIrc(
+            Server &server,
+            const std::string &target,
+            MessageType type,
+            const IrcMessage &source,
+            const std::string &text) const {
+        BufferMessage message;
+        auto time = source.tags.find("time");
+        message.timestamp = time == source.tags.end() ? CurrentTimestamp() : time->second;
+        message.sender = source.Nick();
+        auto account = source.tags.find("account");
+        if (account != source.tags.end()) {
+            message.account = account->second;
+        }
+        message.target = target;
+        message.type = type;
+        message.text = StripIrcFormatting(text);
+        message.tags = source.tags;
+        auto message_id = source.tags.find("msgid");
+        if (message_id == source.tags.end()) {
+            message_id = source.tags.find("draft/msgid");
+        }
+        if (message_id != source.tags.end()) {
+            message.message_id = message_id->second;
+        }
+        auto batch = source.tags.find("batch");
+        if (batch != source.tags.end()) {
+            message.batch = batch->second;
+            message.historical = server.history_batches.count(message.batch) != 0;
+        }
+        return message;
+    }
+
+    void Append(Server &server, BufferMessage message) {
+        auto target = message.target;
+        auto line = wxString::FromUTF8(FormatBufferMessage(message)) + "\n";
+        if (target.empty()) {
+            server.messages.push_back(std::move(message));
+        } else {
+            this->EnsureBuffer(server, target).messages.push_back(std::move(message));
+        }
 
         auto selected = this->SelectedItem();
         if (selected != nullptr && selected->server == &server && selected->target == target) {
-            this->chat_output_->AppendText(plain_line + "\n");
+            this->chat_output_->AppendText(line);
         }
+    }
+
+    void Append(Server &server, const std::string &target, const wxString &text) {
+        BufferMessage message;
+        message.timestamp = CurrentTimestamp();
+        message.target = target;
+        message.text = StripIrcFormatting(text.ToStdString(wxMBConvUTF8()));
+        this->Append(server, std::move(message));
     }
 
     void CleanupTls(Server &server) {
@@ -668,7 +714,7 @@ private:
         server.offered_capabilities.clear();
         server.enabled_capabilities.clear();
         server.history_batches.clear();
-        server.pending_join_lines.clear();
+        server.pending_join_messages.clear();
         server.cap_ended = false;
         server.sasl_in_progress = false;
         server.last_received = std::chrono::steady_clock::now();
@@ -840,20 +886,6 @@ private:
         }
     }
 
-    wxString FormatEventLine(const IrcMessage &message, const wxString &text) {
-        wxString timestamp = CurrentTimestamp();
-        auto time = message.tags.find("time");
-        if (time != message.tags.end() && time->second.size() >= 16) {
-            timestamp = "[" + wxString::FromUTF8(time->second.substr(11, 5)) + "] ";
-        }
-        return timestamp + text;
-    }
-
-    wxString FormatChatLine(const IrcMessage &message, const std::string &nick, const std::string &text) {
-        return this->FormatEventLine(
-                message, "<" + wxString::FromUTF8(nick) + "> " + wxString::FromUTF8(text));
-    }
-
     void AddPerson(Buffer &buffer, std::string nick) {
         while (!nick.empty() && std::string("~&@%+").find(nick[0]) != std::string::npos) {
             nick.erase(0, 1);
@@ -898,7 +930,14 @@ private:
         }
         if (message.command == "903" && server.sasl_in_progress) {
             server.sasl_in_progress = false;
-            this->Append(server, "", "Authenticated as " + wxString::FromUTF8(server.config.account) + ".");
+            this->Append(
+                    server,
+                    this->MessageFromIrc(
+                            server,
+                            "",
+                            MessageType::Status,
+                            message,
+                            "Authenticated as " + server.config.account + "."));
             this->EndCapabilityNegotiation(server);
             return;
         }
@@ -915,7 +954,14 @@ private:
             server.reconnect_attempt = 0;
             server.reconnect_timer->Stop();
             this->UpdateServerLabel(server);
-            this->Append(server, "", "Connected as " + wxString::FromUTF8(server.config.nickname) + ".");
+            this->Append(
+                    server,
+                    this->MessageFromIrc(
+                            server,
+                            "",
+                            MessageType::Status,
+                            message,
+                            "Connected as " + server.config.nickname + "."));
             for (auto &channel : server.config.channels) {
                 this->Send(server, "JOIN " + channel);
             }
@@ -935,12 +981,14 @@ private:
                 auto batch = server.history_batches.find(reference.substr(1));
                 if (batch != server.history_batches.end()) {
                     auto pending = std::find_if(
-                            server.pending_join_lines.begin(), server.pending_join_lines.end(), [&](const auto &join) {
+                            server.pending_join_messages.begin(),
+                            server.pending_join_messages.end(),
+                            [&](const auto &join) {
                                 return IrcEquals(join.first, batch->second);
                             });
-                    if (pending != server.pending_join_lines.end()) {
-                        this->Append(server, pending->first, pending->second);
-                        server.pending_join_lines.erase(pending);
+                    if (pending != server.pending_join_messages.end()) {
+                        this->Append(server, std::move(pending->second));
+                        server.pending_join_messages.erase(pending);
                     }
                     server.history_batches.erase(batch);
                 }
@@ -952,22 +1000,26 @@ private:
             auto channel = message.params[0];
             auto &buffer = this->EnsureBuffer(server, channel);
             this->AddPerson(buffer, message.Nick());
-            auto join_line = this->FormatEventLine(
-                    message, "* " + wxString::FromUTF8(message.Nick()) + " joined");
+            auto join_message = this->MessageFromIrc(
+                    server,
+                    channel,
+                    MessageType::Join,
+                    message,
+                    "* " + message.Nick() + " joined");
             if (IrcEquals(message.Nick(), server.config.nickname)) {
                 this->tree_->SelectItem(buffer.tree_item);
                 if (server.enabled_capabilities.count("draft/chathistory") != 0) {
                     if (server.enabled_capabilities.count("batch") != 0) {
-                        server.pending_join_lines[channel] = join_line;
+                        server.pending_join_messages[channel] = join_message;
                     } else {
-                        this->Append(server, channel, join_line);
+                        this->Append(server, std::move(join_message));
                     }
                     this->Send(server, "CHATHISTORY LATEST " + channel + " * 100");
                 } else {
-                    this->Append(server, channel, join_line);
+                    this->Append(server, std::move(join_message));
                 }
             } else {
-                this->Append(server, channel, join_line);
+                this->Append(server, std::move(join_message));
             }
             return;
         }
@@ -987,7 +1039,14 @@ private:
             auto found = server.buffers.find(message.params[0]);
             if (found != server.buffers.end()) {
                 this->RemovePerson(found->second, message.Nick());
-                this->Append(server, message.params[0], "* " + wxString::FromUTF8(message.Nick()) + " left");
+                this->Append(
+                        server,
+                        this->MessageFromIrc(
+                                server,
+                                message.params[0],
+                                MessageType::Part,
+                                message,
+                                "* " + message.Nick() + " left"));
                 this->DisplaySelection();
             }
             return;
@@ -1018,7 +1077,9 @@ private:
                     this->SaveServers();
                 }
             }
-            this->Append(server, target, this->FormatChatLine(message, message.Nick(), message.params[1]));
+            this->Append(
+                    server,
+                    this->MessageFromIrc(server, target, MessageType::Chat, message, message.params[1]));
             return;
         }
 
@@ -1027,17 +1088,28 @@ private:
             if (IrcEquals(target, server.config.nickname) || target == "*") {
                 target = "";
             }
-            this->Append(server, target, "-" + wxString::FromUTF8(message.Nick()) + "- " +
-                    wxString::FromUTF8(message.params[1]));
+            this->Append(
+                    server,
+                    this->MessageFromIrc(server, target, MessageType::Notice, message, message.params[1]));
             return;
         }
 
         // Show registration, MOTD, and error text in the server buffer.
         if (!message.command.empty() && std::isdigit(static_cast<unsigned char>(message.command[0])) &&
                 !message.params.empty()) {
-            this->Append(server, "", wxString::FromUTF8(message.params.back()));
+            this->Append(
+                    server,
+                    this->MessageFromIrc(
+                            server, "", MessageType::Status, message, message.params.back()));
         } else if (message.command == "ERROR" && !message.params.empty()) {
-            this->Append(server, "", "Error: " + wxString::FromUTF8(message.params.back()));
+            this->Append(
+                    server,
+                    this->MessageFromIrc(
+                            server,
+                            "",
+                            MessageType::Error,
+                            message,
+                            "Error: " + message.params.back()));
         }
     }
 
@@ -1327,10 +1399,13 @@ private:
             return;
         }
         this->Send(*selected->server, "PRIVMSG " + selected->target + " :" + input);
-        this->Append(
-                *selected->server,
-                selected->target,
-                this->FormatChatLine(IrcMessage(), selected->server->config.nickname, input));
+        BufferMessage message;
+        message.timestamp = CurrentTimestamp();
+        message.sender = selected->server->config.nickname;
+        message.target = selected->target;
+        message.type = MessageType::Chat;
+        message.text = StripIrcFormatting(input);
+        this->Append(*selected->server, std::move(message));
     }
 
     void OnInputKeyDown(wxKeyEvent &event) {
