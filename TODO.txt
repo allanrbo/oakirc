@@ -25,8 +25,6 @@ Implement "### 11. Buffer management" from ROADMAP.md
 Implement "### 12. Logging and search" from ROADMAP.md
     But only search for now. For logging, we need to design a bit more before we implement.
 
-Implement "### 13. `echo-message`" from ROADMAP.md
-
 Implement "### 14. Message IDs and labeled responses" from ROADMAP.md
 
 Implement "### 15. Account-aware user state" from ROADMAP.md
@@ -49,6 +47,8 @@ Implement "### 22. Ignore and filtering rules" from ROADMAP.md
 
 DONE
 ====
+Implement "### 13. `echo-message`" from ROADMAP.md
+
 Implement "### 3. Complete channel state" from ROADMAP.md
 
 Implement "### 1. Structured message storage" from ROADMAP.md

@@ -888,7 +888,7 @@ private:
 
     void FinishCapabilityList(Server &server) {
         std::vector<std::string> requested;
-        for (auto capability : {"message-tags", "server-time", "batch", "draft/chathistory"}) {
+        for (auto capability : {"message-tags", "server-time", "batch", "draft/chathistory", "echo-message"}) {
             if (server.offered_capabilities.count(capability) != 0) {
                 requested.push_back(capability);
             }
@@ -1819,6 +1819,9 @@ private:
             return;
         }
         this->Send(*selected->server, "PRIVMSG " + selected->target + " :" + input);
+        if (selected->server->enabled_capabilities.count("echo-message") != 0) {
+            return;
+        }
         BufferMessage message;
         message.timestamp = CurrentTimestamp();
         message.sender = selected->server->config.nickname;
