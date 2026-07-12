@@ -21,6 +21,7 @@
 #include <cctype>
 #include <chrono>
 #include <ctime>
+#include <deque>
 #include <iomanip>
 #include <map>
 #include <memory>
@@ -159,6 +160,9 @@ struct Server {
     std::string received;
     std::string active_host;
     std::string tls_outgoing;
+    std::deque<std::string> outgoing;
+    double send_tokens = 4;
+    std::chrono::steady_clock::time_point send_tokens_at;
     std::string connection_stage;
     std::chrono::steady_clock::time_point connection_deadline;
     std::vector<BufferMessage> messages;
@@ -1209,6 +1213,7 @@ private:
             server.socket = nullptr;
         }
         server.state = ConnectionState::Disconnected;
+        server.outgoing.clear();
         this->UpdateServerLabel(server);
         this->SetChannelsOffline(server);
         this->Append(server, "", message);
@@ -1465,6 +1470,9 @@ private:
         server.connection_stage = "TCP connection";
         server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
         server.tls_outgoing.clear();
+        server.outgoing.clear();
+        server.send_tokens = 4;
+        server.send_tokens_at = std::chrono::steady_clock::now();
         server.received.clear();
         server.offered_capabilities.clear();
         server.offered_capability_values.clear();
@@ -1531,6 +1539,7 @@ private:
         server.state = ConnectionState::Disconnected;
         this->UpdateServerLabel(server);
         this->SetChannelsOffline(server);
+        server.outgoing.clear();
     }
 
     void ScheduleReconnect(Server &server) {
@@ -1564,7 +1573,7 @@ private:
         }
     }
 
-    void Send(Server &server, const std::string &line) {
+    void SendNow(Server &server, const std::string &line) {
         if (server.socket == nullptr || !server.socket->IsConnected()) {
             this->Append(server, "", "Not connected.");
             return;
@@ -1579,6 +1588,40 @@ private:
         } else {
             server.socket->Write(data.data(), data.size());
         }
+    }
+
+    void DrainOutgoing(Server &server) {
+        auto now = std::chrono::steady_clock::now();
+        if (server.send_tokens_at.time_since_epoch().count() == 0) {
+            server.send_tokens_at = now;
+        }
+        server.send_tokens = std::min(
+                4.0,
+                server.send_tokens +
+                        std::chrono::duration<double>(now - server.send_tokens_at).count() * 2.0);
+        server.send_tokens_at = now;
+        while (server.send_tokens >= 1 && !server.outgoing.empty()) {
+            auto line = std::move(server.outgoing.front());
+            server.outgoing.pop_front();
+            server.send_tokens -= 1;
+            this->SendNow(server, line);
+            if (server.socket == nullptr) {
+                return;
+            }
+        }
+    }
+
+    void Send(Server &server, const std::string &line) {
+        if (line.size() > 510) {
+            this->Append(server, "", "IRC command exceeds the 512-byte protocol limit.");
+            return;
+        }
+        if (server.outgoing.size() >= 100) {
+            this->Append(server, "", "Outgoing message queue is full.");
+            return;
+        }
+        server.outgoing.push_back(line);
+        this->DrainOutgoing(server);
     }
 
     void SendLabeled(Server &server, const std::string &line) {
@@ -1615,9 +1658,19 @@ private:
             const std::string &target,
             const std::string &text,
             bool action) {
-        auto payload = action ? "\x01" "ACTION " + text + "\x01" : text;
-        this->SendLabeled(server, "PRIVMSG " + target + " :" + payload);
-        this->AppendLocalMessage(server, target, text, action);
+        size_t start = 0;
+        while (start < text.size()) {
+            size_t end = std::min(start + 350, text.size());
+            while (end < text.size() && end > start &&
+                    (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) {
+                --end;
+            }
+            auto chunk = text.substr(start, end - start);
+            auto payload = action ? "\x01" "ACTION " + chunk + "\x01" : chunk;
+            this->SendLabeled(server, "PRIVMSG " + target + " :" + payload);
+            this->AppendLocalMessage(server, target, chunk, action);
+            start = end;
+        }
     }
 
     bool SendMultilineMessage(
@@ -2360,7 +2413,7 @@ private:
 
     void HandleMessage(Server &server, const IrcMessage &message) {
         if (message.command == "PING" && !message.params.empty()) {
-            this->Send(server, "PONG :" + message.params.back());
+            this->SendNow(server, "PONG :" + message.params.back());
             return;
         }
         if (message.command == "PONG" && !server.ping_token.empty() &&
@@ -3966,13 +4019,15 @@ private:
         } else if (event.GetSocketEvent() == wxSOCKET_LOST) {
             this->CleanupTls(*server);
             server->socket = nullptr;
-            if (server->state == ConnectionState::Connected) {
+            bool was_connected = server->state == ConnectionState::Connected;
+            if (was_connected) {
                 server->history_since = CurrentTimestamp();
             }
             server->state = ConnectionState::Disconnected;
+            server->outgoing.clear();
             this->UpdateServerLabel(*server);
             this->SetChannelsOffline(*server);
-            auto reason = server->state == ConnectionState::Connected ? wxString("Connection closed.") :
+            auto reason = was_connected ? wxString("Connection closed.") :
                     "TCP connection failed (socket error " + std::to_string(socket->LastError()) + ").";
             this->Append(*server, "", reason);
             if (server->saved) {
@@ -3985,6 +4040,9 @@ private:
 
     void OnTlsPoll(wxTimerEvent &event) {
         for (auto &server : this->servers_) {
+            if (server->socket != nullptr && !server->outgoing.empty()) {
+                this->DrainOutgoing(*server);
+            }
             if (!server->config.tls || server->socket == nullptr || server->ssl == nullptr) {
                 continue;
             }
@@ -4046,7 +4104,7 @@ private:
                 server->ping_token = std::to_string(
                         std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
                 server->ping_sent = now;
-                this->Send(*server, "PING " + server->ping_token);
+                this->SendNow(*server, "PING " + server->ping_token);
             }
         }
 
