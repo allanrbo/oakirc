@@ -21,7 +21,7 @@ ServerDialog::ServerDialog(wxWindow *parent, const ServerConfig &server, bool ed
     fields->Add(new wxStaticText(this, wxID_ANY, "Name"), 0, wxALIGN_CENTER_VERTICAL);
     this->name_ = new wxTextCtrl(this, wxID_ANY, editing ? wxString::FromUTF8(server.name) : "Local Ergo");
     fields->Add(this->name_, 1, wxEXPAND);
-    fields->Add(new wxStaticText(this, wxID_ANY, "Host"), 0, wxALIGN_CENTER_VERTICAL);
+    fields->Add(new wxStaticText(this, wxID_ANY, "Host(s)"), 0, wxALIGN_CENTER_VERTICAL);
     this->host_ = new wxTextCtrl(this, wxID_ANY, editing ? wxString::FromUTF8(server.host) : "127.0.0.1");
     fields->Add(this->host_, 1, wxEXPAND);
     fields->Add(new wxStaticText(this, wxID_ANY, "Port"), 0, wxALIGN_CENTER_VERTICAL);

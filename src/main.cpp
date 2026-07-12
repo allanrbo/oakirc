@@ -110,6 +110,7 @@ struct Buffer {
     bool history_complete = false;
     bool history_request_prepend = false;
     bool history_request_initial = false;
+    std::chrono::steady_clock::time_point request_deadline;
     size_t unread_count = 0;
     UnreadKind unread_kind = UnreadKind::None;
     std::optional<size_t> first_unread;
@@ -153,6 +154,10 @@ struct Server {
     wxSecretValue password;
     bool sasl_in_progress = false;
     std::string received;
+    std::string active_host;
+    std::string tls_outgoing;
+    std::string connection_stage;
+    std::chrono::steady_clock::time_point connection_deadline;
     std::vector<BufferMessage> messages;
     wxTreeItemId tree_item;
     std::map<std::string, Buffer> buffers;
@@ -1078,6 +1083,7 @@ private:
 
         auto reference = this->HistoryReference(server, this->HistoryBoundary(buffer, false));
         buffer.history_loading = true;
+        buffer.request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         buffer.history_request_prepend = false;
         buffer.history_request_initial = reference.empty();
         this->DisplaySelection();
@@ -1093,6 +1099,7 @@ private:
             return;
         }
         buffer.history_loading = true;
+        buffer.request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         buffer.history_request_prepend = false;
         buffer.history_request_initial = false;
         this->DisplaySelection();
@@ -1116,6 +1123,7 @@ private:
         }
 
         buffer->history_loading = true;
+        buffer->request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         buffer->history_request_prepend = true;
         buffer->history_request_initial = false;
         this->DisplaySelection();
@@ -1150,6 +1158,7 @@ private:
             return left.timestamp < right.timestamp;
         });
         buffer.history_loading = false;
+        buffer.request_deadline = std::chrono::steady_clock::time_point();
         if (batch.can_mark_complete && (batch.end || batch.messages.empty())) {
             buffer.history_complete = true;
         }
@@ -1204,15 +1213,15 @@ private:
         if (certificate == nullptr) {
             return false;
         }
-        bool ip_literal = server.config.host.find(':') != std::string::npos ||
-                std::all_of(server.config.host.begin(), server.config.host.end(), [](unsigned char c) {
+        bool ip_literal = server.active_host.find(':') != std::string::npos ||
+                std::all_of(server.active_host.begin(), server.active_host.end(), [](unsigned char c) {
                     return std::isdigit(c) || c == '.';
                 });
-        int matches = ip_literal ? X509_check_ip_asc(certificate, server.config.host.c_str(), 0) :
+        int matches = ip_literal ? X509_check_ip_asc(certificate, server.active_host.c_str(), 0) :
                                    X509_check_host(
                                            certificate,
-                                           server.config.host.c_str(),
-                                           server.config.host.size(),
+                                           server.active_host.c_str(),
+                                           server.active_host.size(),
                                            0,
                                            nullptr);
         X509_free(certificate);
@@ -1221,6 +1230,8 @@ private:
 
     void RegisterWithIrc(Server &server) {
         this->Append(server, "", "Socket connected. Registering with IRC...");
+        server.connection_stage = "IRC registration";
+        server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         this->Send(server, "CAP LS 302");
         this->Send(server, "NICK " + server.config.nickname);
         this->Send(server, "USER " + server.config.nickname + " 0 * :" + server.config.nickname);
@@ -1234,6 +1245,7 @@ private:
                 return;
             }
             server.tls_ready = true;
+            server.connection_stage = "IRC registration";
             server.socket->SetNotify(wxSOCKET_INPUT_FLAG | wxSOCKET_LOST_FLAG);
             this->Append(server, "", "TLS connection established.");
             this->RegisterWithIrc(server);
@@ -1260,11 +1272,13 @@ private:
         SSL_CTX_set_verify(server.ssl_context, server.config.verify_tls ? SSL_VERIFY_PEER : SSL_VERIFY_NONE, nullptr);
 
         server.ssl = SSL_new(server.ssl_context);
-        if (server.ssl == nullptr || SSL_set_tlsext_host_name(server.ssl, server.config.host.c_str()) != 1 ||
+        if (server.ssl == nullptr || SSL_set_tlsext_host_name(server.ssl, server.active_host.c_str()) != 1 ||
                 SSL_set_fd(server.ssl, static_cast<int>(server.socket->GetSocket())) != 1) {
             this->ConnectionFailed(server, OpenSslError("Could not initialize the TLS connection"));
             return;
         }
+        server.connection_stage = "TLS handshake";
+        server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
         this->ContinueTlsHandshake(server);
     }
 
@@ -1348,9 +1362,24 @@ private:
             return;
         }
 
+        std::vector<std::string> hosts;
+        std::istringstream configured_hosts(server.config.host);
+        std::string host;
+        while (std::getline(configured_hosts, host, ',')) {
+            host.erase(0, host.find_first_not_of(" \t"));
+            auto end = host.find_last_not_of(" \t");
+            if (end != std::string::npos) {
+                host.erase(end + 1);
+            }
+            if (!host.empty()) {
+                hosts.push_back(host);
+            }
+        }
+        server.active_host = hosts.empty() ? server.config.host :
+                hosts[server.reconnect_attempt % hosts.size()];
         wxIPV4address address;
-        if (!address.Hostname(wxString::FromUTF8(server.config.host)) || !address.Service(server.config.port)) {
-            this->Append(server, "", "Could not resolve " + wxString::FromUTF8(server.config.host) + ".");
+        if (!address.Hostname(wxString::FromUTF8(server.active_host)) || !address.Service(server.config.port)) {
+            this->Append(server, "", "DNS lookup failed for " + wxString::FromUTF8(server.active_host) + ".");
             this->ScheduleReconnect(server);
             return;
         }
@@ -1367,6 +1396,9 @@ private:
         server.socket->SetFlags(wxSOCKET_NOWAIT);
         server.socket->Notify(true);
         server.state = ConnectionState::Connecting;
+        server.connection_stage = "TCP connection";
+        server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        server.tls_outgoing.clear();
         server.received.clear();
         server.offered_capabilities.clear();
         server.offered_capability_values.clear();
@@ -1403,7 +1435,7 @@ private:
         this->Append(
                 server,
                 "",
-                "Connecting to " + wxString::FromUTF8(server.config.host) + ":" +
+                "Connecting to " + wxString::FromUTF8(server.active_host) + ":" +
                         std::to_string(server.config.port) + "...");
         server.socket->Connect(address, false);
     }
@@ -1449,6 +1481,23 @@ private:
         server.reconnect_timer->StartOnce(delay * 1000);
     }
 
+    void FlushTlsOutput(Server &server) {
+        while (!server.tls_outgoing.empty()) {
+            int written = SSL_write(server.ssl, server.tls_outgoing.data(), server.tls_outgoing.size());
+            if (written > 0) {
+                server.tls_outgoing.erase(0, written);
+                BIO_flush(SSL_get_wbio(server.ssl));
+                continue;
+            }
+            int error = SSL_get_error(server.ssl, written);
+            if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) {
+                return;
+            }
+            this->ConnectionFailed(server, OpenSslError("TLS write failed"));
+            return;
+        }
+    }
+
     void Send(Server &server, const std::string &line) {
         if (server.socket == nullptr || !server.socket->IsConnected()) {
             this->Append(server, "", "Not connected.");
@@ -1459,11 +1508,8 @@ private:
             if (!server.tls_ready) {
                 return;
             }
-            int written = SSL_write(server.ssl, data.data(), data.size());
-            BIO_flush(SSL_get_wbio(server.ssl));
-            if (written != static_cast<int>(data.size())) {
-                this->ConnectionFailed(server, OpenSslError("TLS write failed"));
-            }
+            server.tls_outgoing += data;
+            this->FlushTlsOutput(server);
         } else {
             server.socket->Write(data.data(), data.size());
         }
@@ -1727,6 +1773,8 @@ private:
             }
             if (server.enabled_capabilities.count("sasl") != 0 && !server.config.account.empty()) {
                 server.sasl_in_progress = true;
+                server.connection_stage = "SASL authentication";
+                server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
                 this->Send(server, "AUTHENTICATE PLAIN");
                 return;
             }
@@ -1995,6 +2043,11 @@ private:
     void SetChannelState(Server &server, const std::string &channel, ChannelState state) {
         auto &buffer = this->EnsureBuffer(server, channel, BufferKind::Channel);
         buffer.channel_state = state;
+        if (state == ChannelState::Joining) {
+            buffer.request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        } else if (!buffer.history_loading) {
+            buffer.request_deadline = std::chrono::steady_clock::time_point();
+        }
         if (state != ChannelState::Joined) {
             buffer.people.clear();
         }
@@ -2198,6 +2251,25 @@ private:
             server.ping_token.clear();
             return;
         }
+        if (message.command == "433" && server.state == ConnectionState::Connecting) {
+            this->RequestUserAttention(wxUSER_ATTENTION_INFO);
+            wxTextEntryDialog dialog(
+                    this,
+                    "That nickname is already in use. Choose another nickname:",
+                    "Nickname In Use",
+                    wxString::FromUTF8(server.config.nickname + "_"));
+            if (dialog.ShowModal() != wxID_OK || dialog.GetValue().empty()) {
+                this->Disconnect(server, "Connection cancelled because the nickname is in use.");
+                return;
+            }
+            server.config.nickname = dialog.GetValue().ToStdString(wxMBConvUTF8());
+            if (server.saved) {
+                this->SaveServers();
+            }
+            server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            this->Send(server, "NICK " + server.config.nickname);
+            return;
+        }
         if (message.command == "CAP") {
             this->HandleCapabilityMessage(server, message);
             return;
@@ -2212,6 +2284,8 @@ private:
         }
         if (message.command == "903" && server.sasl_in_progress) {
             server.sasl_in_progress = false;
+            server.connection_stage = "IRC registration";
+            server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
             this->Append(
                     server,
                     this->MessageFromIrc(
@@ -2233,6 +2307,8 @@ private:
         }
         if (message.command == "001") {
             server.state = ConnectionState::Connected;
+            server.connection_stage.clear();
+            server.connection_deadline = std::chrono::steady_clock::time_point();
             server.reconnect_attempt = 0;
             server.reconnect_timer->Stop();
             this->UpdateServerLabel(server);
@@ -3713,8 +3789,12 @@ private:
             } else {
                 this->RegisterWithIrc(*server);
             }
-        } else if (event.GetSocketEvent() == wxSOCKET_OUTPUT && server->ssl != nullptr && !server->tls_ready) {
-            this->ContinueTlsHandshake(*server);
+        } else if (event.GetSocketEvent() == wxSOCKET_OUTPUT && server->ssl != nullptr) {
+            if (server->tls_ready) {
+                this->FlushTlsOutput(*server);
+            } else {
+                this->ContinueTlsHandshake(*server);
+            }
         } else if (event.GetSocketEvent() == wxSOCKET_INPUT) {
             if (server->ssl != nullptr && !server->tls_ready) {
                 this->ContinueTlsHandshake(*server);
@@ -3730,7 +3810,9 @@ private:
             server->state = ConnectionState::Disconnected;
             this->UpdateServerLabel(*server);
             this->SetChannelsOffline(*server);
-            this->Append(*server, "", "Connection closed.");
+            auto reason = server->state == ConnectionState::Connected ? wxString("Connection closed.") :
+                    "TCP connection failed (socket error " + std::to_string(socket->LastError()) + ").";
+            this->Append(*server, "", reason);
             if (server->saved) {
                 this->SaveServers();
             }
@@ -3745,6 +3827,10 @@ private:
                 continue;
             }
             if (server->tls_ready) {
+                this->FlushTlsOutput(*server);
+                if (server->socket == nullptr) {
+                    continue;
+                }
                 this->ReadSocket(*server);
             } else {
                 this->ContinueTlsHandshake(*server);
@@ -3755,6 +3841,12 @@ private:
     void OnHealthTimer(wxTimerEvent &event) {
         auto now = std::chrono::steady_clock::now();
         for (auto &server : this->servers_) {
+            if (server->state == ConnectionState::Connecting &&
+                    server->connection_deadline.time_since_epoch().count() != 0 &&
+                    now >= server->connection_deadline) {
+                this->ConnectionFailed(*server, "Timed out during " + server->connection_stage + ".");
+                continue;
+            }
             bool typing_changed = false;
             for (auto &entry : server->buffers) {
                 auto &typing = entry.second.typing;
@@ -3767,6 +3859,19 @@ private:
                     }
                 }
                 typing_changed = typing_changed || typing.size() != old_size;
+                auto &buffer = entry.second;
+                if (buffer.request_deadline.time_since_epoch().count() == 0 || now < buffer.request_deadline) {
+                    continue;
+                }
+                buffer.request_deadline = std::chrono::steady_clock::time_point();
+                if (buffer.channel_state == ChannelState::Joining) {
+                    buffer.channel_state = ChannelState::Failed;
+                    this->Append(*server, entry.first, "Join timed out.");
+                    this->UpdateBufferLabel(*server, entry.first, buffer);
+                } else if (buffer.history_loading) {
+                    buffer.history_loading = false;
+                    this->Append(*server, entry.first, "History request timed out.");
+                }
             }
             if (typing_changed && server.get() == this->SelectedServer()) {
                 this->DisplaySelection();
