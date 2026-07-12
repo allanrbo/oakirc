@@ -6,6 +6,7 @@
 #include <wx/preferences.h>
 #include <wx/secretstore.h>
 #include <wx/socket.h>
+#include <wx/srchctrl.h>
 #include <wx/stdpaths.h>
 #include <wx/timer.h>
 #include <wx/treectrl.h>
@@ -109,6 +110,7 @@ struct Buffer {
     std::string last_read_message_id;
     std::string last_read_timestamp;
     InputHistory input_history;
+    bool desired_joined = true;
 };
 
 struct HistoryBatch {
@@ -279,6 +281,7 @@ private:
     wxConfigBase *config_;
     std::string config_path_;
     wxTreeCtrl *tree_;
+    wxSearchCtrl *buffer_filter_;
     wxTextCtrl *chat_output_;
     wxTextCtrl *input_;
     wxListBox *people_;
@@ -336,6 +339,14 @@ private:
         auto *window_sizer = new wxBoxSizer(wxHORIZONTAL);
 
         // Show saved servers and their conversations on the left.
+        auto *tree_sizer = new wxBoxSizer(wxVERTICAL);
+        this->buffer_filter_ = new wxSearchCtrl(panel, wxID_ANY);
+        this->buffer_filter_->SetHint("Filter buffers");
+        this->buffer_filter_->ShowCancelButton(true);
+        this->buffer_filter_->Bind(wxEVT_TEXT, [this](wxCommandEvent &event) {
+            this->RebuildTree();
+        });
+        tree_sizer->Add(this->buffer_filter_, 0, wxEXPAND | wxBOTTOM, 4);
         this->tree_ = new wxTreeCtrl(
                 panel,
                 wxID_ANY,
@@ -345,7 +356,8 @@ private:
         this->tree_root_ = this->tree_->AddRoot("Servers");
         this->tree_->Bind(wxEVT_TREE_SEL_CHANGED, &MainFrame::OnTreeSelection, this);
         this->tree_->Bind(wxEVT_TREE_ITEM_MENU, &MainFrame::OnTreeMenu, this);
-        window_sizer->Add(this->tree_, 0, wxEXPAND | wxALL, 4);
+        tree_sizer->Add(this->tree_, 1, wxEXPAND);
+        window_sizer->Add(tree_sizer, 0, wxEXPAND | wxALL, 4);
 
         // Keep the conversation and message entry in the center.
         auto *chat_sizer = new wxBoxSizer(wxVERTICAL);
@@ -380,6 +392,17 @@ private:
         // Show the people in the active channel on the right.
         this->people_ = new wxListBox(panel, wxID_ANY);
         this->people_->SetMinSize(wxSize(180, -1));
+        this->people_->Bind(wxEVT_CONTEXT_MENU, &MainFrame::OnPeopleMenu, this);
+        this->people_->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent &event) {
+            auto server = this->SelectedServer();
+            if (server != nullptr && event.GetSelection() != wxNOT_FOUND) {
+                auto nick = this->people_->GetString(event.GetSelection()).ToStdString(wxMBConvUTF8());
+                while (!nick.empty() && server->prefix_symbols.find(nick[0]) != std::string::npos) {
+                    nick.erase(0, 1);
+                }
+                this->Query(*server, nick);
+            }
+        });
         window_sizer->Add(this->people_, 0, wxEXPAND | wxALL, 4);
         panel->SetSizer(window_sizer);
     }
@@ -411,6 +434,8 @@ private:
                 if (!name.empty()) {
                     saved_server->config.channels.push_back(name);
                     auto &buffer = this->EnsureBuffer(*saved_server, name, BufferKind::Channel);
+                    buffer.desired_joined = this->config_->ReadBool(
+                            path + "/channels/" + std::to_string(channel) + "/joined", true);
                     buffer.last_read_message_id = this->config_->Read(
                             path + "/channel_reads/" + std::to_string(channel) + "/message_id", "")
                                                           .ToStdString(wxMBConvUTF8());
@@ -465,6 +490,9 @@ private:
                 auto buffer = this->FindBuffer(*server, server->config.channels[channel]);
                 if (buffer != nullptr) {
                     this->config_->Write(
+                            path + "/channels/" + std::to_string(channel) + "/joined",
+                            buffer->desired_joined);
+                    this->config_->Write(
                             path + "/channel_reads/" + std::to_string(channel) + "/message_id",
                             wxString::FromUTF8(buffer->last_read_message_id));
                     this->config_->Write(
@@ -516,6 +544,70 @@ private:
         return !target.empty() && server.channel_types.find(target[0]) != std::string::npos;
     }
 
+    bool BufferMatchesFilter(const std::string &target) const {
+        auto filter = Lowercase(this->buffer_filter_->GetValue().ToStdString(wxMBConvUTF8()));
+        return filter.empty() || Lowercase(target).find(filter) != std::string::npos;
+    }
+
+    void AddBufferTreeItem(Server &server, const std::string &target, Buffer &buffer) {
+        if (!this->BufferMatchesFilter(target)) {
+            buffer.tree_item = wxTreeItemId();
+            return;
+        }
+        buffer.tree_item = this->tree_->AppendItem(
+                server.tree_item,
+                wxString::FromUTF8(target),
+                -1,
+                -1,
+                new BufferTreeData(&server, target));
+        this->UpdateBufferLabel(server, target, buffer);
+    }
+
+    void RebuildTree() {
+        auto selected = this->SelectedItem();
+        auto *selected_server = selected == nullptr ? nullptr : selected->server;
+        auto selected_target = selected == nullptr ? std::string() : selected->target;
+
+        this->tree_->DeleteAllItems();
+        this->tree_root_ = this->tree_->AddRoot("Servers");
+        for (auto &server : this->servers_) {
+            server->tree_item = this->tree_->AppendItem(
+                    this->tree_root_,
+                    wxString::FromUTF8(server->config.name),
+                    -1,
+                    -1,
+                    new BufferTreeData(server.get(), ""));
+            this->UpdateServerLabel(*server);
+            std::set<std::string> added;
+            for (auto &target : server->config.channels) {
+                auto buffer = this->FindBuffer(*server, target);
+                if (buffer != nullptr) {
+                    this->AddBufferTreeItem(*server, target, *buffer);
+                    added.insert(IrcCasefold(target, server->case_mapping));
+                }
+            }
+            for (auto &target : server->config.queries) {
+                auto buffer = this->FindBuffer(*server, target);
+                if (buffer != nullptr) {
+                    this->AddBufferTreeItem(*server, target, *buffer);
+                    added.insert(IrcCasefold(target, server->case_mapping));
+                }
+            }
+            for (auto &entry : server->buffers) {
+                if (added.count(IrcCasefold(entry.first, server->case_mapping)) == 0) {
+                    this->AddBufferTreeItem(*server, entry.first, entry.second);
+                }
+            }
+            this->tree_->Expand(server->tree_item);
+        }
+
+        if (selected_server != nullptr) {
+            auto buffer = selected_target.empty() ? nullptr : this->FindBuffer(*selected_server, selected_target);
+            this->tree_->SelectItem(
+                    buffer != nullptr && buffer->tree_item.IsOk() ? buffer->tree_item : selected_server->tree_item);
+        }
+    }
+
     Buffer &EnsureBuffer(Server &server, const std::string &target, BufferKind kind) {
         auto found = std::find_if(server.buffers.begin(), server.buffers.end(), [&](const auto &entry) {
             return IrcEquals(entry.first, target, server.case_mapping);
@@ -526,18 +618,16 @@ private:
 
         Buffer buffer;
         buffer.kind = kind;
-        buffer.tree_item = this->tree_->AppendItem(
-                server.tree_item,
-                wxString::FromUTF8(target) + (kind == BufferKind::Channel ? " (offline)" : ""),
-                -1,
-                -1,
-                new BufferTreeData(&server, target));
         auto inserted = server.buffers.emplace(target, std::move(buffer));
+        this->AddBufferTreeItem(server, target, inserted.first->second);
         this->tree_->Expand(server.tree_item);
         return inserted.first->second;
     }
 
     void UpdateBufferLabel(Server &server, const std::string &target, Buffer &buffer) {
+        if (!buffer.tree_item.IsOk()) {
+            return;
+        }
         wxString label = wxString::FromUTF8(target);
         if (buffer.kind == BufferKind::Channel) {
             if (buffer.channel_state == ChannelState::Offline) {
@@ -1673,6 +1763,7 @@ private:
             if (buffer != nullptr) {
                 this->Show();
                 this->Raise();
+                this->buffer_filter_->SetValue("");
                 this->tree_->SelectItem(buffer->tree_item);
                 this->input_->SetFocus();
             }
@@ -2051,8 +2142,11 @@ private:
                             message,
                             "Connected as " + server.config.nickname + "."));
             for (auto &channel : server.config.channels) {
-                this->SetChannelState(server, channel, ChannelState::Joining);
-                this->SendLabeled(server, "JOIN " + channel);
+                auto buffer = this->FindBuffer(server, channel);
+                if (buffer != nullptr && buffer->desired_joined) {
+                    this->SetChannelState(server, channel, ChannelState::Joining);
+                    this->SendLabeled(server, "JOIN " + channel);
+                }
             }
             if (this->CanRequestHistory(server)) {
                 for (auto &query : server.config.queries) {
@@ -2204,7 +2298,9 @@ private:
             if (IrcEquals(message.Nick(), server.config.nickname, server.case_mapping)) {
                 buffer.channel_state = ChannelState::Joined;
                 this->UpdateBufferLabel(server, channel, buffer);
-                this->tree_->SelectItem(buffer.tree_item);
+                if (buffer.tree_item.IsOk()) {
+                    this->tree_->SelectItem(buffer.tree_item);
+                }
                 if (this->CanRequestHistory(server)) {
                     server.pending_join_messages[channel] = join_message;
                     this->RequestLatestHistory(server, channel);
@@ -2234,8 +2330,12 @@ private:
                 this->RemovePerson(server, *buffer, message.Nick());
                 if (IrcEquals(message.Nick(), server.config.nickname, server.case_mapping)) {
                     buffer->channel_state = ChannelState::Parted;
+                    buffer->desired_joined = false;
                     buffer->people.clear();
                     this->UpdateBufferLabel(server, message.params[0], *buffer);
+                    if (server.saved) {
+                        this->SaveServers();
+                    }
                 }
                 this->Append(
                         server,
@@ -2567,8 +2667,13 @@ private:
         });
         if (server.saved && found == server.config.channels.end()) {
             server.config.channels.push_back(channel);
+        }
+        auto &buffer = this->EnsureBuffer(server, channel, BufferKind::Channel);
+        buffer.desired_joined = true;
+        if (server.saved) {
             this->SaveServers();
         }
+        this->buffer_filter_->SetValue("");
         this->SetChannelState(server, channel, ChannelState::Joining);
         this->SendLabeled(server, "JOIN " + channel);
     }
@@ -2592,6 +2697,7 @@ private:
             this->SaveServers();
         }
         auto &buffer = this->EnsureBuffer(server, nick, BufferKind::Query);
+        this->buffer_filter_->SetValue("");
         this->tree_->SelectItem(buffer.tree_item);
         if (new_query && this->CanRequestHistory(server)) {
             this->RequestLatestHistory(server, nick);
@@ -2669,6 +2775,13 @@ private:
             if (channel.empty()) {
                 this->Append(*server, "", "Usage: /part [#channel] [reason]");
             } else {
+                auto buffer = this->FindBuffer(*server, channel);
+                if (buffer != nullptr) {
+                    buffer->desired_joined = false;
+                    if (server->saved) {
+                        this->SaveServers();
+                    }
+                }
                 this->SendLabeled(*server, "PART " + channel + (reason.empty() ? "" : " :" + reason));
             }
         } else if (command == "nick") {
@@ -2879,6 +2992,85 @@ private:
         this->ShowWelcome();
     }
 
+    void CloseBuffer(Server &server, const std::string &target) {
+        auto buffer = this->FindBuffer(server, target);
+        if (buffer == nullptr) {
+            return;
+        }
+        if (buffer->kind == BufferKind::Channel && buffer->channel_state == ChannelState::Joined) {
+            this->SendLabeled(server, "PART " + target + " :Closed");
+        }
+        auto remove_target = [&](std::vector<std::string> &targets) {
+            targets.erase(std::remove_if(targets.begin(), targets.end(), [&](const auto &saved) {
+                return IrcEquals(saved, target, server.case_mapping);
+            }), targets.end());
+        };
+        remove_target(server.config.channels);
+        remove_target(server.config.queries);
+        this->CloseNotification(server, target);
+        auto found = std::find_if(server.buffers.begin(), server.buffers.end(), [&](const auto &entry) {
+            return IrcEquals(entry.first, target, server.case_mapping);
+        });
+        server.buffers.erase(found);
+        this->SaveServers();
+        this->RebuildTree();
+        this->tree_->SelectItem(server.tree_item);
+    }
+
+    void MoveBuffer(Server &server, const std::string &target, int direction) {
+        auto buffer = this->FindBuffer(server, target);
+        if (buffer == nullptr) {
+            return;
+        }
+        auto &targets = buffer->kind == BufferKind::Channel ? server.config.channels : server.config.queries;
+        auto found = std::find_if(targets.begin(), targets.end(), [&](const auto &saved) {
+            return IrcEquals(saved, target, server.case_mapping);
+        });
+        if (found == targets.end()) {
+            return;
+        }
+        auto position = std::distance(targets.begin(), found);
+        auto destination = position + direction;
+        if (destination < 0 || destination >= static_cast<long>(targets.size())) {
+            return;
+        }
+        std::iter_swap(found, targets.begin() + destination);
+        this->SaveServers();
+        this->RebuildTree();
+    }
+
+    void OnPeopleMenu(wxContextMenuEvent &event) {
+        auto server = this->SelectedServer();
+        auto selection = this->people_->GetSelection();
+        if (server == nullptr || selection == wxNOT_FOUND) {
+            return;
+        }
+        auto nick = this->people_->GetString(selection).ToStdString(wxMBConvUTF8());
+        while (!nick.empty() && server->prefix_symbols.find(nick[0]) != std::string::npos) {
+            nick.erase(0, 1);
+        }
+
+        wxMenu menu;
+        auto message_id = menu.Append(wxID_ANY, "Message")->GetId();
+        auto whois_id = menu.Append(wxID_ANY, "Whois")->GetId();
+        menu.Bind(wxEVT_MENU, [this, server, nick](wxCommandEvent &event) {
+            this->Query(*server, nick);
+        }, message_id);
+        menu.Bind(wxEVT_MENU, [this, server, nick](wxCommandEvent &event) {
+            this->SendLabeled(*server, "WHOIS " + nick);
+        }, whois_id);
+        auto selected = this->SelectedItem();
+        if (selected != nullptr && this->IsChannel(*server, selected->target) &&
+                !IrcEquals(nick, server->config.nickname, server->case_mapping)) {
+            auto kick_id = menu.Append(wxID_ANY, "Kick")->GetId();
+            auto channel = selected->target;
+            menu.Bind(wxEVT_MENU, [this, server, channel, nick](wxCommandEvent &event) {
+                this->SendLabeled(*server, "KICK " + channel + " " + nick);
+            }, kick_id);
+        }
+        this->PopupMenu(&menu);
+    }
+
     void OnTreeMenu(wxTreeEvent &event) {
         if (!event.GetItem().IsOk()) {
             return;
@@ -2886,6 +3078,55 @@ private:
         this->tree_->SelectItem(event.GetItem());
         auto server = this->SelectedServer();
         if (server == nullptr) {
+            return;
+        }
+
+        auto selected = this->SelectedItem();
+        if (selected != nullptr && !selected->target.empty()) {
+            auto buffer = this->FindBuffer(*server, selected->target);
+            if (buffer == nullptr) {
+                return;
+            }
+            auto target = selected->target;
+            wxMenu menu;
+            if (buffer->kind == BufferKind::Channel) {
+                if (buffer->desired_joined) {
+                    auto part_id = menu.Append(wxID_ANY, "Part")->GetId();
+                    menu.Bind(wxEVT_MENU, [this, server, target](wxCommandEvent &event) {
+                        auto buffer = this->FindBuffer(*server, target);
+                        if (buffer != nullptr) {
+                            buffer->desired_joined = false;
+                            buffer->channel_state = ChannelState::Parted;
+                            buffer->people.clear();
+                            if (server->state == ConnectionState::Connected) {
+                                this->SendLabeled(*server, "PART " + target);
+                            }
+                            this->UpdateBufferLabel(*server, target, *buffer);
+                            this->SaveServers();
+                        }
+                    }, part_id);
+                } else {
+                    auto rejoin_id = menu.Append(wxID_ANY, "Rejoin")->GetId();
+                    menu.Bind(wxEVT_MENU, [this, server, target](wxCommandEvent &event) {
+                        this->Join(*server, target);
+                    }, rejoin_id);
+                }
+                menu.AppendSeparator();
+            }
+            auto close_id = menu.Append(wxID_ANY, "Close")->GetId();
+            menu.AppendSeparator();
+            auto up_id = menu.Append(wxID_ANY, "Move Up")->GetId();
+            auto down_id = menu.Append(wxID_ANY, "Move Down")->GetId();
+            menu.Bind(wxEVT_MENU, [this, server, target](wxCommandEvent &event) {
+                this->CloseBuffer(*server, target);
+            }, close_id);
+            menu.Bind(wxEVT_MENU, [this, server, target](wxCommandEvent &event) {
+                this->MoveBuffer(*server, target, -1);
+            }, up_id);
+            menu.Bind(wxEVT_MENU, [this, server, target](wxCommandEvent &event) {
+                this->MoveBuffer(*server, target, 1);
+            }, down_id);
+            this->PopupMenu(&menu);
             return;
         }
 
