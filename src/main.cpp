@@ -20,6 +20,7 @@
 #include <chrono>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -71,6 +72,13 @@ enum class ChannelState {
     Failed
 };
 
+enum class UnreadKind {
+    None,
+    Activity,
+    DirectMessage,
+    Highlight
+};
+
 struct Person {
     std::string nick;
     std::string prefixes;
@@ -88,6 +96,11 @@ struct Buffer {
     bool history_complete = false;
     bool history_request_prepend = false;
     bool history_request_initial = false;
+    size_t unread_count = 0;
+    UnreadKind unread_kind = UnreadKind::None;
+    std::optional<size_t> first_unread;
+    std::string last_read_message_id;
+    std::string last_read_timestamp;
 };
 
 struct HistoryBatch {
@@ -197,6 +210,7 @@ public:
         this->CreateStatusBar();
 
         this->Bind(wxEVT_SOCKET, &MainFrame::OnSocket, this, ID_ServerSocket);
+        this->Bind(wxEVT_ACTIVATE, &MainFrame::OnActivate, this);
         this->tls_poll_timer_.Bind(wxEVT_TIMER, &MainFrame::OnTlsPoll, this);
         this->tls_poll_timer_.Start(50);
         this->health_timer_.Bind(wxEVT_TIMER, &MainFrame::OnHealthTimer, this);
@@ -216,14 +230,17 @@ public:
     ~MainFrame() override {
         this->tls_poll_timer_.Stop();
         this->health_timer_.Stop();
-        bool save_history_time = false;
+        bool has_saved_server = false;
         for (auto &server : this->servers_) {
-            if (server->saved && server->state == ConnectionState::Connected) {
+            if (!server->saved) {
+                continue;
+            }
+            has_saved_server = true;
+            if (server->state == ConnectionState::Connected) {
                 server->history_since = CurrentTimestamp();
-                save_history_time = true;
             }
         }
-        if (save_history_time) {
+        if (has_saved_server) {
             this->SaveServers();
         }
         for (auto &server : this->servers_) {
@@ -357,7 +374,13 @@ private:
                         path + "/channels/" + std::to_string(channel), "").ToStdString(wxMBConvUTF8());
                 if (!name.empty()) {
                     saved_server->config.channels.push_back(name);
-                    this->EnsureBuffer(*saved_server, name, BufferKind::Channel);
+                    auto &buffer = this->EnsureBuffer(*saved_server, name, BufferKind::Channel);
+                    buffer.last_read_message_id = this->config_->Read(
+                            path + "/channel_reads/" + std::to_string(channel) + "/message_id", "")
+                                                          .ToStdString(wxMBConvUTF8());
+                    buffer.last_read_timestamp = this->config_->Read(
+                            path + "/channel_reads/" + std::to_string(channel) + "/timestamp", "")
+                                                         .ToStdString(wxMBConvUTF8());
                 }
             }
             long query_count = this->config_->ReadLong(path + "/queries/count", 0);
@@ -366,7 +389,13 @@ private:
                         path + "/queries/" + std::to_string(query), "").ToStdString(wxMBConvUTF8());
                 if (!name.empty()) {
                     saved_server->config.queries.push_back(name);
-                    this->EnsureBuffer(*saved_server, name, BufferKind::Query);
+                    auto &buffer = this->EnsureBuffer(*saved_server, name, BufferKind::Query);
+                    buffer.last_read_message_id = this->config_->Read(
+                            path + "/query_reads/" + std::to_string(query) + "/message_id", "")
+                                                          .ToStdString(wxMBConvUTF8());
+                    buffer.last_read_timestamp = this->config_->Read(
+                            path + "/query_reads/" + std::to_string(query) + "/timestamp", "")
+                                                         .ToStdString(wxMBConvUTF8());
                 }
             }
         }
@@ -397,12 +426,30 @@ private:
                 this->config_->Write(
                         path + "/channels/" + std::to_string(channel),
                         wxString::FromUTF8(server->config.channels[channel]));
+                auto buffer = this->FindBuffer(*server, server->config.channels[channel]);
+                if (buffer != nullptr) {
+                    this->config_->Write(
+                            path + "/channel_reads/" + std::to_string(channel) + "/message_id",
+                            wxString::FromUTF8(buffer->last_read_message_id));
+                    this->config_->Write(
+                            path + "/channel_reads/" + std::to_string(channel) + "/timestamp",
+                            wxString::FromUTF8(buffer->last_read_timestamp));
+                }
             }
             this->config_->Write(path + "/queries/count", static_cast<long>(server->config.queries.size()));
             for (size_t query = 0; query < server->config.queries.size(); ++query) {
                 this->config_->Write(
                         path + "/queries/" + std::to_string(query),
                         wxString::FromUTF8(server->config.queries[query]));
+                auto buffer = this->FindBuffer(*server, server->config.queries[query]);
+                if (buffer != nullptr) {
+                    this->config_->Write(
+                            path + "/query_reads/" + std::to_string(query) + "/message_id",
+                            wxString::FromUTF8(buffer->last_read_message_id));
+                    this->config_->Write(
+                            path + "/query_reads/" + std::to_string(query) + "/timestamp",
+                            wxString::FromUTF8(buffer->last_read_timestamp));
+                }
             }
             ++saved_count;
         }
@@ -469,7 +516,15 @@ private:
                 label += " (failed)";
             }
         }
+        if (buffer.unread_kind == UnreadKind::Highlight) {
+            label += " [! " + std::to_string(buffer.unread_count) + "]";
+        } else if (buffer.unread_kind == UnreadKind::DirectMessage) {
+            label += " [DM " + std::to_string(buffer.unread_count) + "]";
+        } else if (buffer.unread_kind == UnreadKind::Activity) {
+            label += " [" + std::to_string(buffer.unread_count) + "]";
+        }
         this->tree_->SetItemText(buffer.tree_item, label);
+        this->tree_->SetItemBold(buffer.tree_item, buffer.unread_kind != UnreadKind::None);
     }
 
     void ShowWelcome() {
@@ -534,6 +589,7 @@ private:
                                         IsNoisyHistServText(message.text);
                             }),
                             messages.end());
+                    this->RecalculateUnread(*server, entry.first, entry.second);
                 }
             }
         }
@@ -555,7 +611,13 @@ private:
         } else if (buffer.history_complete) {
             transcript = "[Beginning of available history]\n";
         }
-        return transcript + this->RenderMessages(buffer.messages);
+        for (size_t i = 0; i < buffer.messages.size(); ++i) {
+            if (buffer.first_unread.has_value() && *buffer.first_unread == i) {
+                transcript += "[Unread messages]\n";
+            }
+            transcript += wxString::FromUTF8(FormatBufferMessage(buffer.messages[i])) + "\n";
+        }
+        return transcript;
     }
 
     BufferMessage MessageFromIrc(
@@ -636,14 +698,16 @@ private:
         }
         auto target = message.target;
         auto line = wxString::FromUTF8(FormatBufferMessage(message)) + "\n";
+        Buffer *buffer = nullptr;
         if (target.empty()) {
             server.messages.push_back(std::move(message));
         } else {
-            this->EnsureBuffer(
+            buffer = &this->EnsureBuffer(
                     server,
                     target,
-                    this->IsChannel(server, target) ? BufferKind::Channel : BufferKind::Query)
-                    .messages.push_back(std::move(message));
+                    this->IsChannel(server, target) ? BufferKind::Channel : BufferKind::Query);
+            buffer->messages.push_back(std::move(message));
+            this->RecalculateUnread(server, target, *buffer);
         }
 
         auto selected = this->SelectedItem();
@@ -797,6 +861,7 @@ private:
         if (batch.can_mark_complete && (batch.end || batch.messages.empty())) {
             buffer.history_complete = true;
         }
+        this->RecalculateUnread(server, batch.target, buffer);
 
         auto selected = this->SelectedItem();
         this->DisplaySelection();
@@ -1259,6 +1324,87 @@ private:
         return found == server.buffers.end() ? nullptr : &found->second;
     }
 
+    bool ContainsHighlight(const Server &server, const std::string &text) const {
+        auto folded_text = IrcCasefold(text, server.case_mapping);
+        auto folded_nick = IrcCasefold(server.config.nickname, server.case_mapping);
+        size_t position = 0;
+        while ((position = folded_text.find(folded_nick, position)) != std::string::npos) {
+            auto is_nick_character = [](char c) {
+                return std::isalnum(static_cast<unsigned char>(c)) ||
+                        std::string("-[]\\`^{}_|~").find(c) != std::string::npos;
+            };
+            bool start = position == 0 || !is_nick_character(folded_text[position - 1]);
+            bool end = position + folded_nick.size() == folded_text.size() ||
+                    !is_nick_character(folded_text[position + folded_nick.size()]);
+            if (start && end) {
+                return true;
+            }
+            position += folded_nick.size();
+        }
+        return false;
+    }
+
+    void MarkBufferRead(Server &server, const std::string &target, Buffer &buffer) {
+        auto latest = this->HistoryBoundary(buffer, false);
+        if (latest != nullptr) {
+            buffer.last_read_message_id = latest->message_id;
+            buffer.last_read_timestamp = latest->timestamp;
+        }
+        buffer.unread_count = 0;
+        buffer.unread_kind = UnreadKind::None;
+        this->UpdateBufferLabel(server, target, buffer);
+    }
+
+    void RecalculateUnread(Server &server, const std::string &target, Buffer &buffer) {
+        std::optional<size_t> read_index;
+        if (!buffer.last_read_message_id.empty()) {
+            for (size_t i = 0; i < buffer.messages.size(); ++i) {
+                if (buffer.messages[i].message_id == buffer.last_read_message_id) {
+                    read_index = i;
+                    break;
+                }
+            }
+        }
+
+        buffer.unread_count = 0;
+        buffer.unread_kind = UnreadKind::None;
+        buffer.first_unread.reset();
+        for (size_t i = 0; i < buffer.messages.size(); ++i) {
+            auto &message = buffer.messages[i];
+            bool already_read = read_index.has_value() ? i <= *read_index :
+                    (!buffer.last_read_timestamp.empty() && message.timestamp <= buffer.last_read_timestamp);
+            bool relevant_type = message.type == MessageType::Chat || message.type == MessageType::Notice ||
+                    message.type == MessageType::Action;
+            if (already_read || !relevant_type ||
+                    IrcEquals(message.sender, server.config.nickname, server.case_mapping)) {
+                continue;
+            }
+
+            if (!buffer.first_unread.has_value()) {
+                buffer.first_unread = i;
+            }
+            ++buffer.unread_count;
+            UnreadKind kind = UnreadKind::Activity;
+            if (buffer.kind == BufferKind::Query) {
+                kind = UnreadKind::DirectMessage;
+            } else if (this->ContainsHighlight(server, message.text)) {
+                kind = UnreadKind::Highlight;
+            }
+            if (static_cast<int>(kind) > static_cast<int>(buffer.unread_kind)) {
+                buffer.unread_kind = kind;
+            }
+        }
+
+        auto selected = this->SelectedItem();
+        if (this->IsActive() && selected != nullptr && selected->server == &server &&
+                IrcEquals(selected->target, target, server.case_mapping)) {
+            this->MarkBufferRead(server, target, buffer);
+            buffer.first_unread.reset();
+        } else {
+            this->UpdateBufferLabel(server, target, buffer);
+        }
+    }
+
     void SetChannelState(Server &server, const std::string &channel, ChannelState state) {
         auto &buffer = this->EnsureBuffer(server, channel, BufferKind::Channel);
         buffer.channel_state = state;
@@ -1431,7 +1577,7 @@ private:
         if (query != server.buffers.end()) {
             auto data = static_cast<BufferTreeData *>(this->tree_->GetItemData(query->second.tree_item));
             data->target = new_nick;
-            this->tree_->SetItemText(query->second.tree_item, wxString::FromUTF8(new_nick));
+            this->UpdateBufferLabel(server, new_nick, query->second);
             auto node = server.buffers.extract(query);
             node.key() = new_nick;
             server.buffers.insert(std::move(node));
@@ -2197,7 +2343,34 @@ private:
     }
 
     void OnTreeSelection(wxTreeEvent &event) {
+        auto selected = this->SelectedItem();
+        if (selected != nullptr && !selected->target.empty()) {
+            auto buffer = this->FindBuffer(*selected->server, selected->target);
+            if (buffer != nullptr) {
+                this->MarkBufferRead(*selected->server, selected->target, *buffer);
+                if (selected->server->saved) {
+                    this->SaveServers();
+                }
+            }
+        }
         this->DisplaySelection();
+    }
+
+    void OnActivate(wxActivateEvent &event) {
+        if (event.GetActive()) {
+            auto selected = this->SelectedItem();
+            if (selected != nullptr && !selected->target.empty()) {
+                auto buffer = this->FindBuffer(*selected->server, selected->target);
+                if (buffer != nullptr) {
+                    this->MarkBufferRead(*selected->server, selected->target, *buffer);
+                    this->DisplaySelection();
+                    if (selected->server->saved) {
+                        this->SaveServers();
+                    }
+                }
+            }
+        }
+        event.Skip();
     }
 
     void MaybeRequestOlderHistory() {
