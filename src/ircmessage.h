@@ -39,6 +39,8 @@ struct BufferMessage {
 };
 
 std::string FormatBufferMessage(const BufferMessage &message);
+std::string IrcCasefold(std::string value, const std::string &case_mapping);
+bool IrcEquals(const std::string &left, const std::string &right, const std::string &case_mapping);
 std::string StripIrcFormatting(const std::string &text);
 
 #endif  // IRCMESSAGE_H

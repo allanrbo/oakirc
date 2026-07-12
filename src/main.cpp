@@ -57,10 +57,33 @@ enum class ConnectionState {
     Connected
 };
 
+enum class BufferKind {
+    Channel,
+    Query
+};
+
+enum class ChannelState {
+    Offline,
+    Joining,
+    Joined,
+    Parted,
+    Kicked,
+    Failed
+};
+
+struct Person {
+    std::string nick;
+    std::string prefixes;
+};
+
 struct Buffer {
     std::vector<BufferMessage> messages;
-    std::vector<std::string> people;
+    std::vector<Person> people;
     wxTreeItemId tree_item;
+    BufferKind kind = BufferKind::Query;
+    ChannelState channel_state = ChannelState::Offline;
+    std::string topic;
+    std::map<char, std::vector<std::string>> modes;
 };
 
 struct Server {
@@ -89,6 +112,14 @@ struct Server {
     std::chrono::steady_clock::time_point ping_sent;
     std::string ping_token;
     int ping_ms = -1;
+    std::string case_mapping = "rfc1459";
+    std::string channel_types = "#&";
+    std::string prefix_modes = "ov";
+    std::string prefix_symbols = "@+";
+    std::string channel_modes_a = "beI";
+    std::string channel_modes_b = "k";
+    std::string channel_modes_c = "l";
+    std::set<char> user_modes;
 };
 
 class BufferTreeData : public wxTreeItemData {
@@ -104,10 +135,6 @@ std::string Lowercase(std::string value) {
         return std::tolower(c);
     });
     return value;
-}
-
-bool IrcEquals(const std::string &left, const std::string &right) {
-    return Lowercase(left) == Lowercase(right);
 }
 
 bool IsNoisyHistServText(const std::string &text) {
@@ -292,7 +319,7 @@ private:
                         path + "/channels/" + std::to_string(channel), "").ToStdString(wxMBConvUTF8());
                 if (!name.empty()) {
                     saved_server->config.channels.push_back(name);
-                    this->EnsureBuffer(*saved_server, name);
+                    this->EnsureBuffer(*saved_server, name, BufferKind::Channel);
                 }
             }
             long query_count = this->config_->ReadLong(path + "/queries/count", 0);
@@ -301,7 +328,7 @@ private:
                         path + "/queries/" + std::to_string(query), "").ToStdString(wxMBConvUTF8());
                 if (!name.empty()) {
                     saved_server->config.queries.push_back(name);
-                    this->EnsureBuffer(*saved_server, name);
+                    this->EnsureBuffer(*saved_server, name, BufferKind::Query);
                 }
             }
         }
@@ -363,22 +390,47 @@ private:
         return result;
     }
 
-    Buffer &EnsureBuffer(Server &server, const std::string &target) {
-        auto found = server.buffers.find(target);
+    bool IsChannel(const Server &server, const std::string &target) const {
+        return !target.empty() && server.channel_types.find(target[0]) != std::string::npos;
+    }
+
+    Buffer &EnsureBuffer(Server &server, const std::string &target, BufferKind kind) {
+        auto found = std::find_if(server.buffers.begin(), server.buffers.end(), [&](const auto &entry) {
+            return IrcEquals(entry.first, target, server.case_mapping);
+        });
         if (found != server.buffers.end()) {
             return found->second;
         }
 
         Buffer buffer;
+        buffer.kind = kind;
         buffer.tree_item = this->tree_->AppendItem(
                 server.tree_item,
-                wxString::FromUTF8(target),
+                wxString::FromUTF8(target) + (kind == BufferKind::Channel ? " (offline)" : ""),
                 -1,
                 -1,
                 new BufferTreeData(&server, target));
         auto inserted = server.buffers.emplace(target, std::move(buffer));
         this->tree_->Expand(server.tree_item);
         return inserted.first->second;
+    }
+
+    void UpdateBufferLabel(Server &server, const std::string &target, Buffer &buffer) {
+        wxString label = wxString::FromUTF8(target);
+        if (buffer.kind == BufferKind::Channel) {
+            if (buffer.channel_state == ChannelState::Offline) {
+                label += " (offline)";
+            } else if (buffer.channel_state == ChannelState::Joining) {
+                label += " (joining)";
+            } else if (buffer.channel_state == ChannelState::Parted) {
+                label += " (parted)";
+            } else if (buffer.channel_state == ChannelState::Kicked) {
+                label += " (kicked)";
+            } else if (buffer.channel_state == ChannelState::Failed) {
+                label += " (failed)";
+            }
+        }
+        this->tree_->SetItemText(buffer.tree_item, label);
     }
 
     void ShowWelcome() {
@@ -427,8 +479,8 @@ private:
 
         auto &buffer = item->server->buffers[item->target];
         this->chat_output_->ChangeValue(this->RenderMessages(buffer.messages));
-        for (auto &nick : buffer.people) {
-            this->people_->Append(wxString::FromUTF8(nick));
+        for (auto &person : buffer.people) {
+            this->people_->Append(wxString::FromUTF8(person.prefixes + person.nick));
         }
     }
 
@@ -438,8 +490,8 @@ private:
                 for (auto &entry : server->buffers) {
                     auto &messages = entry.second.messages;
                     messages.erase(
-                            std::remove_if(messages.begin(), messages.end(), [](const BufferMessage &message) {
-                                return IrcEquals(message.sender, "HistServ") &&
+                            std::remove_if(messages.begin(), messages.end(), [&](const BufferMessage &message) {
+                                return IrcEquals(message.sender, "HistServ", server->case_mapping) &&
                                         IsNoisyHistServText(message.text);
                             }),
                             messages.end());
@@ -496,11 +548,16 @@ private:
         if (target.empty()) {
             server.messages.push_back(std::move(message));
         } else {
-            this->EnsureBuffer(server, target).messages.push_back(std::move(message));
+            this->EnsureBuffer(
+                    server,
+                    target,
+                    this->IsChannel(server, target) ? BufferKind::Channel : BufferKind::Query)
+                    .messages.push_back(std::move(message));
         }
 
         auto selected = this->SelectedItem();
-        if (selected != nullptr && selected->server == &server && selected->target == target) {
+        if (selected != nullptr && selected->server == &server &&
+                IrcEquals(selected->target, target, server.case_mapping)) {
             this->chat_output_->AppendText(line);
         }
     }
@@ -511,6 +568,18 @@ private:
         message.target = target;
         message.text = StripIrcFormatting(text.ToStdString(wxMBConvUTF8()));
         this->Append(server, std::move(message));
+    }
+
+    void SetChannelsOffline(Server &server) {
+        for (auto &entry : server.buffers) {
+            if (entry.second.kind != BufferKind::Channel) {
+                continue;
+            }
+            entry.second.channel_state = ChannelState::Offline;
+            entry.second.people.clear();
+            this->UpdateBufferLabel(server, entry.first, entry.second);
+        }
+        this->DisplaySelection();
     }
 
     void CleanupTls(Server &server) {
@@ -534,6 +603,7 @@ private:
         }
         server.state = ConnectionState::Disconnected;
         this->UpdateServerLabel(server);
+        this->SetChannelsOffline(server);
         this->Append(server, "", message);
         this->ScheduleReconnect(server);
     }
@@ -751,6 +821,7 @@ private:
         }
         server.state = ConnectionState::Disconnected;
         this->UpdateServerLabel(server);
+        this->SetChannelsOffline(server);
     }
 
     void ScheduleReconnect(Server &server) {
@@ -886,25 +957,213 @@ private:
         }
     }
 
-    void AddPerson(Buffer &buffer, std::string nick) {
-        while (!nick.empty() && std::string("~&@%+").find(nick[0]) != std::string::npos) {
+    void AddPerson(Server &server, Buffer &buffer, std::string nick) {
+        std::string prefixes;
+        while (!nick.empty() && server.prefix_symbols.find(nick[0]) != std::string::npos) {
+            prefixes += nick[0];
             nick.erase(0, 1);
         }
-        auto found = std::find_if(buffer.people.begin(), buffer.people.end(), [&](const std::string &person) {
-            return IrcEquals(person, nick);
+        auto found = std::find_if(buffer.people.begin(), buffer.people.end(), [&](const Person &person) {
+            return IrcEquals(person.nick, nick, server.case_mapping);
         });
         if (!nick.empty() && found == buffer.people.end()) {
-            buffer.people.push_back(nick);
-            std::sort(buffer.people.begin(), buffer.people.end());
+            buffer.people.push_back({nick, prefixes});
+            std::sort(buffer.people.begin(), buffer.people.end(), [&](const Person &left, const Person &right) {
+                return IrcCasefold(left.nick, server.case_mapping) < IrcCasefold(right.nick, server.case_mapping);
+            });
+        } else if (found != buffer.people.end()) {
+            found->prefixes = prefixes;
         }
     }
 
-    void RemovePerson(Buffer &buffer, const std::string &nick) {
+    void RemovePerson(Server &server, Buffer &buffer, const std::string &nick) {
         buffer.people.erase(
-                std::remove_if(buffer.people.begin(), buffer.people.end(), [&](const std::string &person) {
-                    return IrcEquals(person, nick);
+                std::remove_if(buffer.people.begin(), buffer.people.end(), [&](const Person &person) {
+                    return IrcEquals(person.nick, nick, server.case_mapping);
                 }),
                 buffer.people.end());
+    }
+
+    Buffer *FindBuffer(Server &server, const std::string &target) {
+        auto found = std::find_if(server.buffers.begin(), server.buffers.end(), [&](const auto &entry) {
+            return IrcEquals(entry.first, target, server.case_mapping);
+        });
+        return found == server.buffers.end() ? nullptr : &found->second;
+    }
+
+    void SetChannelState(Server &server, const std::string &channel, ChannelState state) {
+        auto &buffer = this->EnsureBuffer(server, channel, BufferKind::Channel);
+        buffer.channel_state = state;
+        if (state != ChannelState::Joined) {
+            buffer.people.clear();
+        }
+        this->UpdateBufferLabel(server, channel, buffer);
+        this->DisplaySelection();
+    }
+
+    void HandleISupport(Server &server, const IrcMessage &message) {
+        for (size_t i = 1; i + 1 < message.params.size(); ++i) {
+            auto equals = message.params[i].find('=');
+            auto name = message.params[i].substr(0, equals);
+            auto value = equals == std::string::npos ? "" : message.params[i].substr(equals + 1);
+            if (name == "CASEMAPPING" && !value.empty()) {
+                server.case_mapping = value;
+            } else if (name == "CHANTYPES" && !value.empty()) {
+                server.channel_types = value;
+            } else if (name == "PREFIX" && !value.empty() && value[0] == '(') {
+                auto close = value.find(')');
+                if (close != std::string::npos && close + 1 < value.size()) {
+                    server.prefix_modes = value.substr(1, close - 1);
+                    server.prefix_symbols = value.substr(close + 1);
+                }
+            } else if (name == "CHANMODES") {
+                std::istringstream groups(value);
+                std::string group;
+                std::vector<std::string> modes;
+                while (std::getline(groups, group, ',')) {
+                    modes.push_back(group);
+                }
+                if (modes.size() == 4) {
+                    server.channel_modes_a = modes[0];
+                    server.channel_modes_b = modes[1];
+                    server.channel_modes_c = modes[2];
+                }
+            }
+        }
+    }
+
+    void HandleMode(Server &server, const IrcMessage &message) {
+        if (message.params.size() < 2) {
+            return;
+        }
+        if (!this->IsChannel(server, message.params[0])) {
+            if (!IrcEquals(message.params[0], server.config.nickname, server.case_mapping)) {
+                return;
+            }
+            bool adding = true;
+            for (char mode : message.params[1]) {
+                if (mode == '+') {
+                    adding = true;
+                } else if (mode == '-') {
+                    adding = false;
+                } else if (adding) {
+                    server.user_modes.insert(mode);
+                } else {
+                    server.user_modes.erase(mode);
+                }
+            }
+            return;
+        }
+
+        auto &buffer = this->EnsureBuffer(server, message.params[0], BufferKind::Channel);
+        bool adding = true;
+        size_t parameter = 2;
+        for (char mode : message.params[1]) {
+            if (mode == '+') {
+                adding = true;
+                continue;
+            }
+            if (mode == '-') {
+                adding = false;
+                continue;
+            }
+
+            bool prefix_mode = server.prefix_modes.find(mode) != std::string::npos;
+            bool takes_parameter = prefix_mode || server.channel_modes_a.find(mode) != std::string::npos ||
+                    server.channel_modes_b.find(mode) != std::string::npos ||
+                    (adding && server.channel_modes_c.find(mode) != std::string::npos);
+            std::string argument;
+            if (takes_parameter && parameter < message.params.size()) {
+                argument = message.params[parameter++];
+            }
+
+            if (prefix_mode && !argument.empty()) {
+                auto person = std::find_if(buffer.people.begin(), buffer.people.end(), [&](const Person &candidate) {
+                    return IrcEquals(candidate.nick, argument, server.case_mapping);
+                });
+                if (person == buffer.people.end()) {
+                    continue;
+                }
+                auto prefix_position = server.prefix_modes.find(mode);
+                if (prefix_position >= server.prefix_symbols.size()) {
+                    continue;
+                }
+                auto symbol = server.prefix_symbols[prefix_position];
+                person->prefixes.erase(
+                        std::remove(person->prefixes.begin(), person->prefixes.end(), symbol),
+                        person->prefixes.end());
+                if (adding) {
+                    person->prefixes += symbol;
+                    std::sort(person->prefixes.begin(), person->prefixes.end(), [&](char left, char right) {
+                        return server.prefix_symbols.find(left) < server.prefix_symbols.find(right);
+                    });
+                }
+            } else if (adding && server.channel_modes_a.find(mode) != std::string::npos) {
+                auto &arguments = buffer.modes[mode];
+                if (std::find(arguments.begin(), arguments.end(), argument) == arguments.end()) {
+                    arguments.push_back(argument);
+                }
+            } else if (!adding && server.channel_modes_a.find(mode) != std::string::npos) {
+                auto found = buffer.modes.find(mode);
+                if (found != buffer.modes.end()) {
+                    found->second.erase(
+                            std::remove(found->second.begin(), found->second.end(), argument),
+                            found->second.end());
+                    if (found->second.empty()) {
+                        buffer.modes.erase(found);
+                    }
+                }
+            } else if (adding) {
+                buffer.modes[mode].clear();
+                if (!argument.empty()) {
+                    buffer.modes[mode].push_back(argument);
+                }
+            } else {
+                buffer.modes.erase(mode);
+            }
+        }
+        this->DisplaySelection();
+    }
+
+    void RenameNick(Server &server, const std::string &old_nick, const std::string &new_nick) {
+        for (auto &entry : server.buffers) {
+            auto person = std::find_if(entry.second.people.begin(), entry.second.people.end(), [&](const Person &candidate) {
+                return IrcEquals(candidate.nick, old_nick, server.case_mapping);
+            });
+            if (person != entry.second.people.end()) {
+                person->nick = new_nick;
+                std::sort(entry.second.people.begin(), entry.second.people.end(), [&](const Person &left, const Person &right) {
+                    return IrcCasefold(left.nick, server.case_mapping) <
+                            IrcCasefold(right.nick, server.case_mapping);
+                });
+            }
+        }
+
+        auto query = std::find_if(server.buffers.begin(), server.buffers.end(), [&](const auto &entry) {
+            return entry.second.kind == BufferKind::Query &&
+                    IrcEquals(entry.first, old_nick, server.case_mapping);
+        });
+        if (query != server.buffers.end()) {
+            auto data = static_cast<BufferTreeData *>(this->tree_->GetItemData(query->second.tree_item));
+            data->target = new_nick;
+            this->tree_->SetItemText(query->second.tree_item, wxString::FromUTF8(new_nick));
+            auto node = server.buffers.extract(query);
+            node.key() = new_nick;
+            server.buffers.insert(std::move(node));
+        }
+
+        for (auto &saved : server.config.queries) {
+            if (IrcEquals(saved, old_nick, server.case_mapping)) {
+                saved = new_nick;
+            }
+        }
+        if (IrcEquals(server.config.nickname, old_nick, server.case_mapping)) {
+            server.config.nickname = new_nick;
+        }
+        if (server.saved) {
+            this->SaveServers();
+        }
+        this->DisplaySelection();
     }
 
     void HandleMessage(Server &server, const IrcMessage &message) {
@@ -922,6 +1181,9 @@ private:
         if (message.command == "CAP") {
             this->HandleCapabilityMessage(server, message);
             return;
+        }
+        if (message.command == "005") {
+            this->HandleISupport(server, message);
         }
         if (message.command == "AUTHENTICATE" && server.sasl_in_progress &&
                 !message.params.empty() && message.params[0] == "+") {
@@ -963,6 +1225,7 @@ private:
                             message,
                             "Connected as " + server.config.nickname + "."));
             for (auto &channel : server.config.channels) {
+                this->SetChannelState(server, channel, ChannelState::Joining);
                 this->Send(server, "JOIN " + channel);
             }
             if (server.enabled_capabilities.count("draft/chathistory") != 0) {
@@ -984,7 +1247,7 @@ private:
                             server.pending_join_messages.begin(),
                             server.pending_join_messages.end(),
                             [&](const auto &join) {
-                                return IrcEquals(join.first, batch->second);
+                                return IrcEquals(join.first, batch->second, server.case_mapping);
                             });
                     if (pending != server.pending_join_messages.end()) {
                         this->Append(server, std::move(pending->second));
@@ -998,15 +1261,17 @@ private:
 
         if (message.command == "JOIN" && !message.params.empty()) {
             auto channel = message.params[0];
-            auto &buffer = this->EnsureBuffer(server, channel);
-            this->AddPerson(buffer, message.Nick());
+            auto &buffer = this->EnsureBuffer(server, channel, BufferKind::Channel);
+            this->AddPerson(server, buffer, message.Nick());
             auto join_message = this->MessageFromIrc(
                     server,
                     channel,
                     MessageType::Join,
                     message,
                     "* " + message.Nick() + " joined");
-            if (IrcEquals(message.Nick(), server.config.nickname)) {
+            if (IrcEquals(message.Nick(), server.config.nickname, server.case_mapping)) {
+                buffer.channel_state = ChannelState::Joined;
+                this->UpdateBufferLabel(server, channel, buffer);
                 this->tree_->SelectItem(buffer.tree_item);
                 if (server.enabled_capabilities.count("draft/chathistory") != 0) {
                     if (server.enabled_capabilities.count("batch") != 0) {
@@ -1025,20 +1290,25 @@ private:
         }
 
         if (message.command == "353" && message.params.size() >= 4) {
-            auto &buffer = this->EnsureBuffer(server, message.params[2]);
+            auto &buffer = this->EnsureBuffer(server, message.params[2], BufferKind::Channel);
             std::istringstream names(message.params.back());
             std::string nick;
             while (names >> nick) {
-                this->AddPerson(buffer, nick);
+                this->AddPerson(server, buffer, nick);
             }
             this->DisplaySelection();
             return;
         }
 
-        if ((message.command == "PART" || message.command == "KICK") && !message.params.empty()) {
-            auto found = server.buffers.find(message.params[0]);
-            if (found != server.buffers.end()) {
-                this->RemovePerson(found->second, message.Nick());
+        if (message.command == "PART" && !message.params.empty()) {
+            auto buffer = this->FindBuffer(server, message.params[0]);
+            if (buffer != nullptr) {
+                this->RemovePerson(server, *buffer, message.Nick());
+                if (IrcEquals(message.Nick(), server.config.nickname, server.case_mapping)) {
+                    buffer->channel_state = ChannelState::Parted;
+                    buffer->people.clear();
+                    this->UpdateBufferLabel(server, message.params[0], *buffer);
+                }
                 this->Append(
                         server,
                         this->MessageFromIrc(
@@ -1052,25 +1322,174 @@ private:
             return;
         }
 
+        if (message.command == "KICK" && message.params.size() >= 2) {
+            auto buffer = this->FindBuffer(server, message.params[0]);
+            if (buffer != nullptr) {
+                auto victim = message.params[1];
+                this->RemovePerson(server, *buffer, victim);
+                if (IrcEquals(victim, server.config.nickname, server.case_mapping)) {
+                    buffer->channel_state = ChannelState::Kicked;
+                    buffer->people.clear();
+                    this->UpdateBufferLabel(server, message.params[0], *buffer);
+                }
+                this->Append(
+                        server,
+                        this->MessageFromIrc(
+                                server,
+                                message.params[0],
+                                MessageType::Part,
+                                message,
+                                "* " + victim + " was kicked by " + message.Nick()));
+                this->DisplaySelection();
+            }
+            return;
+        }
+
         if (message.command == "QUIT") {
             for (auto &buffer : server.buffers) {
-                this->RemovePerson(buffer.second, message.Nick());
+                this->RemovePerson(server, buffer.second, message.Nick());
             }
             this->DisplaySelection();
             return;
         }
 
+        if (message.command == "NICK" && !message.params.empty()) {
+            auto old_nick = message.Nick();
+            std::vector<std::string> affected_channels;
+            for (auto &entry : server.buffers) {
+                auto person = std::find_if(
+                        entry.second.people.begin(), entry.second.people.end(), [&](const Person &candidate) {
+                            return IrcEquals(candidate.nick, old_nick, server.case_mapping);
+                        });
+                if (entry.second.kind == BufferKind::Channel && person != entry.second.people.end()) {
+                    affected_channels.push_back(entry.first);
+                }
+            }
+            this->RenameNick(server, old_nick, message.params[0]);
+            for (auto &channel : affected_channels) {
+                this->Append(
+                        server,
+                        this->MessageFromIrc(
+                                server,
+                                channel,
+                                MessageType::Status,
+                                message,
+                                "* " + old_nick + " is now known as " + message.params[0]));
+            }
+            return;
+        }
+
+        if (message.command == "332" && message.params.size() >= 3) {
+            auto &buffer = this->EnsureBuffer(server, message.params[1], BufferKind::Channel);
+            buffer.topic = message.params[2];
+            this->Append(
+                    server,
+                    this->MessageFromIrc(
+                            server,
+                            message.params[1],
+                            MessageType::Status,
+                            message,
+                            "* Topic: " + buffer.topic));
+            return;
+        }
+        if (message.command == "331" && message.params.size() >= 2) {
+            auto &buffer = this->EnsureBuffer(server, message.params[1], BufferKind::Channel);
+            buffer.topic.clear();
+            this->Append(
+                    server,
+                    this->MessageFromIrc(
+                            server,
+                            message.params[1],
+                            MessageType::Status,
+                            message,
+                            "* No topic is set"));
+            return;
+        }
+        if (message.command == "TOPIC" && message.params.size() >= 2) {
+            auto &buffer = this->EnsureBuffer(server, message.params[0], BufferKind::Channel);
+            buffer.topic = message.params[1];
+            this->Append(
+                    server,
+                    this->MessageFromIrc(
+                            server,
+                            message.params[0],
+                            MessageType::Status,
+                            message,
+                            "* " + message.Nick() + " changed the topic to: " + message.params[1]));
+            return;
+        }
+        if (message.command == "MODE") {
+            this->HandleMode(server, message);
+            if (message.params.size() >= 2 && this->IsChannel(server, message.params[0])) {
+                std::string change;
+                for (size_t i = 1; i < message.params.size(); ++i) {
+                    change += (change.empty() ? "" : " ") + message.params[i];
+                }
+                this->Append(
+                        server,
+                        this->MessageFromIrc(
+                                server,
+                                message.params[0],
+                                MessageType::Status,
+                                message,
+                                "* " + message.Nick() + " set mode " + change));
+            }
+            return;
+        }
+        if (message.command == "324" && message.params.size() >= 3) {
+            IrcMessage modes = message;
+            modes.command = "MODE";
+            modes.params.erase(modes.params.begin());
+            this->HandleMode(server, modes);
+            return;
+        }
+        if (message.command == "221" && message.params.size() >= 2) {
+            IrcMessage modes = message;
+            modes.command = "MODE";
+            this->HandleMode(server, modes);
+            return;
+        }
+
+        static const std::map<std::string, std::string> join_errors = {
+                {"403", "No such channel"},
+                {"405", "Too many channels"},
+                {"471", "Channel is full"},
+                {"473", "Channel is invite-only"},
+                {"474", "Banned from channel"},
+                {"475", "Bad channel key"},
+                {"476", "Bad channel mask"},
+                {"477", "Registered nickname required"}};
+        auto join_error = join_errors.find(message.command);
+        if (join_error != join_errors.end() && message.params.size() >= 2) {
+            auto buffer = this->FindBuffer(server, message.params[1]);
+            if (buffer != nullptr && buffer->kind == BufferKind::Channel &&
+                    buffer->channel_state == ChannelState::Joining) {
+                auto reason = message.params.back().empty() ? join_error->second : message.params.back();
+                this->SetChannelState(server, message.params[1], ChannelState::Failed);
+                this->Append(
+                        server,
+                        this->MessageFromIrc(
+                                server,
+                                message.params[1],
+                                MessageType::Error,
+                                message,
+                                "Join failed: " + reason));
+                return;
+            }
+        }
+
         if (message.command == "PRIVMSG" && message.params.size() >= 2) {
             if (this->config_->ReadBool("/hide_histserv_events", false) &&
-                    IrcEquals(message.Nick(), "HistServ") && IsNoisyHistServText(message.params[1])) {
+                    IrcEquals(message.Nick(), "HistServ", server.case_mapping) &&
+                    IsNoisyHistServText(message.params[1])) {
                 return;
             }
             auto target = message.params[0];
-            if (IrcEquals(target, server.config.nickname)) {
+            if (IrcEquals(target, server.config.nickname, server.case_mapping)) {
                 target = message.Nick();
                 auto found = std::find_if(
                         server.config.queries.begin(), server.config.queries.end(), [&](const auto &query) {
-                            return IrcEquals(query, target);
+                            return IrcEquals(query, target, server.case_mapping);
                         });
                 if (server.saved && found == server.config.queries.end()) {
                     server.config.queries.push_back(target);
@@ -1085,7 +1504,7 @@ private:
 
         if (message.command == "NOTICE" && message.params.size() >= 2) {
             auto target = message.params[0];
-            if (IrcEquals(target, server.config.nickname) || target == "*") {
+            if (IrcEquals(target, server.config.nickname, server.case_mapping) || target == "*") {
                 target = "";
             }
             this->Append(
@@ -1155,18 +1574,19 @@ private:
             this->Append(server, "", "Connect before joining a channel.");
             return;
         }
-        if (channel.empty() || channel[0] != '#') {
+        if (!this->IsChannel(server, channel)) {
             this->Append(server, "", "Usage: /join #channel");
             return;
         }
 
         auto found = std::find_if(server.config.channels.begin(), server.config.channels.end(), [&](const auto &saved) {
-            return IrcEquals(saved, channel);
+            return IrcEquals(saved, channel, server.case_mapping);
         });
         if (server.saved && found == server.config.channels.end()) {
             server.config.channels.push_back(channel);
             this->SaveServers();
         }
+        this->SetChannelState(server, channel, ChannelState::Joining);
         this->Send(server, "JOIN " + channel);
     }
 
@@ -1175,20 +1595,20 @@ private:
             this->Append(server, "", "Connect before opening a direct message.");
             return;
         }
-        if (nick.empty() || nick.find(' ') != std::string::npos || nick[0] == '#') {
+        if (nick.empty() || nick.find(' ') != std::string::npos || this->IsChannel(server, nick)) {
             this->Append(server, "", "Usage: /query nickname");
             return;
         }
 
         auto found = std::find_if(server.config.queries.begin(), server.config.queries.end(), [&](const auto &query) {
-            return IrcEquals(query, nick);
+            return IrcEquals(query, nick, server.case_mapping);
         });
         bool new_query = found == server.config.queries.end();
         if (server.saved && new_query) {
             server.config.queries.push_back(nick);
             this->SaveServers();
         }
-        auto &buffer = this->EnsureBuffer(server, nick);
+        auto &buffer = this->EnsureBuffer(server, nick, BufferKind::Query);
         this->tree_->SelectItem(buffer.tree_item);
         if (new_query && server.enabled_capabilities.count("draft/chathistory") != 0) {
             this->Send(server, "CHATHISTORY LATEST " + nick + " * 100");
@@ -1437,6 +1857,7 @@ private:
             server->socket = nullptr;
             server->state = ConnectionState::Disconnected;
             this->UpdateServerLabel(*server);
+            this->SetChannelsOffline(*server);
             this->Append(*server, "", "Connection closed.");
             socket->Destroy();
             this->ScheduleReconnect(*server);

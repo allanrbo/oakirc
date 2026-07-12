@@ -101,11 +101,32 @@ bool TestStructuredMessageFormatting() {
            Check(message.batch == "history-42", "batch was not retained") &&
            Check(message.historical, "historical state was not retained");
 }
+
+bool TestCaseMapping() {
+    //
+    // Arrange
+    //
+    std::string upper = "ALICE[\\^";
+
+    //
+    // Act
+    //
+    auto ascii = IrcCasefold(upper, "ascii");
+    auto strict = IrcCasefold(upper, "strict-rfc1459");
+    auto rfc1459 = IrcCasefold(upper, "rfc1459");
+
+    //
+    // Assert
+    //
+    return Check(ascii == "alice[\\^", "ASCII case mapping was incorrect") &&
+           Check(strict == "alice{|^", "strict RFC1459 case mapping was incorrect") &&
+           Check(rfc1459 == "alice{|~", "RFC1459 case mapping was incorrect");
+}
 }  // namespace
 
 int main() {
     if (!TestPrivmsg() || !TestMessageTags() || !TestFormattingRemoval() ||
-            !TestStructuredMessageFormatting()) {
+            !TestStructuredMessageFormatting() || !TestCaseMapping()) {
         return 1;
     }
     return 0;

@@ -5,8 +5,6 @@ TODO
 
 Implement "### 2. Proper history pagination" from ROADMAP.md
 
-Implement "### 3. Complete channel state" from ROADMAP.md
-
 Implement "### 4. Robust connection state machine" from ROADMAP.md
 
 Implement "### 5. Protocol tests" from ROADMAP.md
@@ -51,6 +49,8 @@ Implement "### 22. Ignore and filtering rules" from ROADMAP.md
 
 DONE
 ====
+Implement "### 3. Complete channel state" from ROADMAP.md
+
 Implement "### 1. Structured message storage" from ROADMAP.md
 
 Hm, when I joined a channel, I got the history printout _after_ the "* allan2 joined". Is this just the nature of the protocol? Also, is it not possible to have timestamps on the "joined" line?

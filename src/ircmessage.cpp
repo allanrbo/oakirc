@@ -138,6 +138,27 @@ std::string FormatBufferMessage(const BufferMessage &message) {
     return timestamp + message.text;
 }
 
+std::string IrcCasefold(std::string value, const std::string &case_mapping) {
+    for (char &c : value) {
+        if (c >= 'A' && c <= 'Z') {
+            c = c - 'A' + 'a';
+        } else if (case_mapping != "ascii" && c == '[') {
+            c = '{';
+        } else if (case_mapping != "ascii" && c == ']') {
+            c = '}';
+        } else if (case_mapping != "ascii" && c == '\\') {
+            c = '|';
+        } else if (case_mapping == "rfc1459" && c == '^') {
+            c = '~';
+        }
+    }
+    return value;
+}
+
+bool IrcEquals(const std::string &left, const std::string &right, const std::string &case_mapping) {
+    return IrcCasefold(left, case_mapping) == IrcCasefold(right, case_mapping);
+}
+
 std::string StripIrcFormatting(const std::string &text) {
     std::string result;
     size_t position = 0;
