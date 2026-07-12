@@ -6,8 +6,6 @@ TODO
 Implement "### 16. Synchronized read markers" from ROADMAP.md
     Except the part about offline history. I shuld c
 
-Implement "### 20. Better TLS controls" from ROADMAP.md
-
 Implement "### 21. Flood control" from ROADMAP.md
 
 Implement "### 22. Ignore and filtering rules" from ROADMAP.md
@@ -19,6 +17,8 @@ Implement "### 22. Ignore and filtering rules" from ROADMAP.md
 
 DONE
 ====
+Implement "### 20. Better TLS controls" from ROADMAP.md
+
 Implement "### 5. Protocol tests" from ROADMAP.md
 
 Implement "### 4. Robust connection state machine" from ROADMAP.md

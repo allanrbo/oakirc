@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <ctime>
+#include <iomanip>
 #include <map>
 #include <memory>
 #include <optional>
@@ -51,6 +53,7 @@ enum
     ID_ConnectServer,
     ID_DisconnectServer,
     ID_DeleteServer,
+    ID_ShowCertificate,
     ID_FindBuffer,
     ID_FindAllBuffers,
     ID_ServerSocket
@@ -322,6 +325,7 @@ private:
         server_menu->Append(ID_ConnectServer, "&Connect");
         server_menu->Append(ID_DisconnectServer, "Disconnec&t");
         server_menu->Append(ID_DeleteServer, "&Delete Server...");
+        server_menu->Append(ID_ShowCertificate, "TLS &Certificate...");
         server_menu->AppendSeparator();
         server_menu->Append(wxID_EXIT, "E&xit\tCtrl-Q");
         menu_bar->Append(server_menu, "&Server");
@@ -345,6 +349,7 @@ private:
         this->Bind(wxEVT_MENU, &MainFrame::OnConnectServer, this, ID_ConnectServer);
         this->Bind(wxEVT_MENU, &MainFrame::OnDisconnectServer, this, ID_DisconnectServer);
         this->Bind(wxEVT_MENU, &MainFrame::OnDeleteServer, this, ID_DeleteServer);
+        this->Bind(wxEVT_MENU, &MainFrame::OnShowCertificate, this, ID_ShowCertificate);
         this->Bind(wxEVT_MENU, &MainFrame::OnFindBuffer, this, ID_FindBuffer);
         this->Bind(wxEVT_MENU, &MainFrame::OnFindAllBuffers, this, ID_FindAllBuffers);
         this->Bind(wxEVT_MENU, &MainFrame::OnSettings, this, wxID_PREFERENCES);
@@ -441,6 +446,9 @@ private:
             server.account = this->config_->Read(path + "/account", "").ToStdString(wxMBConvUTF8());
             server.tls = this->config_->ReadBool(path + "/tls", server.port != 6667);
             server.verify_tls = this->config_->ReadBool(path + "/verify_tls", true);
+            server.tls_fingerprint = this->config_->Read(path + "/tls_fingerprint", "").ToStdString(wxMBConvUTF8());
+            server.client_certificate = this->config_->Read(path + "/client_certificate", "").ToStdString(wxMBConvUTF8());
+            server.client_key = this->config_->Read(path + "/client_key", "").ToStdString(wxMBConvUTF8());
             if (server.name.empty() || server.host.empty() || server.nickname.empty()) {
                 continue;
             }
@@ -502,6 +510,9 @@ private:
             this->config_->Write(path + "/account", wxString::FromUTF8(server->config.account));
             this->config_->Write(path + "/tls", server->config.tls);
             this->config_->Write(path + "/verify_tls", server->config.verify_tls);
+            this->config_->Write(path + "/tls_fingerprint", wxString::FromUTF8(server->config.tls_fingerprint));
+            this->config_->Write(path + "/client_certificate", wxString::FromUTF8(server->config.client_certificate));
+            this->config_->Write(path + "/client_key", wxString::FromUTF8(server->config.client_key));
             this->config_->Write(path + "/desired_connected", server->desired_connected);
             this->config_->Write(path + "/history_since", wxString::FromUTF8(server->history_since));
             this->config_->Write(path + "/channels/count", static_cast<long>(server->config.channels.size()));
@@ -689,6 +700,9 @@ private:
             label = wxString::FromUTF8(server.config.name) + " (connecting)";
         } else if (server.state == ConnectionState::Connected) {
             label = wxString::FromUTF8(server.config.name);
+            if (server.config.tls && !server.config.verify_tls && server.config.tls_fingerprint.empty()) {
+                label += " (insecure TLS)";
+            }
         }
         this->tree_->SetItemText(server.tree_item, label);
     }
@@ -1205,12 +1219,26 @@ private:
     }
 
     bool VerifyTlsPeer(Server &server) {
-        if (SSL_get_verify_result(server.ssl) != X509_V_OK) {
-            return false;
-        }
-
         X509 *certificate = SSL_get1_peer_certificate(server.ssl);
         if (certificate == nullptr) {
+            return false;
+        }
+        if (!server.config.tls_fingerprint.empty()) {
+            unsigned char digest[EVP_MAX_MD_SIZE];
+            unsigned int length;
+            bool ok = X509_digest(certificate, EVP_sha256(), digest, &length) == 1;
+            std::ostringstream fingerprint;
+            fingerprint << std::hex << std::setfill('0');
+            for (unsigned int i = 0; ok && i < length; ++i) {
+                fingerprint << std::setw(2) << static_cast<int>(digest[i]);
+            }
+            auto expected = Lowercase(server.config.tls_fingerprint);
+            expected.erase(std::remove(expected.begin(), expected.end(), ':'), expected.end());
+            X509_free(certificate);
+            return ok && fingerprint.str() == expected;
+        }
+        if (SSL_get_verify_result(server.ssl) != X509_V_OK) {
+            X509_free(certificate);
             return false;
         }
         bool ip_literal = server.active_host.find(':') != std::string::npos ||
@@ -1240,14 +1268,18 @@ private:
     void ContinueTlsHandshake(Server &server) {
         int result = SSL_connect(server.ssl);
         if (result == 1) {
-            if (server.config.verify_tls && !this->VerifyTlsPeer(server)) {
-                this->ConnectionFailed(server, "TLS certificate hostname verification failed.");
+            if ((server.config.verify_tls || !server.config.tls_fingerprint.empty()) &&
+                    !this->VerifyTlsPeer(server)) {
+                this->ConnectionFailed(server, "TLS certificate verification failed.");
                 return;
             }
             server.tls_ready = true;
             server.connection_stage = "IRC registration";
             server.socket->SetNotify(wxSOCKET_INPUT_FLAG | wxSOCKET_LOST_FLAG);
             this->Append(server, "", "TLS connection established.");
+            if (!server.config.verify_tls && server.config.tls_fingerprint.empty()) {
+                this->Append(server, "", "WARNING: TLS certificate verification is disabled.");
+            }
             this->RegisterWithIrc(server);
             return;
         }
@@ -1265,11 +1297,21 @@ private:
             this->ConnectionFailed(server, OpenSslError("Could not initialize TLS"));
             return;
         }
-        if (server.config.verify_tls && SSL_CTX_set_default_verify_paths(server.ssl_context) != 1) {
+        bool system_verification = server.config.verify_tls && server.config.tls_fingerprint.empty();
+        if (system_verification && SSL_CTX_set_default_verify_paths(server.ssl_context) != 1) {
             this->ConnectionFailed(server, OpenSslError("Could not load TLS certificate authorities"));
             return;
         }
-        SSL_CTX_set_verify(server.ssl_context, server.config.verify_tls ? SSL_VERIFY_PEER : SSL_VERIFY_NONE, nullptr);
+        SSL_CTX_set_verify(server.ssl_context, system_verification ? SSL_VERIFY_PEER : SSL_VERIFY_NONE, nullptr);
+        if (!server.config.client_certificate.empty() &&
+                (SSL_CTX_use_certificate_chain_file(
+                         server.ssl_context, server.config.client_certificate.c_str()) != 1 ||
+                        SSL_CTX_use_PrivateKey_file(
+                                server.ssl_context, server.config.client_key.c_str(), SSL_FILETYPE_PEM) != 1 ||
+                        SSL_CTX_check_private_key(server.ssl_context) != 1)) {
+            this->ConnectionFailed(server, OpenSslError("Could not load the TLS client certificate"));
+            return;
+        }
 
         server.ssl = SSL_new(server.ssl_context);
         if (server.ssl == nullptr || SSL_set_tlsext_host_name(server.ssl, server.active_host.c_str()) != 1 ||
@@ -1377,8 +1419,32 @@ private:
         }
         server.active_host = hosts.empty() ? server.config.host :
                 hosts[server.reconnect_attempt % hosts.size()];
-        wxIPV4address address;
-        if (!address.Hostname(wxString::FromUTF8(server.active_host)) || !address.Service(server.config.port)) {
+        auto sts_path = "/sts/" + server.active_host;
+        auto sts_expiry = this->config_->ReadLong(sts_path + "/expiry", 0);
+        if (sts_expiry > std::time(nullptr) && !server.config.tls) {
+            server.config.tls = true;
+            server.config.verify_tls = true;
+            server.config.port = this->config_->ReadLong(sts_path + "/port", 6697);
+            if (server.saved) {
+                this->SaveServers();
+            }
+        }
+        std::unique_ptr<wxSockAddress> address;
+#if wxUSE_IPV6
+        if (server.active_host.find(':') != std::string::npos) {
+            auto ipv6 = std::make_unique<wxIPV6address>();
+            if (ipv6->Hostname(wxString::FromUTF8(server.active_host)) && ipv6->Service(server.config.port)) {
+                address = std::move(ipv6);
+            }
+        } else
+#endif
+        {
+            auto ipv4 = std::make_unique<wxIPV4address>();
+            if (ipv4->Hostname(wxString::FromUTF8(server.active_host)) && ipv4->Service(server.config.port)) {
+                address = std::move(ipv4);
+            }
+        }
+        if (address == nullptr) {
             this->Append(server, "", "DNS lookup failed for " + wxString::FromUTF8(server.active_host) + ".");
             this->ScheduleReconnect(server);
             return;
@@ -1437,7 +1503,7 @@ private:
                 "",
                 "Connecting to " + wxString::FromUTF8(server.active_host) + ":" +
                         std::to_string(server.config.port) + "...");
-        server.socket->Connect(address, false);
+        server.socket->Connect(*address, false);
     }
 
     void Disconnect(Server &server, const wxString &reason) {
@@ -1680,7 +1746,48 @@ private:
         wxSecretValue::Wipe(encoded.size(), encoded.data());
     }
 
+    bool ApplyStsPolicy(Server &server, const std::string &value) {
+        long port = 0;
+        long duration = -1;
+        std::istringstream tokens(value);
+        std::string token;
+        while (std::getline(tokens, token, ',')) {
+            auto equals = token.find('=');
+            auto name = token.substr(0, equals);
+            long parsed;
+            if (equals != std::string::npos &&
+                    wxString::FromUTF8(token.substr(equals + 1)).ToLong(&parsed)) {
+                if (name == "port") {
+                    port = parsed;
+                } else if (name == "duration") {
+                    duration = parsed;
+                }
+            }
+        }
+        if (!server.config.tls && port >= 1 && port <= 65535) {
+            server.config.tls = true;
+            server.config.verify_tls = true;
+            server.config.port = port;
+            if (server.saved) {
+                this->SaveServers();
+            }
+            this->ConnectionFailed(server, "Server requested an STS upgrade to TLS.");
+            return true;
+        }
+        if (server.config.tls && server.config.verify_tls && duration >= 0) {
+            auto path = "/sts/" + server.active_host;
+            this->config_->Write(path + "/expiry", static_cast<long>(std::time(nullptr) + duration));
+            this->config_->Write(path + "/port", server.config.port);
+            this->config_->Flush();
+        }
+        return false;
+    }
+
     void FinishCapabilityList(Server &server) {
+        auto sts = server.offered_capability_values.find("sts");
+        if (sts != server.offered_capability_values.end() && this->ApplyStsPolicy(server, sts->second)) {
+            return;
+        }
         std::vector<std::string> requested;
         for (auto capability : {
                 "message-tags", "server-time", "batch", "draft/chathistory", "echo-message",
@@ -1761,6 +1868,18 @@ private:
             }
             if (!continued) {
                 this->FinishCapabilityList(server);
+            }
+            return;
+        }
+
+        if (subcommand == "NEW") {
+            std::istringstream capabilities(message.params.back());
+            std::string capability;
+            while (capabilities >> capability) {
+                auto equals = capability.find('=');
+                if (capability.substr(0, equals) == "sts" && equals != std::string::npos) {
+                    this->ApplyStsPolicy(server, capability.substr(equals + 1));
+                }
             }
             return;
         }
@@ -3357,6 +3476,52 @@ private:
                 this->servers_.end());
         this->SaveServers();
         this->ShowWelcome();
+    }
+
+    void OnShowCertificate(wxCommandEvent &event) {
+        auto server = this->SelectedServer();
+        if (server == nullptr || !server->tls_ready) {
+            wxMessageBox("Select a connected TLS server first.", "TLS Certificate",
+                    wxOK | wxICON_INFORMATION, this);
+            return;
+        }
+        X509 *certificate = SSL_get1_peer_certificate(server->ssl);
+        if (certificate == nullptr) {
+            wxMessageBox("The server did not provide a certificate.", "TLS Certificate",
+                    wxOK | wxICON_ERROR, this);
+            return;
+        }
+
+        char subject[1024];
+        char issuer[1024];
+        X509_NAME_oneline(X509_get_subject_name(certificate), subject, sizeof(subject));
+        X509_NAME_oneline(X509_get_issuer_name(certificate), issuer, sizeof(issuer));
+        auto format_time = [](const ASN1_TIME *time) {
+            BIO *bio = BIO_new(BIO_s_mem());
+            ASN1_TIME_print(bio, time);
+            char *data;
+            auto size = BIO_get_mem_data(bio, &data);
+            std::string result(data, size);
+            BIO_free(bio);
+            return result;
+        };
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        unsigned int length;
+        X509_digest(certificate, EVP_sha256(), digest, &length);
+        std::ostringstream fingerprint;
+        fingerprint << std::hex << std::setfill('0');
+        for (unsigned int i = 0; i < length; ++i) {
+            if (i != 0) {
+                fingerprint << ':';
+            }
+            fingerprint << std::setw(2) << static_cast<int>(digest[i]);
+        }
+        auto details = "Subject: " + std::string(subject) + "\nIssuer: " + issuer +
+                "\nValid from: " + format_time(X509_get0_notBefore(certificate)) +
+                "\nValid until: " + format_time(X509_get0_notAfter(certificate)) +
+                "\nSHA-256: " + fingerprint.str();
+        X509_free(certificate);
+        wxMessageBox(wxString::FromUTF8(details), "TLS Certificate", wxOK | wxICON_INFORMATION, this);
     }
 
     void CloseBuffer(Server &server, const std::string &target) {

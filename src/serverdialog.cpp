@@ -2,6 +2,8 @@
 
 #include <wx/utils.h>
 
+#include <algorithm>
+
 ServerDialog::ServerDialog(wxWindow *parent) : ServerDialog(parent, ServerConfig(), false) {}
 
 ServerDialog::ServerDialog(wxWindow *parent, const ServerConfig &server) : ServerDialog(parent, server, true) {}
@@ -47,6 +49,15 @@ ServerDialog::ServerDialog(wxWindow *parent, const ServerConfig &server, bool ed
     this->verify_tls_->SetValue(server.verify_tls);
     this->verify_tls_->Enable(server.tls);
     tls_options->Add(this->verify_tls_);
+    fields->Add(new wxStaticText(this, wxID_ANY, "Trusted SHA-256 fingerprint"), 0, wxALIGN_CENTER_VERTICAL);
+    this->tls_fingerprint_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(server.tls_fingerprint));
+    fields->Add(this->tls_fingerprint_, 1, wxEXPAND);
+    fields->Add(new wxStaticText(this, wxID_ANY, "Client certificate"), 0, wxALIGN_CENTER_VERTICAL);
+    this->client_certificate_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(server.client_certificate));
+    fields->Add(this->client_certificate_, 1, wxEXPAND);
+    fields->Add(new wxStaticText(this, wxID_ANY, "Client private key"), 0, wxALIGN_CENTER_VERTICAL);
+    this->client_key_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(server.client_key));
+    fields->Add(this->client_key_, 1, wxEXPAND);
     sizer->Add(tls_options, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
     this->tls_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &event) {
         this->verify_tls_->Enable(this->tls_->GetValue());
@@ -72,6 +83,9 @@ ServerConfig ServerDialog::GetServer() const {
     server.account = this->account_->GetValue().ToStdString(wxMBConvUTF8());
     server.tls = this->tls_->GetValue();
     server.verify_tls = this->verify_tls_->GetValue();
+    server.tls_fingerprint = this->tls_fingerprint_->GetValue().ToStdString(wxMBConvUTF8());
+    server.client_certificate = this->client_certificate_->GetValue().ToStdString(wxMBConvUTF8());
+    server.client_key = this->client_key_->GetValue().ToStdString(wxMBConvUTF8());
     return server;
 }
 
@@ -102,6 +116,19 @@ bool ServerDialog::TransferDataFromWindow() {
     }
     if (!this->account_->GetValue().empty() && !this->tls_->GetValue()) {
         wxMessageBox("Account authentication requires TLS.", "Invalid Server", wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    auto fingerprint = this->tls_fingerprint_->GetValue();
+    fingerprint.Replace(":", "");
+    if (!fingerprint.empty() && (fingerprint.size() != 64 ||
+            !std::all_of(fingerprint.begin(), fingerprint.end(), [](wxUniChar c) { return wxIsxdigit(c); }))) {
+        wxMessageBox("The trusted fingerprint must contain 64 hexadecimal SHA-256 digits.",
+                "Invalid Server", wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    if (this->client_certificate_->GetValue().empty() != this->client_key_->GetValue().empty()) {
+        wxMessageBox("Client certificate and private key must both be filled in.",
+                "Invalid Server", wxOK | wxICON_ERROR, this);
         return false;
     }
     return true;

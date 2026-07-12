@@ -15,6 +15,9 @@ struct ServerConfig {
     std::string account;
     bool tls = true;
     bool verify_tls = true;
+    std::string tls_fingerprint;
+    std::string client_certificate;
+    std::string client_key;
     std::vector<std::string> channels;
     std::vector<std::string> queries;
 };
@@ -40,6 +43,9 @@ private:
     wxTextCtrl *password_;
     wxCheckBox *tls_;
     wxCheckBox *verify_tls_;
+    wxTextCtrl *tls_fingerprint_;
+    wxTextCtrl *client_certificate_;
+    wxTextCtrl *client_key_;
 };
 
 #endif  // SERVERDIALOG_H
