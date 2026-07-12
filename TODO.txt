@@ -7,9 +7,6 @@ Implement "### 4. Robust connection state machine" from ROADMAP.md
 
 Implement "### 5. Protocol tests" from ROADMAP.md
 
-Implement "### 12. Logging and search" from ROADMAP.md
-    But only search for now. For logging, we need to design a bit more before we implement.
-
 Implement "### 15. Account-aware user state" from ROADMAP.md
 
 Implement "### 16. Synchronized read markers" from ROADMAP.md
@@ -30,6 +27,9 @@ Implement "### 22. Ignore and filtering rules" from ROADMAP.md
 
 DONE
 ====
+Implement "### 12. Logging and search" from ROADMAP.md
+    But only search for now. For logging, we need to design a bit more before we implement.
+
 Implement "### 11. Buffer management" from ROADMAP.md
 
 Implement "### 7. Desktop notifications" from ROADMAP.md

@@ -51,6 +51,8 @@ enum
     ID_ConnectServer,
     ID_DisconnectServer,
     ID_DeleteServer,
+    ID_FindBuffer,
+    ID_FindAllBuffers,
     ID_ServerSocket
 };
 
@@ -312,6 +314,9 @@ private:
         menu_bar->Append(server_menu, "&Server");
 
         auto *edit_menu = new wxMenu;
+        edit_menu->Append(ID_FindBuffer, "&Find in Buffer...\tCtrl-F");
+        edit_menu->Append(ID_FindAllBuffers, "Find in &All Buffers...\tCtrl-Shift-F");
+        edit_menu->AppendSeparator();
         edit_menu->Append(wxID_PREFERENCES);
         menu_bar->Append(edit_menu, "&Edit");
 
@@ -327,6 +332,8 @@ private:
         this->Bind(wxEVT_MENU, &MainFrame::OnConnectServer, this, ID_ConnectServer);
         this->Bind(wxEVT_MENU, &MainFrame::OnDisconnectServer, this, ID_DisconnectServer);
         this->Bind(wxEVT_MENU, &MainFrame::OnDeleteServer, this, ID_DeleteServer);
+        this->Bind(wxEVT_MENU, &MainFrame::OnFindBuffer, this, ID_FindBuffer);
+        this->Bind(wxEVT_MENU, &MainFrame::OnFindAllBuffers, this, ID_FindAllBuffers);
         this->Bind(wxEVT_MENU, &MainFrame::OnSettings, this, wxID_PREFERENCES);
         this->Bind(wxEVT_MENU, &MainFrame::OnExit, this, wxID_EXIT);
         this->Bind(wxEVT_MENU, &MainFrame::OnShowLicenses, this, ID_ShowLicenses);
@@ -3464,6 +3471,91 @@ private:
             this->ApplyInputPreferences();
         }));
         editor->Show(this);
+    }
+
+    void SelectSearchMatch(const wxString &query) {
+        auto transcript = this->chat_output_->GetValue().Lower();
+        auto needle = query.Lower();
+        long start;
+        long end;
+        this->chat_output_->GetSelection(&start, &end);
+        auto position = transcript.find(needle, end);
+        if (position == wxString::npos) {
+            position = transcript.find(needle);
+        }
+        if (position == wxString::npos) {
+            wxMessageBox("No matching message was found.", "Find", wxOK | wxICON_INFORMATION, this);
+            return;
+        }
+        this->chat_output_->SetSelection(position, position + query.size());
+        this->chat_output_->ShowPosition(position);
+        this->chat_output_->SetFocus();
+    }
+
+    void OnFindBuffer(wxCommandEvent &event) {
+        wxTextEntryDialog dialog(this, "Find text in the current buffer:", "Find in Buffer");
+        if (dialog.ShowModal() == wxID_OK && !dialog.GetValue().empty()) {
+            this->SelectSearchMatch(dialog.GetValue());
+        }
+    }
+
+    void OnFindAllBuffers(wxCommandEvent &event) {
+        wxTextEntryDialog query_dialog(this, "Find text in all buffers:", "Find All Buffers");
+        if (query_dialog.ShowModal() != wxID_OK || query_dialog.GetValue().empty()) {
+            return;
+        }
+        auto needle = query_dialog.GetValue().Lower();
+
+        struct SearchResult {
+            Server *server;
+            std::string target;
+            wxString line;
+        };
+        std::vector<SearchResult> results;
+        wxArrayString choices;
+        auto add_messages = [&](Server &server, const std::string &target,
+                                    const std::vector<BufferMessage> &messages) {
+            for (auto &message : messages) {
+                auto line = wxString::FromUTF8(FormatBufferMessage(message));
+                if (line.Lower().find(needle) == wxString::npos) {
+                    continue;
+                }
+                auto location = target.empty() ? server.config.name : server.config.name + " / " + target;
+                choices.Add(wxString::FromUTF8(location) + ": " + line);
+                results.push_back({&server, target, line});
+            }
+        };
+        for (auto &server : this->servers_) {
+            add_messages(*server, "", server->messages);
+            for (auto &entry : server->buffers) {
+                add_messages(*server, entry.first, entry.second.messages);
+            }
+        }
+        if (results.empty()) {
+            wxMessageBox("No matching message was found.", "Find All Buffers", wxOK | wxICON_INFORMATION, this);
+            return;
+        }
+
+        wxSingleChoiceDialog results_dialog(this, "Select a matching message:", "Find All Buffers", choices);
+        if (results_dialog.ShowModal() != wxID_OK) {
+            return;
+        }
+        auto &result = results[results_dialog.GetSelection()];
+        this->buffer_filter_->SetValue("");
+        if (result.target.empty()) {
+            this->tree_->SelectItem(result.server->tree_item);
+        } else {
+            auto buffer = this->FindBuffer(*result.server, result.target);
+            if (buffer != nullptr) {
+                this->tree_->SelectItem(buffer->tree_item);
+            }
+        }
+        auto position = this->chat_output_->GetValue().find(result.line);
+        if (position != wxString::npos) {
+            this->chat_output_->SetSelection(position, position + result.line.size());
+            this->chat_output_->ShowPosition(position);
+            this->chat_output_->SetFocus();
+        }
     }
 
     void OnExit(wxCommandEvent &event) {
