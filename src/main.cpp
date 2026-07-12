@@ -2434,12 +2434,18 @@ private:
             this->chat_output_->AppendText("Select a server first.\n");
             return true;
         }
+
+        // Commands which omit a target operate on the selected channel.
+        auto selected = this->SelectedItem();
+        std::string selected_channel;
+        if (selected != nullptr && this->IsChannel(*server, selected->target)) {
+            selected_channel = selected->target;
+        }
         if (command == "join") {
             this->Join(*server, argument);
         } else if (command == "query") {
             this->Query(*server, argument);
         } else if (command == "me") {
-            auto selected = this->SelectedItem();
             if (selected == nullptr || selected->target.empty()) {
                 this->Append(*server, "", "Select a channel or conversation before using /me.");
             } else if (argument.empty()) {
@@ -2448,6 +2454,113 @@ private:
                 this->Append(*server, selected->target, "Not connected.");
             } else {
                 return this->SendComposedMessage(*server, selected->target, argument, true);
+            }
+        } else if (command == "part") {
+            auto part_space = argument.find(' ');
+            auto first = argument.substr(0, part_space);
+            auto channel = this->IsChannel(*server, first) ? first : selected_channel;
+            auto reason = channel == first
+                    ? (part_space == std::string::npos ? "" : argument.substr(part_space + 1))
+                    : argument;
+            if (channel.empty()) {
+                this->Append(*server, "", "Usage: /part [#channel] [reason]");
+            } else {
+                this->SendLabeled(*server, "PART " + channel + (reason.empty() ? "" : " :" + reason));
+            }
+        } else if (command == "nick") {
+            if (argument.empty() || argument.find(' ') != std::string::npos) {
+                this->Append(*server, "", "Usage: /nick nickname");
+            } else {
+                this->SendLabeled(*server, "NICK " + argument);
+            }
+        } else if (command == "msg") {
+            auto target_end = argument.find(' ');
+            auto target = argument.substr(0, target_end);
+            auto text = target_end == std::string::npos ? "" : argument.substr(target_end + 1);
+            if (target.empty() || text.empty()) {
+                this->Append(*server, "", "Usage: /msg target message");
+            } else if (server->state != ConnectionState::Connected) {
+                this->Append(*server, target, "Not connected.");
+            } else {
+                if (!this->IsChannel(*server, target)) {
+                    this->Query(*server, target);
+                } else {
+                    this->EnsureBuffer(*server, target, BufferKind::Channel);
+                }
+                return this->SendComposedMessage(*server, target, text, false);
+            }
+        } else if (command == "notice") {
+            auto target_end = argument.find(' ');
+            auto target = argument.substr(0, target_end);
+            auto text = target_end == std::string::npos ? "" : argument.substr(target_end + 1);
+            if (target.empty() || text.empty()) {
+                this->Append(*server, "", "Usage: /notice target message");
+            } else {
+                this->SendLabeled(*server, "NOTICE " + target + " :" + text);
+                if (server->enabled_capabilities.count("echo-message") == 0) {
+                    BufferMessage message;
+                    message.timestamp = CurrentTimestamp();
+                    message.sender = server->config.nickname;
+                    message.target = target;
+                    message.type = MessageType::Notice;
+                    message.text = StripIrcFormatting(text);
+                    this->Append(*server, std::move(message));
+                }
+            }
+        } else if (command == "topic") {
+            auto topic_space = argument.find(' ');
+            auto first = argument.substr(0, topic_space);
+            auto channel = this->IsChannel(*server, first) ? first : selected_channel;
+            auto topic = channel == first
+                    ? (topic_space == std::string::npos ? "" : argument.substr(topic_space + 1))
+                    : argument;
+            if (channel.empty()) {
+                this->Append(*server, "", "Usage: /topic [#channel] [topic]");
+            } else {
+                this->SendLabeled(*server, "TOPIC " + channel + (topic.empty() ? "" : " :" + topic));
+            }
+        } else if (command == "kick") {
+            auto nick_end = argument.find(' ');
+            auto nick = argument.substr(0, nick_end);
+            auto reason = nick_end == std::string::npos ? "" : argument.substr(nick_end + 1);
+            if (selected_channel.empty() || nick.empty()) {
+                this->Append(*server, "", "Usage: /kick nickname [reason]");
+            } else {
+                this->SendLabeled(
+                        *server,
+                        "KICK " + selected_channel + " " + nick +
+                                (reason.empty() ? "" : " :" + reason));
+            }
+        } else if (command == "mode") {
+            auto target_end = argument.find(' ');
+            auto first = argument.substr(0, target_end);
+            auto target = !first.empty() && first[0] != '+' && first[0] != '-' ? first : selected_channel;
+            auto modes = target == first
+                    ? (target_end == std::string::npos ? "" : argument.substr(target_end + 1))
+                    : argument;
+            if (target.empty()) {
+                this->Append(*server, "", "Usage: /mode [target] [modes]");
+            } else {
+                this->SendLabeled(*server, "MODE " + target + (modes.empty() ? "" : " " + modes));
+            }
+        } else if (command == "whois") {
+            if (argument.empty() || argument.find(' ') != std::string::npos) {
+                this->Append(*server, "", "Usage: /whois nickname");
+            } else {
+                this->SendLabeled(*server, "WHOIS " + argument);
+            }
+        } else if (command == "away") {
+            this->SendLabeled(*server, argument.empty() ? "AWAY" : "AWAY :" + argument);
+        } else if (command == "quit") {
+            if (server->state == ConnectionState::Connected) {
+                this->SendLabeled(*server, argument.empty() ? "QUIT" : "QUIT :" + argument);
+            }
+            this->Disconnect(*server, "Disconnected.");
+        } else if (command == "raw" || command == "quote") {
+            if (argument.empty()) {
+                this->Append(*server, "", "Usage: /" + command + " IRC command");
+            } else {
+                this->Send(*server, argument);
             }
         } else if (command == "disconnect") {
             this->Disconnect(*server, "Disconnected.");
@@ -2713,7 +2826,10 @@ private:
                 return;
             }
             if (seed[0] == '/') {
-                for (auto command : {"/connect", "/disconnect", "/help", "/join", "/me", "/query"}) {
+                for (auto command : {
+                        "/away", "/connect", "/disconnect", "/help", "/join", "/kick", "/me",
+                        "/mode", "/msg", "/nick", "/notice", "/part", "/query", "/quit", "/raw",
+                        "/quote", "/topic", "/whois"}) {
                     if (IrcCasefold(command, "ascii").find(IrcCasefold(seed, "ascii")) == 0) {
                         this->completion_candidates_.push_back(command);
                     }
@@ -2933,7 +3049,18 @@ private:
                 "/connect host[:port]  Connect to an unsaved server\n"
                 "/join #channel       Join a channel on the selected server\n"
                 "/query nickname      Open a direct message on the selected server\n"
+                "/part [channel] [reason]\n"
+                "/nick nickname\n"
+                "/msg target message\n"
                 "/me action           Send an action to the selected conversation\n"
+                "/notice target message\n"
+                "/topic [channel] [topic]\n"
+                "/kick nickname [reason]\n"
+                "/mode [target] [modes]\n"
+                "/whois nickname\n"
+                "/away [message]\n"
+                "/quit [reason]\n"
+                "/raw IRC command     Send an IRC command verbatim (/quote also works)\n"
                 "/disconnect          Disconnect the selected server\n"
                 "/help                Show this dialog",
                 "IRC Commands",
