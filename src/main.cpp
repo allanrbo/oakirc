@@ -117,6 +117,9 @@ struct Buffer {
     std::string last_read_timestamp;
     InputHistory input_history;
     bool desired_joined = true;
+    std::map<std::string, std::chrono::steady_clock::time_point> typing;
+    std::chrono::steady_clock::time_point typing_sent_at;
+    bool typing_sent = false;
 };
 
 struct HistoryBatch {
@@ -393,6 +396,7 @@ private:
                 wxTE_MULTILINE | wxTE_PROCESS_ENTER);
         this->input_->SetHint("Type a message, /join #channel, or /query nickname");
         this->input_->Bind(wxEVT_KEY_DOWN, &MainFrame::OnInputKeyDown, this);
+        this->input_->Bind(wxEVT_TEXT, &MainFrame::OnInputChanged, this);
         chat_sizer->Add(this->input_, 0, wxEXPAND);
         window_sizer->Add(chat_sizer, 1, wxEXPAND | wxTOP | wxBOTTOM, 4);
 
@@ -859,6 +863,16 @@ private:
             body = muted;
         }
         this->AppendFormattedText(message.text, body);
+        if (!message.reply_to.empty()) {
+            this->AppendStyledText(" [reply to " + message.reply_to + "]", muted);
+        }
+        for (auto &reaction : message.reactions) {
+            std::string senders;
+            for (auto &sender : reaction.second) {
+                senders += (senders.empty() ? "" : ", ") + sender;
+            }
+            this->AppendStyledText(" [" + reaction.first + " " + senders + "]", muted);
+        }
         this->AppendStyledText("\n", normal);
     }
 
@@ -883,6 +897,14 @@ private:
                 this->AppendStyledText("[Unread messages]\n", muted);
             }
             this->AppendRenderedMessage(buffer.messages[i]);
+        }
+        if (!buffer.typing.empty()) {
+            std::string nicks;
+            for (auto &entry : buffer.typing) {
+                nicks += (nicks.empty() ? "" : ", ") + entry.first;
+            }
+            this->AppendStyledText("[" + nicks + (buffer.typing.size() == 1 ? " is" : " are") +
+                    " typing...]\n", muted);
         }
     }
 
@@ -924,6 +946,10 @@ private:
             if (response != server.response_batches.end()) {
                 message.response_label = response->second;
             }
+        }
+        auto reply = source.tags.find("+reply");
+        if (reply != source.tags.end()) {
+            message.reply_to = reply->second;
         }
         return message;
     }
@@ -1613,7 +1639,7 @@ private:
         for (auto capability : {
                 "message-tags", "server-time", "batch", "draft/chathistory", "echo-message",
                 "account-tag", "account-notify", "extended-join", "away-notify", "multi-prefix",
-                "userhost-in-names"}) {
+                "userhost-in-names", "draft/channel-rename", "draft/message-redaction"}) {
             if (server.offered_capabilities.count(capability) != 0) {
                 requested.push_back(capability);
             }
@@ -2643,6 +2669,96 @@ private:
             return;
         }
 
+        if (message.command == "TAGMSG" && !message.params.empty()) {
+            auto target = message.params[0];
+            if (IrcEquals(target, server.config.nickname, server.case_mapping)) {
+                target = message.Nick();
+            }
+            auto buffer = this->FindBuffer(server, target);
+            auto typing = message.tags.find("+typing");
+            if (buffer != nullptr && typing != message.tags.end() &&
+                    !IrcEquals(message.Nick(), server.config.nickname, server.case_mapping)) {
+                if (typing->second == "done") {
+                    buffer->typing.erase(message.Nick());
+                } else if (typing->second == "active" || typing->second == "paused") {
+                    auto duration = typing->second == "active" ? std::chrono::seconds(6) :
+                                                                 std::chrono::seconds(30);
+                    buffer->typing[message.Nick()] = std::chrono::steady_clock::now() + duration;
+                }
+                this->DisplaySelection();
+            }
+            auto reaction = message.tags.find("+draft/react");
+            auto reply = message.tags.find("+reply");
+            if (buffer != nullptr && reaction != message.tags.end() && reply != message.tags.end()) {
+                auto original = std::find_if(buffer->messages.begin(), buffer->messages.end(), [&](const auto &item) {
+                    return item.message_id == reply->second;
+                });
+                if (original != buffer->messages.end()) {
+                    auto &senders = original->reactions[reaction->second];
+                    if (!senders.erase(message.Nick())) {
+                        senders.insert(message.Nick());
+                    }
+                    if (senders.empty()) {
+                        original->reactions.erase(reaction->second);
+                    }
+                    this->DisplaySelection();
+                }
+            }
+            return;
+        }
+        if (message.command == "REDACT" && message.params.size() >= 2) {
+            auto buffer = this->FindBuffer(server, message.params[0]);
+            if (buffer != nullptr) {
+                auto original = std::find_if(buffer->messages.begin(), buffer->messages.end(), [&](const auto &item) {
+                    return item.message_id == message.params[1];
+                });
+                if (original != buffer->messages.end()) {
+                    original->text = "[message redacted by " + message.Nick() +
+                            (message.params.size() >= 3 ? ": " + message.params[2] : "") + "]";
+                    original->reactions.clear();
+                    this->DisplaySelection();
+                }
+            }
+            return;
+        }
+        if (message.command == "RENAME" && message.params.size() >= 2) {
+            auto old_name = message.params[0];
+            auto new_name = message.params[1];
+            auto found = std::find_if(server.buffers.begin(), server.buffers.end(), [&](const auto &entry) {
+                return IrcEquals(entry.first, old_name, server.case_mapping);
+            });
+            if (found != server.buffers.end()) {
+                for (auto &saved : server.config.channels) {
+                    if (IrcEquals(saved, old_name, server.case_mapping)) {
+                        saved = new_name;
+                    }
+                }
+                for (auto &stored : found->second.messages) {
+                    stored.target = new_name;
+                }
+                auto node = server.buffers.extract(found);
+                node.key() = new_name;
+                server.buffers.insert(std::move(node));
+                this->SaveServers();
+                this->RebuildTree();
+                auto renamed = this->FindBuffer(server, new_name);
+                if (renamed != nullptr) {
+                    this->tree_->SelectItem(renamed->tree_item);
+                    this->Append(server, new_name, "* " + message.Nick() + " renamed " + old_name +
+                            " to " + new_name);
+                }
+            }
+            return;
+        }
+        if ((message.command == "730" || message.command == "731") && !message.params.empty()) {
+            this->Append(
+                    server,
+                    "",
+                    (message.command == "730" ? "Online: " : "Offline: ") +
+                            wxString::FromUTF8(message.params.back()));
+            return;
+        }
+
         static const std::map<std::string, std::string> join_errors = {
                 {"403", "No such channel"},
                 {"405", "Too many channels"},
@@ -2691,6 +2807,10 @@ private:
             }
             auto type = MessageType::Chat;
             auto text = message.params[1];
+            auto buffer = this->FindBuffer(server, target);
+            if (buffer != nullptr) {
+                buffer->typing.erase(message.Nick());
+            }
             if (text.size() >= 9 && text.compare(0, 8, "\x01" "ACTION ") == 0 && text.back() == '\x01') {
                 type = MessageType::Action;
                 text = text.substr(8, text.size() - 9);
@@ -2921,6 +3041,64 @@ private:
                     this->EnsureBuffer(*server, target, BufferKind::Channel);
                 }
                 return this->SendComposedMessage(*server, target, text, false);
+            }
+        } else if (command == "reply") {
+            auto id_end = argument.find(' ');
+            auto message_id = argument.substr(0, id_end);
+            auto text = id_end == std::string::npos ? "" : argument.substr(id_end + 1);
+            if (selected == nullptr || selected->target.empty() || message_id.empty() || text.empty()) {
+                this->Append(*server, "", "Usage: /reply message-id message");
+            } else {
+                this->Send(*server, "@+reply=" + message_id + " PRIVMSG " + selected->target + " :" + text);
+            }
+        } else if (command == "react") {
+            auto id_end = argument.find(' ');
+            auto message_id = argument.substr(0, id_end);
+            auto reaction = id_end == std::string::npos ? "" : argument.substr(id_end + 1);
+            if (selected == nullptr || selected->target.empty() || message_id.empty() || reaction.empty()) {
+                this->Append(*server, "", "Usage: /react message-id reaction");
+            } else {
+                std::string escaped;
+                for (char c : reaction) {
+                    if (c == '\\') {
+                        escaped += "\\\\";
+                    } else if (c == ';') {
+                        escaped += "\\:";
+                    } else if (c == ' ') {
+                        escaped += "\\s";
+                    } else {
+                        escaped += c;
+                    }
+                }
+                this->Send(*server, "@+draft/react=" + escaped + ";+reply=" + message_id +
+                        " TAGMSG " + selected->target);
+            }
+        } else if (command == "redact") {
+            auto id_end = argument.find(' ');
+            auto message_id = argument.substr(0, id_end);
+            auto reason = id_end == std::string::npos ? "" : argument.substr(id_end + 1);
+            if (selected == nullptr || selected->target.empty() || message_id.empty()) {
+                this->Append(*server, "", "Usage: /redact message-id [reason]");
+            } else {
+                this->SendLabeled(*server, "REDACT " + selected->target + " " + message_id +
+                        (reason.empty() ? "" : " :" + reason));
+            }
+        } else if (command == "rename") {
+            auto name_end = argument.find(' ');
+            auto new_name = argument.substr(0, name_end);
+            auto reason = name_end == std::string::npos ? "" : argument.substr(name_end + 1);
+            if (selected_channel.empty() || !this->IsChannel(*server, new_name)) {
+                this->Append(*server, "", "Usage: /rename #new-channel [reason]");
+            } else {
+                this->SendLabeled(*server, "RENAME " + selected_channel + " " + new_name +
+                        (reason.empty() ? "" : " :" + reason));
+            }
+        } else if (command == "monitor" || command == "unmonitor") {
+            if (argument.empty() || argument.find(' ') != std::string::npos) {
+                this->Append(*server, "", "Usage: /" + command + " nickname");
+            } else {
+                this->SendLabeled(*server, "MONITOR " + std::string(command == "monitor" ? "+ " : "- ") +
+                        argument);
             }
         } else if (command == "notice") {
             auto target_end = argument.find(' ');
@@ -3396,8 +3574,9 @@ private:
             if (seed[0] == '/') {
                 for (auto command : {
                         "/away", "/connect", "/disconnect", "/help", "/join", "/kick", "/me",
-                        "/mode", "/msg", "/nick", "/notice", "/part", "/query", "/quit", "/raw",
-                        "/quote", "/topic", "/whois"}) {
+                        "/mode", "/monitor", "/msg", "/nick", "/notice", "/part", "/query", "/quit",
+                        "/raw", "/react", "/redact", "/rename", "/reply", "/quote", "/topic",
+                        "/unmonitor", "/whois"}) {
                     if (IrcCasefold(command, "ascii").find(IrcCasefold(seed, "ascii")) == 0) {
                         this->completion_candidates_.push_back(command);
                     }
@@ -3470,6 +3649,35 @@ private:
         this->input_->Clear();
         this->completion_candidates_.clear();
         this->completion_start_ = -1;
+    }
+
+    void OnInputChanged(wxCommandEvent &event) {
+        auto selected = this->SelectedItem();
+        if (selected == nullptr || selected->target.empty() ||
+                selected->server->state != ConnectionState::Connected ||
+                selected->server->enabled_capabilities.count("message-tags") == 0) {
+            event.Skip();
+            return;
+        }
+        auto buffer = this->FindBuffer(*selected->server, selected->target);
+        if (buffer == nullptr) {
+            event.Skip();
+            return;
+        }
+
+        auto now = std::chrono::steady_clock::now();
+        auto value = this->input_->GetValue();
+        if (value.empty() || value[0] == '/') {
+            if (buffer->typing_sent) {
+                this->Send(*selected->server, "@+typing=done TAGMSG " + selected->target);
+                buffer->typing_sent = false;
+            }
+        } else if (!buffer->typing_sent || now - buffer->typing_sent_at >= std::chrono::seconds(3)) {
+            this->Send(*selected->server, "@+typing=active TAGMSG " + selected->target);
+            buffer->typing_sent = true;
+            buffer->typing_sent_at = now;
+        }
+        event.Skip();
     }
 
     void OnInputKeyDown(wxKeyEvent &event) {
@@ -3547,6 +3755,22 @@ private:
     void OnHealthTimer(wxTimerEvent &event) {
         auto now = std::chrono::steady_clock::now();
         for (auto &server : this->servers_) {
+            bool typing_changed = false;
+            for (auto &entry : server->buffers) {
+                auto &typing = entry.second.typing;
+                auto old_size = typing.size();
+                for (auto person = typing.begin(); person != typing.end();) {
+                    if (person->second <= now) {
+                        person = typing.erase(person);
+                    } else {
+                        ++person;
+                    }
+                }
+                typing_changed = typing_changed || typing.size() != old_size;
+            }
+            if (typing_changed && server.get() == this->SelectedServer()) {
+                this->DisplaySelection();
+            }
             if (server->state != ConnectionState::Connected || !server->ping_token.empty()) {
                 continue;
             }
@@ -3705,6 +3929,11 @@ private:
                 "/part [channel] [reason]\n"
                 "/nick nickname\n"
                 "/msg target message\n"
+                "/reply message-id message\n"
+                "/react message-id reaction\n"
+                "/redact message-id [reason]\n"
+                "/rename #new-channel [reason]\n"
+                "/monitor nickname     Watch a nickname (/unmonitor removes it)\n"
                 "/me action           Send an action to the selected conversation\n"
                 "/notice target message\n"
                 "/topic [channel] [topic]\n"

@@ -2,6 +2,7 @@
 #define IRCMESSAGE_H
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,8 @@ struct BufferMessage {
     std::string message_id;
     std::string batch;
     std::string response_label;
+    std::string reply_to;
+    std::map<std::string, std::set<std::string>> reactions;
     bool historical = false;
 };
 
