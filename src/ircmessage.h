@@ -29,6 +29,7 @@ enum class MessageType {
 struct BufferMessage {
     std::string timestamp;
     std::string sender;
+    std::string source;
     std::string account;
     std::string target;
     MessageType type = MessageType::Status;

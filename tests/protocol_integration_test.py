@@ -129,7 +129,11 @@ count=0
         subprocess.run(["xdotool", "mousemove", "--window", window, "450", "575", "click", "1"], check=True)
         subprocess.run(["xdotool", "type", "--clearmodifiers", "/me waves"], check=True)
         subprocess.run(["xdotool", "key", "Return"], check=True)
-        time.sleep(0.5)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not any(
+            "PRIVMSG #integration :\x01ACTION waves\x01" in line for line in wire
+        ):
+            time.sleep(0.05)
         subprocess.run(["import", "-window", window, screenshot.name], check=True)
         transcript = subprocess.run(
             ["tesseract", screenshot.name, "stdout"], capture_output=True, text=True, check=True

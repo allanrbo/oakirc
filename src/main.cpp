@@ -6,6 +6,7 @@
 #include <wx/preferences.h>
 #include <wx/secretstore.h>
 #include <wx/socket.h>
+#include <wx/spinctrl.h>
 #include <wx/srchctrl.h>
 #include <wx/stdpaths.h>
 #include <wx/timer.h>
@@ -26,6 +27,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -57,6 +59,7 @@ enum
     ID_ShowCertificate,
     ID_FindBuffer,
     ID_FindAllBuffers,
+    ID_IgnoreRules,
     ID_ServerSocket
 };
 
@@ -100,6 +103,18 @@ struct InputHistory {
     std::vector<std::string> entries;
     size_t position = 0;
     std::string draft;
+};
+
+struct IgnoreRule {
+    std::string network;
+    std::string target;
+    std::string nick;
+    std::string account;
+    std::string hostmask;
+    std::string type;
+    std::string text;
+    bool regular_expression = false;
+    long expires = 0;
 };
 
 struct Buffer {
@@ -260,6 +275,7 @@ public:
         this->tls_poll_timer_.Start(50);
         this->health_timer_.Bind(wxEVT_TIMER, &MainFrame::OnHealthTimer, this);
         this->health_timer_.Start(1000);
+        this->LoadIgnoreRules();
         this->LoadServers();
         this->ApplyInputPreferences();
         this->ShowWelcome();
@@ -319,6 +335,7 @@ private:
     std::unique_ptr<wxNotificationMessage> notification_;
     Server *notification_server_ = nullptr;
     std::string notification_target_;
+    std::vector<IgnoreRule> ignore_rules_;
 
     void CreateMenus() {
         auto *menu_bar = new wxMenuBar;
@@ -338,6 +355,7 @@ private:
         edit_menu->Append(ID_FindBuffer, "&Find in Buffer...\tCtrl-F");
         edit_menu->Append(ID_FindAllBuffers, "Find in &All Buffers...\tCtrl-Shift-F");
         edit_menu->AppendSeparator();
+        edit_menu->Append(ID_IgnoreRules, "&Ignore Rules...");
         edit_menu->Append(wxID_PREFERENCES);
         menu_bar->Append(edit_menu, "&Edit");
 
@@ -356,6 +374,7 @@ private:
         this->Bind(wxEVT_MENU, &MainFrame::OnShowCertificate, this, ID_ShowCertificate);
         this->Bind(wxEVT_MENU, &MainFrame::OnFindBuffer, this, ID_FindBuffer);
         this->Bind(wxEVT_MENU, &MainFrame::OnFindAllBuffers, this, ID_FindAllBuffers);
+        this->Bind(wxEVT_MENU, &MainFrame::OnIgnoreRules, this, ID_IgnoreRules);
         this->Bind(wxEVT_MENU, &MainFrame::OnSettings, this, wxID_PREFERENCES);
         this->Bind(wxEVT_MENU, &MainFrame::OnExit, this, wxID_EXIT);
         this->Bind(wxEVT_MENU, &MainFrame::OnShowLicenses, this, ID_ShowLicenses);
@@ -436,6 +455,85 @@ private:
         });
         window_sizer->Add(this->people_, 0, wxEXPAND | wxALL, 4);
         panel->SetSizer(window_sizer);
+    }
+
+    void LoadIgnoreRules() {
+        auto count = this->config_->ReadLong("/ignore_rules/count", 0);
+        for (long i = 0; i < count; ++i) {
+            auto path = "/ignore_rules/" + std::to_string(i);
+            IgnoreRule rule;
+            rule.network = this->config_->Read(path + "/network", "").ToStdString(wxMBConvUTF8());
+            rule.target = this->config_->Read(path + "/target", "").ToStdString(wxMBConvUTF8());
+            rule.nick = this->config_->Read(path + "/nick", "").ToStdString(wxMBConvUTF8());
+            rule.account = this->config_->Read(path + "/account", "").ToStdString(wxMBConvUTF8());
+            rule.hostmask = this->config_->Read(path + "/hostmask", "").ToStdString(wxMBConvUTF8());
+            rule.type = this->config_->Read(path + "/type", "all").ToStdString(wxMBConvUTF8());
+            rule.text = this->config_->Read(path + "/text", "").ToStdString(wxMBConvUTF8());
+            rule.regular_expression = this->config_->ReadBool(path + "/regular_expression", false);
+            rule.expires = this->config_->ReadLong(path + "/expires", 0);
+            if (rule.expires == 0 || rule.expires > std::time(nullptr)) {
+                this->ignore_rules_.push_back(std::move(rule));
+            }
+        }
+    }
+
+    void SaveIgnoreRules() {
+        this->config_->SetPath("/");
+        this->config_->DeleteGroup("ignore_rules");
+        this->config_->Write("/ignore_rules/count", static_cast<long>(this->ignore_rules_.size()));
+        for (size_t i = 0; i < this->ignore_rules_.size(); ++i) {
+            auto path = "/ignore_rules/" + std::to_string(i);
+            auto &rule = this->ignore_rules_[i];
+            this->config_->Write(path + "/network", wxString::FromUTF8(rule.network));
+            this->config_->Write(path + "/target", wxString::FromUTF8(rule.target));
+            this->config_->Write(path + "/nick", wxString::FromUTF8(rule.nick));
+            this->config_->Write(path + "/account", wxString::FromUTF8(rule.account));
+            this->config_->Write(path + "/hostmask", wxString::FromUTF8(rule.hostmask));
+            this->config_->Write(path + "/type", wxString::FromUTF8(rule.type));
+            this->config_->Write(path + "/text", wxString::FromUTF8(rule.text));
+            this->config_->Write(path + "/regular_expression", rule.regular_expression);
+            this->config_->Write(path + "/expires", rule.expires);
+        }
+        this->config_->Flush();
+    }
+
+    bool ShouldIgnore(const Server &server, const BufferMessage &message) const {
+        auto matches = [](const std::string &pattern, const std::string &value) {
+            return pattern.empty() || wxMatchWild(
+                    wxString::FromUTF8(Lowercase(pattern)), wxString::FromUTF8(Lowercase(value)), false);
+        };
+        auto type = message.type == MessageType::Chat ? "chat" :
+                message.type == MessageType::Notice ? "notice" :
+                message.type == MessageType::Action ? "action" :
+                message.type == MessageType::Join ? "join" :
+                message.type == MessageType::Part ? "part" :
+                message.type == MessageType::Error ? "error" : "status";
+        for (auto &rule : this->ignore_rules_) {
+            if (rule.expires != 0 && rule.expires <= std::time(nullptr)) {
+                continue;
+            }
+            if (!matches(rule.network, server.config.name) || !matches(rule.target, message.target) ||
+                    !matches(rule.nick, message.sender) || !matches(rule.account, message.account) ||
+                    !matches(rule.hostmask, message.source) || (rule.type != "all" && rule.type != type)) {
+                continue;
+            }
+            if (rule.text.empty()) {
+                return true;
+            }
+            auto text = StripIrcFormatting(message.text);
+            if (rule.regular_expression) {
+                try {
+                    if (std::regex_search(text, std::regex(rule.text, std::regex::icase))) {
+                        return true;
+                    }
+                } catch (const std::regex_error &) {
+                    continue;
+                }
+            } else if (Lowercase(text).find(Lowercase(rule.text)) != std::string::npos) {
+                return true;
+            }
+        }
+        return false;
     }
 
     void LoadServers() {
@@ -941,6 +1039,7 @@ private:
         auto time = source.tags.find("time");
         message.timestamp = time == source.tags.end() ? CurrentTimestamp() : time->second;
         message.sender = source.Nick();
+        message.source = source.prefix;
         auto account = source.tags.find("account");
         if (account != source.tags.end()) {
             message.account = account->second;
@@ -1001,6 +1100,9 @@ private:
     }
 
     void Append(Server &server, BufferMessage message) {
+        if (this->ShouldIgnore(server, message)) {
+            return;
+        }
         if (message.historical) {
             auto batch = server.history_batches.find(message.batch);
             if (batch != server.history_batches.end()) {
@@ -4130,6 +4232,128 @@ private:
             this->ApplyInputPreferences();
         }));
         editor->Show(this);
+    }
+
+    void OnIgnoreRules(wxCommandEvent &event) {
+        wxDialog dialog(this, wxID_ANY, "Ignore Rules", wxDefaultPosition, wxSize(720, 400),
+                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+        auto *sizer = new wxBoxSizer(wxVERTICAL);
+        auto *rules = new wxListBox(&dialog, wxID_ANY);
+        auto refresh = [&]() {
+            rules->Clear();
+            for (auto &rule : this->ignore_rules_) {
+                auto description = rule.type + ": " +
+                        (!rule.nick.empty() ? "nick=" + rule.nick + " " : "") +
+                        (!rule.account.empty() ? "account=" + rule.account + " " : "") +
+                        (!rule.hostmask.empty() ? "host=" + rule.hostmask + " " : "") +
+                        (!rule.target.empty() ? "target=" + rule.target + " " : "") +
+                        (!rule.network.empty() ? "network=" + rule.network + " " : "") +
+                        (!rule.text.empty() ? (rule.regular_expression ? "regex=" : "text=") + rule.text : "");
+                rules->Append(wxString::FromUTF8(description));
+            }
+        };
+        refresh();
+        sizer->Add(rules, 1, wxEXPAND | wxALL, 10);
+
+        auto *buttons = new wxBoxSizer(wxHORIZONTAL);
+        auto *add = new wxButton(&dialog, wxID_ADD);
+        auto *remove = new wxButton(&dialog, wxID_REMOVE);
+        buttons->Add(add, 0, wxRIGHT, 6);
+        buttons->Add(remove);
+        buttons->AddStretchSpacer();
+        buttons->Add(new wxButton(&dialog, wxID_CLOSE));
+        sizer->Add(buttons, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
+        dialog.SetSizer(sizer);
+
+        add->Bind(wxEVT_BUTTON, [this, &dialog, &refresh](wxCommandEvent &event) {
+            wxDialog rule_dialog(&dialog, wxID_ANY, "Add Ignore Rule");
+            auto *rule_sizer = new wxBoxSizer(wxVERTICAL);
+            auto *fields = new wxFlexGridSizer(2, 5, 8);
+            fields->AddGrowableCol(1);
+            auto add_field = [&](const wxString &label) {
+                fields->Add(new wxStaticText(&rule_dialog, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
+                auto *field = new wxTextCtrl(&rule_dialog, wxID_ANY);
+                fields->Add(field, 1, wxEXPAND);
+                return field;
+            };
+            auto *network = add_field("Network pattern");
+            auto *target = add_field("Channel or query pattern");
+            auto *nick = add_field("Nick pattern");
+            auto *account = add_field("Account pattern");
+            auto *hostmask = add_field("Hostmask pattern");
+            fields->Add(new wxStaticText(&rule_dialog, wxID_ANY, "Message type"), 0, wxALIGN_CENTER_VERTICAL);
+            auto *type = new wxChoice(&rule_dialog, wxID_ANY);
+            for (auto value : {"all", "chat", "notice", "action", "join", "part", "status", "error"}) {
+                type->Append(value);
+            }
+            type->SetSelection(0);
+            fields->Add(type, 1, wxEXPAND);
+            auto *text = add_field("Text or regular expression");
+            fields->Add(new wxStaticText(&rule_dialog, wxID_ANY, "Duration in minutes (0 = permanent)"),
+                    0, wxALIGN_CENTER_VERTICAL);
+            auto *duration = new wxSpinCtrl(&rule_dialog, wxID_ANY);
+            duration->SetRange(0, 525600);
+            fields->Add(duration, 1, wxEXPAND);
+            rule_sizer->Add(fields, 0, wxEXPAND | wxALL, 10);
+            auto *regular_expression = new wxCheckBox(&rule_dialog, wxID_ANY, "Treat text as a regular expression");
+            rule_sizer->Add(regular_expression, 0, wxLEFT | wxRIGHT | wxBOTTOM, 10);
+            rule_sizer->Add(rule_dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 10);
+            rule_dialog.SetSizerAndFit(rule_sizer);
+            if (rule_dialog.ShowModal() != wxID_OK) {
+                return;
+            }
+            if (regular_expression->GetValue() && !text->GetValue().empty()) {
+                try {
+                    std::regex expression(text->GetValue().ToStdString(wxMBConvUTF8()));
+                } catch (const std::regex_error &) {
+                    wxMessageBox("The regular expression is invalid.", "Ignore Rule", wxOK | wxICON_ERROR,
+                            &rule_dialog);
+                    return;
+                }
+            }
+            if (network->GetValue().empty() && target->GetValue().empty() && nick->GetValue().empty() &&
+                    account->GetValue().empty() && hostmask->GetValue().empty() && text->GetValue().empty() &&
+                    type->GetStringSelection() == "all") {
+                wxMessageBox("Enter at least one matching condition.", "Ignore Rule", wxOK | wxICON_ERROR,
+                        &rule_dialog);
+                return;
+            }
+            IgnoreRule rule;
+            rule.network = network->GetValue().ToStdString(wxMBConvUTF8());
+            rule.target = target->GetValue().ToStdString(wxMBConvUTF8());
+            rule.nick = nick->GetValue().ToStdString(wxMBConvUTF8());
+            rule.account = account->GetValue().ToStdString(wxMBConvUTF8());
+            rule.hostmask = hostmask->GetValue().ToStdString(wxMBConvUTF8());
+            rule.type = type->GetStringSelection().ToStdString(wxMBConvUTF8());
+            rule.text = text->GetValue().ToStdString(wxMBConvUTF8());
+            rule.regular_expression = regular_expression->GetValue();
+            rule.expires = duration->GetValue() == 0 ? 0 :
+                    std::time(nullptr) + duration->GetValue() * 60;
+            this->ignore_rules_.push_back(std::move(rule));
+            refresh();
+        });
+        remove->Bind(wxEVT_BUTTON, [this, rules, &refresh](wxCommandEvent &event) {
+            auto selection = rules->GetSelection();
+            if (selection != wxNOT_FOUND) {
+                this->ignore_rules_.erase(this->ignore_rules_.begin() + selection);
+                refresh();
+            }
+        });
+        dialog.Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent &event) { dialog.EndModal(wxID_OK); }, wxID_CLOSE);
+        dialog.ShowModal();
+
+        this->SaveIgnoreRules();
+        for (auto &server : this->servers_) {
+            server->messages.erase(std::remove_if(server->messages.begin(), server->messages.end(),
+                    [&](const auto &message) { return this->ShouldIgnore(*server, message); }), server->messages.end());
+            for (auto &entry : server->buffers) {
+                auto &messages = entry.second.messages;
+                messages.erase(std::remove_if(messages.begin(), messages.end(),
+                        [&](const auto &message) { return this->ShouldIgnore(*server, message); }), messages.end());
+                this->RecalculateUnread(*server, entry.first, entry.second);
+            }
+        }
+        this->DisplaySelection();
     }
 
     void SelectSearchMatch(const wxString &query) {
