@@ -84,6 +84,23 @@ struct Buffer {
     ChannelState channel_state = ChannelState::Offline;
     std::string topic;
     std::map<char, std::vector<std::string>> modes;
+    bool history_loading = false;
+    bool history_complete = false;
+    bool history_request_prepend = false;
+    bool history_request_initial = false;
+};
+
+struct HistoryBatch {
+    std::string target;
+    std::vector<BufferMessage> messages;
+    bool prepend = false;
+    bool can_mark_complete = false;
+    bool end = false;
+};
+
+struct HistoryTargetsBatch {
+    std::string oldest_timestamp;
+    bool end = false;
 };
 
 struct Server {
@@ -102,7 +119,8 @@ struct Server {
     std::map<std::string, Buffer> buffers;
     std::set<std::string> offered_capabilities;
     std::set<std::string> enabled_capabilities;
-    std::map<std::string, std::string> history_batches;
+    std::map<std::string, HistoryBatch> history_batches;
+    std::map<std::string, HistoryTargetsBatch> history_targets_batches;
     std::map<std::string, std::string> response_batches;
     std::map<std::string, BufferMessage> pending_join_messages;
     bool cap_ended = false;
@@ -122,6 +140,10 @@ struct Server {
     std::string channel_modes_c = "l";
     std::set<char> user_modes;
     unsigned long next_label = 0;
+    long history_limit = 100;
+    std::vector<std::string> message_reference_types = {"msgid", "timestamp"};
+    std::string history_since;
+    std::string history_targets_lower;
 };
 
 class BufferTreeData : public wxTreeItemData {
@@ -144,7 +166,7 @@ bool IsNoisyHistServText(const std::string &text) {
 }
 
 std::string CurrentTimestamp() {
-    return (wxDateTime::Now().ToUTC().FormatISOCombined('T') + "Z").ToStdString(wxMBConvUTF8());
+    return (wxDateTime::Now().ToUTC().FormatISOCombined('T') + ".000Z").ToStdString(wxMBConvUTF8());
 }
 
 wxString OpenSslError(const wxString &message) {
@@ -194,6 +216,16 @@ public:
     ~MainFrame() override {
         this->tls_poll_timer_.Stop();
         this->health_timer_.Stop();
+        bool save_history_time = false;
+        for (auto &server : this->servers_) {
+            if (server->saved && server->state == ConnectionState::Connected) {
+                server->history_since = CurrentTimestamp();
+                save_history_time = true;
+            }
+        }
+        if (save_history_time) {
+            this->SaveServers();
+        }
         for (auto &server : this->servers_) {
             this->CleanupTls(*server);
             if (server->socket != nullptr) {
@@ -277,6 +309,8 @@ private:
                 wxDefaultPosition,
                 wxDefaultSize,
                 wxTE_MULTILINE | wxTE_READONLY);
+        this->chat_output_->Bind(wxEVT_MOUSEWHEEL, &MainFrame::OnChatMouseWheel, this);
+        this->chat_output_->Bind(wxEVT_SCROLLWIN_THUMBRELEASE, &MainFrame::OnChatScroll, this);
         chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 4);
         this->input_ = new wxTextCtrl(panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
         this->input_->SetHint("Type a message, /join #channel, or /query nickname");
@@ -315,6 +349,8 @@ private:
 
             auto saved_server = this->AddServer(server, true);
             saved_server->desired_connected = this->config_->ReadBool(path + "/desired_connected", false);
+            saved_server->history_since = this->config_->Read(
+                    path + "/history_since", "").ToStdString(wxMBConvUTF8());
             long channel_count = this->config_->ReadLong(path + "/channels/count", 0);
             for (long channel = 0; channel < channel_count; ++channel) {
                 auto name = this->config_->Read(
@@ -355,6 +391,7 @@ private:
             this->config_->Write(path + "/tls", server->config.tls);
             this->config_->Write(path + "/verify_tls", server->config.verify_tls);
             this->config_->Write(path + "/desired_connected", server->desired_connected);
+            this->config_->Write(path + "/history_since", wxString::FromUTF8(server->history_since));
             this->config_->Write(path + "/channels/count", static_cast<long>(server->config.channels.size()));
             for (size_t channel = 0; channel < server->config.channels.size(); ++channel) {
                 this->config_->Write(
@@ -480,7 +517,7 @@ private:
         }
 
         auto &buffer = item->server->buffers[item->target];
-        this->chat_output_->ChangeValue(this->RenderMessages(buffer.messages));
+        this->chat_output_->ChangeValue(this->RenderBuffer(buffer));
         for (auto &person : buffer.people) {
             this->people_->Append(wxString::FromUTF8(person.prefixes + person.nick));
         }
@@ -509,6 +546,16 @@ private:
             transcript += wxString::FromUTF8(FormatBufferMessage(message)) + "\n";
         }
         return transcript;
+    }
+
+    wxString RenderBuffer(const Buffer &buffer) const {
+        wxString transcript;
+        if (buffer.history_loading) {
+            transcript = "[Loading history...]\n";
+        } else if (buffer.history_complete) {
+            transcript = "[Beginning of available history]\n";
+        }
+        return transcript + this->RenderMessages(buffer.messages);
     }
 
     BufferMessage MessageFromIrc(
@@ -553,9 +600,16 @@ private:
         return message;
     }
 
-    bool HasMessageId(const Server &server, const std::string &message_id) const {
+    bool HasMessage(const Server &server, const BufferMessage &candidate) const {
         auto matches = [&](const BufferMessage &message) {
-            return message.message_id == message_id;
+            bool same_content = message.timestamp == candidate.timestamp && message.sender == candidate.sender &&
+                    IrcEquals(message.target, candidate.target, server.case_mapping) &&
+                    message.type == candidate.type && message.text == candidate.text;
+            if (!candidate.message_id.empty()) {
+                return message.message_id == candidate.message_id ||
+                        (message.message_id.empty() && same_content);
+            }
+            return message.message_id.empty() && same_content;
         };
         if (std::find_if(server.messages.begin(), server.messages.end(), matches) != server.messages.end()) {
             return true;
@@ -570,7 +624,14 @@ private:
     }
 
     void Append(Server &server, BufferMessage message) {
-        if (!message.message_id.empty() && this->HasMessageId(server, message.message_id)) {
+        if (message.historical) {
+            auto batch = server.history_batches.find(message.batch);
+            if (batch != server.history_batches.end()) {
+                batch->second.messages.push_back(std::move(message));
+                return;
+            }
+        }
+        if (this->HasMessage(server, message)) {
             return;
         }
         auto target = message.target;
@@ -607,9 +668,142 @@ private:
             }
             entry.second.channel_state = ChannelState::Offline;
             entry.second.people.clear();
+            entry.second.history_loading = false;
+            entry.second.history_request_prepend = false;
+            entry.second.history_request_initial = false;
             this->UpdateBufferLabel(server, entry.first, entry.second);
         }
         this->DisplaySelection();
+    }
+
+    bool CanRequestHistory(const Server &server) const {
+        return server.enabled_capabilities.count("draft/chathistory") != 0 &&
+                server.enabled_capabilities.count("batch") != 0;
+    }
+
+    const BufferMessage *HistoryBoundary(const Buffer &buffer, bool oldest) const {
+        const BufferMessage *result = nullptr;
+        for (auto &message : buffer.messages) {
+            if (message.type != MessageType::Chat && message.type != MessageType::Notice &&
+                    message.type != MessageType::Action) {
+                continue;
+            }
+            if (result == nullptr || (oldest && message.timestamp < result->timestamp) ||
+                    (!oldest && message.timestamp > result->timestamp)) {
+                result = &message;
+            }
+        }
+        return result;
+    }
+
+    std::string HistoryReference(const Server &server, const BufferMessage *message) const {
+        if (message == nullptr) {
+            return "";
+        }
+        for (auto &type : server.message_reference_types) {
+            if (type == "msgid" && !message->message_id.empty()) {
+                return "msgid=" + message->message_id;
+            }
+            if (type == "timestamp" && !message->timestamp.empty()) {
+                return "timestamp=" + message->timestamp;
+            }
+        }
+        return "";
+    }
+
+    void RequestLatestHistory(Server &server, const std::string &target) {
+        auto &buffer = this->EnsureBuffer(
+                server,
+                target,
+                this->IsChannel(server, target) ? BufferKind::Channel : BufferKind::Query);
+        if (!this->CanRequestHistory(server) || buffer.history_loading) {
+            return;
+        }
+
+        auto reference = this->HistoryReference(server, this->HistoryBoundary(buffer, false));
+        buffer.history_loading = true;
+        buffer.history_request_prepend = false;
+        buffer.history_request_initial = reference.empty();
+        this->DisplaySelection();
+        this->SendLabeled(
+                server,
+                "CHATHISTORY LATEST " + target + " " + (reference.empty() ? "*" : reference) + " " +
+                        std::to_string(server.history_limit));
+    }
+
+    void RequestHistorySince(Server &server, const std::string &target, const std::string &timestamp) {
+        auto &buffer = this->EnsureBuffer(server, target, BufferKind::Query);
+        if (!this->CanRequestHistory(server) || buffer.history_loading) {
+            return;
+        }
+        buffer.history_loading = true;
+        buffer.history_request_prepend = false;
+        buffer.history_request_initial = false;
+        this->DisplaySelection();
+        this->SendLabeled(
+                server,
+                "CHATHISTORY LATEST " + target + " timestamp=" + timestamp + " " +
+                        std::to_string(server.history_limit));
+    }
+
+    void RequestOlderHistory(Server &server, const std::string &target) {
+        auto buffer = this->FindBuffer(server, target);
+        if (buffer == nullptr || !this->CanRequestHistory(server) || buffer->history_loading ||
+                buffer->history_complete) {
+            return;
+        }
+        auto reference = this->HistoryReference(server, this->HistoryBoundary(*buffer, true));
+        if (reference.empty()) {
+            buffer->history_complete = true;
+            this->DisplaySelection();
+            return;
+        }
+
+        buffer->history_loading = true;
+        buffer->history_request_prepend = true;
+        buffer->history_request_initial = false;
+        this->DisplaySelection();
+        this->SendLabeled(
+                server,
+                "CHATHISTORY BEFORE " + target + " " + reference + " " +
+                        std::to_string(server.history_limit));
+    }
+
+    void RequestHistoryTargets(Server &server, const std::string &upper_timestamp) {
+        if (!this->CanRequestHistory(server) || server.history_targets_lower.empty()) {
+            return;
+        }
+        this->SendLabeled(
+                server,
+                "CHATHISTORY TARGETS timestamp=" + upper_timestamp + " timestamp=" +
+                        server.history_targets_lower + " " + std::to_string(server.history_limit));
+    }
+
+    void MergeHistory(Server &server, HistoryBatch batch) {
+        auto &buffer = this->EnsureBuffer(
+                server,
+                batch.target,
+                this->IsChannel(server, batch.target) ? BufferKind::Channel : BufferKind::Query);
+        auto previous_size = buffer.messages.size();
+        for (auto &message : batch.messages) {
+            if (!this->HasMessage(server, message)) {
+                buffer.messages.push_back(std::move(message));
+            }
+        }
+        std::stable_sort(buffer.messages.begin(), buffer.messages.end(), [](const auto &left, const auto &right) {
+            return left.timestamp < right.timestamp;
+        });
+        buffer.history_loading = false;
+        if (batch.can_mark_complete && (batch.end || batch.messages.empty())) {
+            buffer.history_complete = true;
+        }
+
+        auto selected = this->SelectedItem();
+        this->DisplaySelection();
+        if (batch.prepend && selected != nullptr && selected->server == &server &&
+                IrcEquals(selected->target, batch.target, server.case_mapping)) {
+            this->chat_output_->ScrollLines(static_cast<int>(buffer.messages.size() - previous_size));
+        }
     }
 
     void CleanupTls(Server &server) {
@@ -625,6 +819,9 @@ private:
     }
 
     void ConnectionFailed(Server &server, const wxString &message) {
+        if (server.state == ConnectionState::Connected) {
+            server.history_since = CurrentTimestamp();
+        }
         this->CleanupTls(server);
         if (server.socket != nullptr) {
             server.socket->Notify(false);
@@ -635,6 +832,9 @@ private:
         this->UpdateServerLabel(server);
         this->SetChannelsOffline(server);
         this->Append(server, "", message);
+        if (server.saved) {
+            this->SaveServers();
+        }
         this->ScheduleReconnect(server);
     }
 
@@ -814,8 +1014,23 @@ private:
         server.offered_capabilities.clear();
         server.enabled_capabilities.clear();
         server.history_batches.clear();
+        server.history_targets_batches.clear();
         server.response_batches.clear();
         server.pending_join_messages.clear();
+        server.case_mapping = "rfc1459";
+        server.channel_types = "#&";
+        server.prefix_modes = "ov";
+        server.prefix_symbols = "@+";
+        server.channel_modes_a = "beI";
+        server.channel_modes_b = "k";
+        server.channel_modes_c = "l";
+        server.history_limit = 100;
+        server.message_reference_types = {"msgid", "timestamp"};
+        for (auto &entry : server.buffers) {
+            entry.second.history_loading = false;
+            entry.second.history_request_prepend = false;
+            entry.second.history_request_initial = false;
+        }
         server.cap_ended = false;
         server.sasl_in_progress = false;
         server.last_received = std::chrono::steady_clock::now();
@@ -834,6 +1049,9 @@ private:
     void Disconnect(Server &server, const wxString &reason) {
         server.desired_connected = false;
         server.reconnect_timer->Stop();
+        if (server.state == ConnectionState::Connected) {
+            server.history_since = CurrentTimestamp();
+        }
         if (server.saved) {
             this->SaveServers();
         }
@@ -1060,6 +1278,23 @@ private:
                 server.case_mapping = value;
             } else if (name == "CHANTYPES" && !value.empty()) {
                 server.channel_types = value;
+            } else if (name == "CHATHISTORY") {
+                long limit;
+                if (wxString::FromUTF8(value).ToLong(&limit) && limit >= 0) {
+                    server.history_limit = limit == 0 ? 100 : limit;
+                }
+            } else if (name == "MSGREFTYPES") {
+                std::istringstream types(value);
+                std::string type;
+                std::vector<std::string> supported;
+                while (std::getline(types, type, ',')) {
+                    if (type == "msgid" || type == "timestamp") {
+                        supported.push_back(type);
+                    }
+                }
+                if (!supported.empty()) {
+                    server.message_reference_types = std::move(supported);
+                }
             } else if (name == "PREFIX" && !value.empty() && value[0] == '(') {
                 auto close = value.find(')');
                 if (close != std::string::npos && close + 1 < value.size()) {
@@ -1278,9 +1513,16 @@ private:
                 this->SetChannelState(server, channel, ChannelState::Joining);
                 this->SendLabeled(server, "JOIN " + channel);
             }
-            if (server.enabled_capabilities.count("draft/chathistory") != 0) {
+            if (this->CanRequestHistory(server)) {
                 for (auto &query : server.config.queries) {
-                    this->SendLabeled(server, "CHATHISTORY LATEST " + query + " * 100");
+                    this->RequestLatestHistory(server, query);
+                }
+                auto connected_at = CurrentTimestamp();
+                server.history_targets_lower = server.history_since;
+                this->RequestHistoryTargets(server, connected_at);
+                server.history_since = connected_at;
+                if (server.saved) {
+                    this->SaveServers();
                 }
             }
             return;
@@ -1289,7 +1531,23 @@ private:
         if (message.command == "BATCH" && !message.params.empty()) {
             auto reference = message.params[0];
             if (reference[0] == '+' && message.params.size() >= 3 && message.params[1] == "chathistory") {
-                server.history_batches[reference.substr(1)] = message.params[2];
+                auto &buffer = this->EnsureBuffer(
+                        server,
+                        message.params[2],
+                        this->IsChannel(server, message.params[2]) ? BufferKind::Channel : BufferKind::Query);
+                HistoryBatch batch;
+                batch.target = message.params[2];
+                batch.prepend = buffer.history_request_prepend;
+                batch.can_mark_complete = buffer.history_request_prepend || buffer.history_request_initial;
+                batch.end = message.tags.count("draft/chathistory-end") != 0;
+                buffer.history_request_prepend = false;
+                buffer.history_request_initial = false;
+                server.history_batches[reference.substr(1)] = std::move(batch);
+            } else if (reference[0] == '+' && message.params.size() >= 2 &&
+                    message.params[1] == "draft/chathistory-targets") {
+                HistoryTargetsBatch batch;
+                batch.end = message.tags.count("draft/chathistory-end") != 0;
+                server.history_targets_batches[reference.substr(1)] = std::move(batch);
             } else if (reference[0] == '+' && message.params.size() >= 2 &&
                     message.params[1] == "labeled-response") {
                 auto label = message.tags.find("label");
@@ -1299,20 +1557,62 @@ private:
             } else if (reference[0] == '-') {
                 auto batch = server.history_batches.find(reference.substr(1));
                 if (batch != server.history_batches.end()) {
+                    auto target = batch->second.target;
+                    auto completed = std::move(batch->second);
+                    server.history_batches.erase(batch);
+                    this->MergeHistory(server, std::move(completed));
                     auto pending = std::find_if(
                             server.pending_join_messages.begin(),
                             server.pending_join_messages.end(),
                             [&](const auto &join) {
-                                return IrcEquals(join.first, batch->second, server.case_mapping);
+                                return IrcEquals(join.first, target, server.case_mapping);
                             });
                     if (pending != server.pending_join_messages.end()) {
                         this->Append(server, std::move(pending->second));
                         server.pending_join_messages.erase(pending);
                     }
-                    server.history_batches.erase(batch);
+                }
+                auto targets = server.history_targets_batches.find(reference.substr(1));
+                if (targets != server.history_targets_batches.end()) {
+                    auto completed = std::move(targets->second);
+                    server.history_targets_batches.erase(targets);
+                    if (!completed.end && !completed.oldest_timestamp.empty()) {
+                        this->RequestHistoryTargets(server, completed.oldest_timestamp);
+                    } else {
+                        server.history_targets_lower.clear();
+                    }
                 }
                 server.response_batches.erase(reference.substr(1));
             }
+            return;
+        }
+
+        if (message.command == "CHATHISTORY" && message.params.size() >= 3 &&
+                message.params[0] == "TARGETS") {
+            auto batch_tag = message.tags.find("batch");
+            if (batch_tag == message.tags.end()) {
+                return;
+            }
+            auto batch = server.history_targets_batches.find(batch_tag->second);
+            if (batch == server.history_targets_batches.end()) {
+                return;
+            }
+            batch->second.oldest_timestamp = message.params[2];
+            auto target = message.params[1];
+            if (this->IsChannel(server, target)) {
+                return;
+            }
+
+            auto saved = std::find_if(
+                    server.config.queries.begin(), server.config.queries.end(), [&](const auto &query) {
+                        return IrcEquals(query, target, server.case_mapping);
+                    });
+            if (server.saved && saved == server.config.queries.end()) {
+                server.config.queries.push_back(target);
+                this->SaveServers();
+            }
+            this->EnsureBuffer(server, target, BufferKind::Query);
+            this->RequestHistorySince(server, target, server.history_targets_lower);
             return;
         }
 
@@ -1330,13 +1630,9 @@ private:
                 buffer.channel_state = ChannelState::Joined;
                 this->UpdateBufferLabel(server, channel, buffer);
                 this->tree_->SelectItem(buffer.tree_item);
-                if (server.enabled_capabilities.count("draft/chathistory") != 0) {
-                    if (server.enabled_capabilities.count("batch") != 0) {
-                        server.pending_join_messages[channel] = join_message;
-                    } else {
-                        this->Append(server, std::move(join_message));
-                    }
-                    this->SendLabeled(server, "CHATHISTORY LATEST " + channel + " * 100");
+                if (this->CanRequestHistory(server)) {
+                    server.pending_join_messages[channel] = join_message;
+                    this->RequestLatestHistory(server, channel);
                 } else {
                     this->Append(server, std::move(join_message));
                 }
@@ -1520,6 +1816,26 @@ private:
                         break;
                     }
                 }
+            } else if (Lowercase(message.params[0]) == "chathistory") {
+                for (size_t i = 2; i + 1 < message.params.size(); ++i) {
+                    auto buffer = this->FindBuffer(server, message.params[i]);
+                    if (buffer != nullptr) {
+                        target = message.params[i];
+                        buffer->history_loading = false;
+                        auto pending = std::find_if(
+                                server.pending_join_messages.begin(),
+                                server.pending_join_messages.end(),
+                                [&](const auto &join) {
+                                    return IrcEquals(join.first, target, server.case_mapping);
+                                });
+                        if (pending != server.pending_join_messages.end()) {
+                            this->Append(server, std::move(pending->second));
+                            server.pending_join_messages.erase(pending);
+                        }
+                        break;
+                    }
+                }
+                this->DisplaySelection();
             }
             this->Append(
                     server,
@@ -1696,8 +2012,8 @@ private:
         }
         auto &buffer = this->EnsureBuffer(server, nick, BufferKind::Query);
         this->tree_->SelectItem(buffer.tree_item);
-        if (new_query && server.enabled_capabilities.count("draft/chathistory") != 0) {
-            this->SendLabeled(server, "CHATHISTORY LATEST " + nick + " * 100");
+        if (new_query && this->CanRequestHistory(server)) {
+            this->RequestLatestHistory(server, nick);
         }
     }
 
@@ -1884,6 +2200,35 @@ private:
         this->DisplaySelection();
     }
 
+    void MaybeRequestOlderHistory() {
+        if (this->chat_output_->GetScrollPos(wxVERTICAL) > 0) {
+            return;
+        }
+        auto selected = this->SelectedItem();
+        if (selected == nullptr || selected->target.empty() ||
+                selected->server->state != ConnectionState::Connected) {
+            return;
+        }
+        this->RequestOlderHistory(*selected->server, selected->target);
+    }
+
+    void OnChatMouseWheel(wxMouseEvent &event) {
+        bool scrolling_up = event.GetWheelRotation() > 0;
+        event.Skip();
+        if (scrolling_up) {
+            this->CallAfter([this]() {
+                this->MaybeRequestOlderHistory();
+            });
+        }
+    }
+
+    void OnChatScroll(wxScrollWinEvent &event) {
+        event.Skip();
+        this->CallAfter([this]() {
+            this->MaybeRequestOlderHistory();
+        });
+    }
+
     void OnInput(wxCommandEvent &event) {
         auto input = this->input_->GetValue().ToStdString(wxMBConvUTF8());
         this->input_->Clear();
@@ -1944,10 +2289,16 @@ private:
         } else if (event.GetSocketEvent() == wxSOCKET_LOST) {
             this->CleanupTls(*server);
             server->socket = nullptr;
+            if (server->state == ConnectionState::Connected) {
+                server->history_since = CurrentTimestamp();
+            }
             server->state = ConnectionState::Disconnected;
             this->UpdateServerLabel(*server);
             this->SetChannelsOffline(*server);
             this->Append(*server, "", "Connection closed.");
+            if (server->saved) {
+                this->SaveServers();
+            }
             socket->Destroy();
             this->ScheduleReconnect(*server);
         }

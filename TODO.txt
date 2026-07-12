@@ -3,8 +3,6 @@ TODO
 
 (for each of these TODO items that refer to something in ROADMAP.md, probably respect the "## Recommended implementation sequence" in ROADMAP.md)
 
-Implement "### 2. Proper history pagination" from ROADMAP.md
-
 Implement "### 4. Robust connection state machine" from ROADMAP.md
 
 Implement "### 5. Protocol tests" from ROADMAP.md
@@ -45,6 +43,8 @@ Implement "### 22. Ignore and filtering rules" from ROADMAP.md
 
 DONE
 ====
+Implement "### 2. Proper history pagination" from ROADMAP.md
+
 Implement "### 14. Message IDs and labeled responses" from ROADMAP.md
 
 Implement "### 13. `echo-message`" from ROADMAP.md
