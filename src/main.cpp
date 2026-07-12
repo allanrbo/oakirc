@@ -86,6 +86,10 @@ enum class UnreadKind {
 struct Person {
     std::string nick;
     std::string prefixes;
+    std::string account;
+    std::string username;
+    std::string hostname;
+    bool away = false;
 };
 
 struct InputHistory {
@@ -172,6 +176,7 @@ struct Server {
     std::string channel_modes_a = "beI";
     std::string channel_modes_b = "k";
     std::string channel_modes_c = "l";
+    bool supports_whox = false;
     std::set<char> user_modes;
     unsigned long next_label = 0;
     long history_limit = 100;
@@ -407,6 +412,7 @@ private:
                 while (!nick.empty() && server->prefix_symbols.find(nick[0]) != std::string::npos) {
                     nick.erase(0, 1);
                 }
+                nick = nick.substr(0, nick.find(' '));
                 this->Query(*server, nick);
             }
         });
@@ -707,7 +713,17 @@ private:
         auto &buffer = item->server->buffers[item->target];
         this->RenderBuffer(buffer);
         for (auto &person : buffer.people) {
-            this->people_->Append(wxString::FromUTF8(person.prefixes + person.nick));
+            auto label = person.prefixes + person.nick;
+            if (!person.account.empty() && person.account != "0" && person.account != "*") {
+                label += " [" + person.account + "]";
+            }
+            if (!person.username.empty() && !person.hostname.empty()) {
+                label += " (" + person.username + "@" + person.hostname + ")";
+            }
+            if (person.away) {
+                label += " [away]";
+            }
+            this->people_->Append(wxString::FromUTF8(label));
         }
     }
 
@@ -1340,6 +1356,7 @@ private:
         server.channel_modes_a = "beI";
         server.channel_modes_b = "k";
         server.channel_modes_c = "l";
+        server.supports_whox = false;
         server.history_limit = 100;
         server.message_reference_types = {"msgid", "timestamp"};
         server.multiline_max_bytes = 0;
@@ -1593,7 +1610,10 @@ private:
 
     void FinishCapabilityList(Server &server) {
         std::vector<std::string> requested;
-        for (auto capability : {"message-tags", "server-time", "batch", "draft/chathistory", "echo-message"}) {
+        for (auto capability : {
+                "message-tags", "server-time", "batch", "draft/chathistory", "echo-message",
+                "account-tag", "account-notify", "extended-join", "away-notify", "multi-prefix",
+                "userhost-in-names"}) {
             if (server.offered_capabilities.count(capability) != 0) {
                 requested.push_back(capability);
             }
@@ -1700,17 +1720,65 @@ private:
             prefixes += nick[0];
             nick.erase(0, 1);
         }
+        std::string username;
+        std::string hostname;
+        auto bang = nick.find('!');
+        auto at = bang == std::string::npos ? std::string::npos : nick.find('@', bang + 1);
+        if (at != std::string::npos) {
+            username = nick.substr(bang + 1, at - bang - 1);
+            hostname = nick.substr(at + 1);
+            nick.erase(bang);
+        }
         auto found = std::find_if(buffer.people.begin(), buffer.people.end(), [&](const Person &person) {
             return IrcEquals(person.nick, nick, server.case_mapping);
         });
         if (!nick.empty() && found == buffer.people.end()) {
-            buffer.people.push_back({nick, prefixes});
+            Person person;
+            person.nick = nick;
+            person.prefixes = prefixes;
+            person.username = username;
+            person.hostname = hostname;
+            buffer.people.push_back(std::move(person));
             std::sort(buffer.people.begin(), buffer.people.end(), [&](const Person &left, const Person &right) {
                 return IrcCasefold(left.nick, server.case_mapping) < IrcCasefold(right.nick, server.case_mapping);
             });
         } else if (found != buffer.people.end()) {
             found->prefixes = prefixes;
+            if (!username.empty()) {
+                found->username = username;
+                found->hostname = hostname;
+            }
         }
+    }
+
+    void UpdatePerson(
+            Server &server,
+            const std::string &nick,
+            const std::string &account,
+            const std::string &username,
+            const std::string &hostname,
+            std::optional<bool> away) {
+        for (auto &entry : server.buffers) {
+            auto person = std::find_if(entry.second.people.begin(), entry.second.people.end(), [&](const auto &item) {
+                return IrcEquals(item.nick, nick, server.case_mapping);
+            });
+            if (person == entry.second.people.end()) {
+                continue;
+            }
+            if (!account.empty()) {
+                person->account = account;
+            }
+            if (!username.empty()) {
+                person->username = username;
+            }
+            if (!hostname.empty()) {
+                person->hostname = hostname;
+            }
+            if (away.has_value()) {
+                person->away = *away;
+            }
+        }
+        this->DisplaySelection();
     }
 
     void RemovePerson(Server &server, Buffer &buffer, const std::string &nick) {
@@ -1952,6 +2020,8 @@ private:
                     server.channel_modes_b = modes[1];
                     server.channel_modes_c = modes[2];
                 }
+            } else if (name == "WHOX") {
+                server.supports_whox = true;
             }
         }
     }
@@ -2292,10 +2362,46 @@ private:
             return;
         }
 
+        if (message.command == "ACCOUNT" && !message.params.empty()) {
+            this->UpdatePerson(server, message.Nick(), message.params[0], "", "", std::nullopt);
+            return;
+        }
+        if (message.command == "AWAY") {
+            this->UpdatePerson(server, message.Nick(), "", "", "", !message.params.empty());
+            return;
+        }
+        if (message.command == "CHGHOST" && message.params.size() >= 2) {
+            this->UpdatePerson(server, message.Nick(), "", message.params[0], message.params[1], std::nullopt);
+            return;
+        }
+        if (message.command == "354" && message.params.size() >= 8 && message.params[1] == "152") {
+            this->UpdatePerson(
+                    server,
+                    message.params[5],
+                    message.params[6],
+                    message.params[3],
+                    message.params[4],
+                    message.params[7].find('G') != std::string::npos);
+            return;
+        }
+        if (message.command == "352" && message.params.size() >= 7) {
+            this->UpdatePerson(
+                    server,
+                    message.params[5],
+                    "",
+                    message.params[2],
+                    message.params[3],
+                    message.params[6].find('G') != std::string::npos);
+            return;
+        }
+
         if (message.command == "JOIN" && !message.params.empty()) {
             auto channel = message.params[0];
             auto &buffer = this->EnsureBuffer(server, channel, BufferKind::Channel);
-            this->AddPerson(server, buffer, message.Nick());
+            this->AddPerson(server, buffer, message.prefix);
+            if (message.params.size() >= 2) {
+                this->UpdatePerson(server, message.Nick(), message.params[1], "", "", false);
+            }
             auto join_message = this->MessageFromIrc(
                     server,
                     channel,
@@ -2308,6 +2414,9 @@ private:
                 if (buffer.tree_item.IsOk()) {
                     this->tree_->SelectItem(buffer.tree_item);
                 }
+                this->SendLabeled(
+                        server,
+                        server.supports_whox ? "WHO " + channel + " %tcuhnaf,152" : "WHO " + channel);
                 if (this->CanRequestHistory(server)) {
                     server.pending_join_messages[channel] = join_message;
                     this->RequestLatestHistory(server, channel);
@@ -3056,6 +3165,7 @@ private:
         while (!nick.empty() && server->prefix_symbols.find(nick[0]) != std::string::npos) {
             nick.erase(0, 1);
         }
+        nick = nick.substr(0, nick.find(' '));
 
         wxMenu menu;
         auto message_id = menu.Append(wxID_ANY, "Message")->GetId();
