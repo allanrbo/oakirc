@@ -57,6 +57,7 @@ if(SUPERBUILD)
             -DwxUSE_XML=OFF
             -DwxUSE_SOCKETS=ON
             -DwxUSE_SECRETSTORE=ON
+            -DwxUSE_SPELLCHECK=ON
             -DwxUSE_URL=OFF
             -DwxUSE_PROTOCOL=OFF
             -DwxUSE_FS_INET=OFF

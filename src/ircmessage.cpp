@@ -172,6 +172,11 @@ std::string StripIrcFormatting(const std::string &text) {
             position = ConsumeColor(text, position + 1, 6, true);
             continue;
         }
+        if (c == '\n') {
+            result += '\n';
+            ++position;
+            continue;
+        }
         if (c < 0x20 || c == 0x7f) {
             ++position;
             continue;

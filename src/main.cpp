@@ -84,6 +84,12 @@ struct Person {
     std::string prefixes;
 };
 
+struct InputHistory {
+    std::vector<std::string> entries;
+    size_t position = 0;
+    std::string draft;
+};
+
 struct Buffer {
     std::vector<BufferMessage> messages;
     std::vector<Person> people;
@@ -101,6 +107,7 @@ struct Buffer {
     std::optional<size_t> first_unread;
     std::string last_read_message_id;
     std::string last_read_timestamp;
+    InputHistory input_history;
 };
 
 struct HistoryBatch {
@@ -114,6 +121,13 @@ struct HistoryBatch {
 struct HistoryTargetsBatch {
     std::string oldest_timestamp;
     bool end = false;
+};
+
+struct MultilineBatch {
+    IrcMessage message;
+    std::string target;
+    std::string text;
+    bool has_line = false;
 };
 
 struct Server {
@@ -131,10 +145,12 @@ struct Server {
     wxTreeItemId tree_item;
     std::map<std::string, Buffer> buffers;
     std::set<std::string> offered_capabilities;
+    std::map<std::string, std::string> offered_capability_values;
     std::set<std::string> enabled_capabilities;
     std::map<std::string, HistoryBatch> history_batches;
     std::map<std::string, HistoryTargetsBatch> history_targets_batches;
     std::map<std::string, std::string> response_batches;
+    std::map<std::string, MultilineBatch> multiline_batches;
     std::map<std::string, BufferMessage> pending_join_messages;
     bool cap_ended = false;
     bool desired_connected = false;
@@ -157,6 +173,10 @@ struct Server {
     std::vector<std::string> message_reference_types = {"msgid", "timestamp"};
     std::string history_since;
     std::string history_targets_lower;
+    size_t multiline_max_bytes = 0;
+    size_t multiline_max_lines = 0;
+    unsigned long next_multiline_batch = 0;
+    InputHistory input_history;
 };
 
 class BufferTreeData : public wxTreeItemData {
@@ -216,6 +236,7 @@ public:
         this->health_timer_.Bind(wxEVT_TIMER, &MainFrame::OnHealthTimer, this);
         this->health_timer_.Start(1000);
         this->LoadServers();
+        this->ApplyInputPreferences();
         this->ShowWelcome();
 
         this->CallAfter([this]() {
@@ -264,6 +285,11 @@ private:
     wxTimer tls_poll_timer_;
     wxTimer health_timer_;
     std::vector<std::unique_ptr<Server>> servers_;
+    InputHistory input_history_;
+    std::vector<std::string> completion_candidates_;
+    size_t completion_index_ = 0;
+    long completion_start_ = -1;
+    long completion_end_ = -1;
 
     void CreateMenus() {
         auto *menu_bar = new wxMenuBar;
@@ -329,9 +355,14 @@ private:
         this->chat_output_->Bind(wxEVT_MOUSEWHEEL, &MainFrame::OnChatMouseWheel, this);
         this->chat_output_->Bind(wxEVT_SCROLLWIN_THUMBRELEASE, &MainFrame::OnChatScroll, this);
         chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 4);
-        this->input_ = new wxTextCtrl(panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
+        this->input_ = new wxTextCtrl(
+                panel,
+                wxID_ANY,
+                wxEmptyString,
+                wxDefaultPosition,
+                wxSize(-1, 70),
+                wxTE_MULTILINE | wxTE_PROCESS_ENTER);
         this->input_->SetHint("Type a message, /join #channel, or /query nickname");
-        this->input_->Bind(wxEVT_TEXT_ENTER, &MainFrame::OnInput, this);
         this->input_->Bind(wxEVT_KEY_DOWN, &MainFrame::OnInputKeyDown, this);
         chat_sizer->Add(this->input_, 0, wxEXPAND);
         window_sizer->Add(chat_sizer, 1, wxEXPAND | wxTOP | wxBOTTOM, 4);
@@ -594,6 +625,12 @@ private:
             }
         }
         this->DisplaySelection();
+    }
+
+    void ApplyInputPreferences() {
+        auto options = this->config_->ReadBool("/spell_check", true) ?
+                wxTextProofOptions::Default() : wxTextProofOptions::Disable();
+        this->input_->EnableProofCheck(options);
     }
 
     wxString RenderMessages(const std::vector<BufferMessage> &messages) const {
@@ -1077,6 +1114,7 @@ private:
         server.state = ConnectionState::Connecting;
         server.received.clear();
         server.offered_capabilities.clear();
+        server.offered_capability_values.clear();
         server.enabled_capabilities.clear();
         server.history_batches.clear();
         server.history_targets_batches.clear();
@@ -1091,6 +1129,9 @@ private:
         server.channel_modes_c = "l";
         server.history_limit = 100;
         server.message_reference_types = {"msgid", "timestamp"};
+        server.multiline_max_bytes = 0;
+        server.multiline_max_lines = 0;
+        server.multiline_batches.clear();
         for (auto &entry : server.buffers) {
             entry.second.history_loading = false;
             entry.second.history_request_prepend = false;
@@ -1184,6 +1225,131 @@ private:
         this->Send(server, "@label=" + label + " " + line);
     }
 
+    void AppendLocalMessage(
+            Server &server,
+            const std::string &target,
+            const std::string &text,
+            bool action) {
+        if (server.enabled_capabilities.count("echo-message") != 0) {
+            return;
+        }
+        BufferMessage message;
+        message.timestamp = CurrentTimestamp();
+        message.sender = server.config.nickname;
+        message.target = target;
+        message.type = action ? MessageType::Action : MessageType::Chat;
+        message.text = StripIrcFormatting(text);
+        this->Append(server, std::move(message));
+    }
+
+    void SendSingleMessage(
+            Server &server,
+            const std::string &target,
+            const std::string &text,
+            bool action) {
+        auto payload = action ? "\x01" "ACTION " + text + "\x01" : text;
+        this->SendLabeled(server, "PRIVMSG " + target + " :" + payload);
+        this->AppendLocalMessage(server, target, text, action);
+    }
+
+    bool SendMultilineMessage(
+            Server &server,
+            const std::string &target,
+            const std::string &text,
+            bool action) {
+        auto payload = action ? "\x01" "ACTION " + text + "\x01" : text;
+        if (payload.size() > server.multiline_max_bytes) {
+            this->Append(server, target, "Message exceeds the server's multiline byte limit.");
+            return false;
+        }
+
+        std::vector<std::pair<std::string, bool>> components;
+        size_t line_start = 0;
+        while (line_start <= payload.size()) {
+            auto line_end = payload.find('\n', line_start);
+            auto line = payload.substr(
+                    line_start,
+                    line_end == std::string::npos ? line_end : line_end - line_start);
+            if (line.empty()) {
+                components.push_back({"", false});
+            } else {
+                size_t chunk_start = 0;
+                while (chunk_start < line.size()) {
+                    size_t chunk_end = std::min(chunk_start + 350, line.size());
+                    while (chunk_end < line.size() && chunk_end > chunk_start &&
+                            (static_cast<unsigned char>(line[chunk_end]) & 0xc0) == 0x80) {
+                        --chunk_end;
+                    }
+                    components.push_back({line.substr(chunk_start, chunk_end - chunk_start), chunk_start != 0});
+                    chunk_start = chunk_end;
+                }
+            }
+            if (line_end == std::string::npos) {
+                break;
+            }
+            line_start = line_end + 1;
+        }
+        bool has_text = std::any_of(components.begin(), components.end(), [](const auto &component) {
+            return !component.first.empty();
+        });
+        if (!has_text) {
+            this->Append(server, target, "Cannot send a blank message.");
+            return false;
+        }
+        if (server.multiline_max_lines != 0 && components.size() > server.multiline_max_lines) {
+            this->Append(server, target, "Message exceeds the server's multiline line limit.");
+            return false;
+        }
+
+        auto batch = "multiline-" + std::to_string(++server.next_multiline_batch);
+        this->SendLabeled(server, "BATCH +" + batch + " draft/multiline " + target);
+        for (auto &component : components) {
+            auto tags = "@batch=" + batch;
+            if (component.second) {
+                tags += ";draft/multiline-concat";
+            }
+            this->Send(server, tags + " PRIVMSG " + target + " :" + component.first);
+        }
+        this->Send(server, "BATCH -" + batch);
+        this->AppendLocalMessage(server, target, text, action);
+        return true;
+    }
+
+    bool SendComposedMessage(
+            Server &server,
+            const std::string &target,
+            std::string text,
+            bool action) {
+        text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+        if (text.find('\n') == std::string::npos) {
+            this->SendSingleMessage(server, target, text, action);
+            return true;
+        }
+        if (server.enabled_capabilities.count("draft/multiline") != 0) {
+            return this->SendMultilineMessage(server, target, text, action);
+        }
+
+        size_t line_count = std::count(text.begin(), text.end(), '\n') + 1;
+        wxMessageDialog dialog(
+                this,
+                "This server does not support multiline messages. Send " + std::to_string(line_count) +
+                        " separate messages?",
+                "Send Pasted Text",
+                wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+        if (dialog.ShowModal() != wxID_YES) {
+            return false;
+        }
+
+        std::istringstream lines(text);
+        std::string line;
+        while (std::getline(lines, line)) {
+            if (!line.empty()) {
+                this->SendSingleMessage(server, target, line, action);
+            }
+        }
+        return true;
+    }
+
     void EndCapabilityNegotiation(Server &server) {
         this->Send(server, "CAP END");
         server.cap_ended = true;
@@ -1226,6 +1392,28 @@ private:
         if (server.offered_capabilities.count("standard-replies") != 0) {
             requested.push_back("standard-replies");
         }
+        if (server.offered_capabilities.count("draft/multiline") != 0 &&
+                server.offered_capabilities.count("batch") != 0) {
+            auto value = server.offered_capability_values["draft/multiline"];
+            std::istringstream tokens(value);
+            std::string token;
+            while (std::getline(tokens, token, ',')) {
+                auto equals = token.find('=');
+                auto name = token.substr(0, equals);
+                unsigned long limit;
+                if (equals != std::string::npos &&
+                        wxString::FromUTF8(token.substr(equals + 1)).ToULong(&limit)) {
+                    if (name == "max-bytes") {
+                        server.multiline_max_bytes = limit;
+                    } else if (name == "max-lines") {
+                        server.multiline_max_lines = limit;
+                    }
+                }
+            }
+            if (server.multiline_max_bytes != 0) {
+                requested.push_back("draft/multiline");
+            }
+        }
         if (!server.config.account.empty()) {
             if (server.offered_capabilities.count("sasl") == 0) {
                 this->Disconnect(server, "Server does not support SASL authentication.");
@@ -1261,7 +1449,10 @@ private:
             std::string capability;
             while (capabilities >> capability) {
                 auto value = capability.find('=');
-                server.offered_capabilities.insert(capability.substr(0, value));
+                auto name = capability.substr(0, value);
+                server.offered_capabilities.insert(name);
+                server.offered_capability_values[name] =
+                        value == std::string::npos ? "" : capability.substr(value + 1);
             }
             if (!continued) {
                 this->FinishCapabilityList(server);
@@ -1273,7 +1464,7 @@ private:
             std::istringstream capabilities(message.params.back());
             std::string capability;
             while (capabilities >> capability) {
-                server.enabled_capabilities.insert(capability);
+                server.enabled_capabilities.insert(capability.substr(0, capability.find('=')));
             }
             if (server.enabled_capabilities.count("sasl") != 0 && !server.config.account.empty()) {
                 server.sasl_in_progress = true;
@@ -1676,6 +1867,9 @@ private:
 
         if (message.command == "BATCH" && !message.params.empty()) {
             auto reference = message.params[0];
+            if (reference.empty()) {
+                return;
+            }
             if (reference[0] == '+' && message.params.size() >= 3 && message.params[1] == "chathistory") {
                 auto &buffer = this->EnsureBuffer(
                         server,
@@ -1694,6 +1888,12 @@ private:
                 HistoryTargetsBatch batch;
                 batch.end = message.tags.count("draft/chathistory-end") != 0;
                 server.history_targets_batches[reference.substr(1)] = std::move(batch);
+            } else if (reference[0] == '+' && message.params.size() >= 3 &&
+                    message.params[1] == "draft/multiline") {
+                MultilineBatch batch;
+                batch.message = message;
+                batch.target = message.params[2];
+                server.multiline_batches[reference.substr(1)] = std::move(batch);
             } else if (reference[0] == '+' && message.params.size() >= 2 &&
                     message.params[1] == "labeled-response") {
                 auto label = message.tags.find("label");
@@ -1728,9 +1928,34 @@ private:
                         server.history_targets_lower.clear();
                     }
                 }
+                auto multiline = server.multiline_batches.find(reference.substr(1));
+                if (multiline != server.multiline_batches.end()) {
+                    auto combined = std::move(multiline->second);
+                    server.multiline_batches.erase(multiline);
+                    if (combined.has_line) {
+                        combined.message.params = {combined.target, combined.text};
+                        this->HandleMessage(server, combined.message);
+                    }
+                }
                 server.response_batches.erase(reference.substr(1));
             }
             return;
+        }
+
+        if ((message.command == "PRIVMSG" || message.command == "NOTICE") && message.params.size() >= 2) {
+            auto batch_tag = message.tags.find("batch");
+            if (batch_tag != message.tags.end()) {
+                auto batch = server.multiline_batches.find(batch_tag->second);
+                if (batch != server.multiline_batches.end()) {
+                    if (batch->second.has_line && message.tags.count("draft/multiline-concat") == 0) {
+                        batch->second.text += "\n";
+                    }
+                    batch->second.text += message.params[1];
+                    batch->second.has_line = true;
+                    batch->second.message.command = message.command;
+                    return;
+                }
+            }
         }
 
         if (message.command == "CHATHISTORY" && message.params.size() >= 3 &&
@@ -2044,9 +2269,15 @@ private:
                     this->SaveServers();
                 }
             }
+            auto type = MessageType::Chat;
+            auto text = message.params[1];
+            if (text.size() >= 9 && text.compare(0, 8, "\x01" "ACTION ") == 0 && text.back() == '\x01') {
+                type = MessageType::Action;
+                text = text.substr(8, text.size() - 9);
+            }
             this->Append(
                     server,
-                    this->MessageFromIrc(server, target, MessageType::Chat, message, message.params[1]));
+                    this->MessageFromIrc(server, target, type, message, text));
             return;
         }
 
@@ -2163,7 +2394,7 @@ private:
         }
     }
 
-    void HandleCommand(const std::string &input) {
+    bool HandleCommand(const std::string &input) {
         auto space = input.find(' ');
         auto command = Lowercase(input.substr(1, space == std::string::npos ? space : space - 1));
         auto argument = space == std::string::npos ? "" : input.substr(space + 1);
@@ -2171,7 +2402,7 @@ private:
         if (command == "connect") {
             if (argument.empty()) {
                 this->chat_output_->AppendText("Usage: /connect host[:port]\n");
-                return;
+                return true;
             }
 
             ServerConfig config;
@@ -2183,7 +2414,7 @@ private:
                 long port;
                 if (!wxString::FromUTF8(argument.substr(colon + 1)).ToLong(&port) || port < 1 || port > 65535) {
                     this->chat_output_->AppendText("Usage: /connect host[:port]\n");
-                    return;
+                    return true;
                 }
                 config.host = argument.substr(0, colon);
                 config.port = port;
@@ -2191,27 +2422,39 @@ private:
             auto server = this->AddServer(config, false);
             this->tree_->SelectItem(server->tree_item);
             this->Connect(*server);
-            return;
+            return true;
         }
         if (command == "help") {
             this->ShowCommands();
-            return;
+            return true;
         }
 
         auto server = this->SelectedServer();
         if (server == nullptr) {
             this->chat_output_->AppendText("Select a server first.\n");
-            return;
+            return true;
         }
         if (command == "join") {
             this->Join(*server, argument);
         } else if (command == "query") {
             this->Query(*server, argument);
+        } else if (command == "me") {
+            auto selected = this->SelectedItem();
+            if (selected == nullptr || selected->target.empty()) {
+                this->Append(*server, "", "Select a channel or conversation before using /me.");
+            } else if (argument.empty()) {
+                this->Append(*server, selected->target, "Usage: /me action");
+            } else if (server->state != ConnectionState::Connected) {
+                this->Append(*server, selected->target, "Not connected.");
+            } else {
+                return this->SendComposedMessage(*server, selected->target, argument, true);
+            }
         } else if (command == "disconnect") {
             this->Disconnect(*server, "Disconnected.");
         } else {
             this->Append(*server, "", "Unknown command: /" + wxString::FromUTF8(command));
         }
+        return true;
     }
 
     void ApplyIcon() {
@@ -2402,43 +2645,170 @@ private:
         });
     }
 
+    InputHistory &SelectedInputHistory() {
+        auto selected = this->SelectedItem();
+        if (selected == nullptr) {
+            return this->input_history_;
+        }
+        if (selected->target.empty()) {
+            return selected->server->input_history;
+        }
+        auto buffer = this->FindBuffer(*selected->server, selected->target);
+        return buffer == nullptr ? this->input_history_ : buffer->input_history;
+    }
+
+    void RecordInput(InputHistory &history, const std::string &text) {
+        if (history.entries.empty() || history.entries.back() != text) {
+            history.entries.push_back(text);
+        }
+        history.position = history.entries.size();
+        history.draft.clear();
+    }
+
+    void NavigateInputHistory(bool older) {
+        auto &history = this->SelectedInputHistory();
+        if (history.entries.empty()) {
+            return;
+        }
+        if (older) {
+            if (history.position == history.entries.size()) {
+                history.draft = this->input_->GetValue().ToStdString(wxMBConvUTF8());
+            }
+            if (history.position > 0) {
+                --history.position;
+            }
+        } else if (history.position < history.entries.size()) {
+            ++history.position;
+        }
+
+        if (history.position == history.entries.size()) {
+            this->input_->ChangeValue(wxString::FromUTF8(history.draft));
+        } else {
+            this->input_->ChangeValue(wxString::FromUTF8(history.entries[history.position]));
+        }
+        this->input_->SetInsertionPointEnd();
+    }
+
+    void CompleteInput() {
+        auto value = this->input_->GetValue();
+        if (!this->completion_candidates_.empty() && this->completion_start_ >= 0 &&
+                value.Mid(this->completion_start_, this->completion_end_ - this->completion_start_) ==
+                        wxString::FromUTF8(this->completion_candidates_[this->completion_index_])) {
+            this->completion_index_ = (this->completion_index_ + 1) % this->completion_candidates_.size();
+        } else {
+            this->completion_candidates_.clear();
+            this->completion_index_ = 0;
+            this->completion_end_ = this->input_->GetInsertionPoint();
+            this->completion_start_ = this->completion_end_;
+            while (this->completion_start_ > 0 &&
+                    !wxIsspace(value[this->completion_start_ - 1])) {
+                --this->completion_start_;
+            }
+            auto seed = value.Mid(
+                    this->completion_start_,
+                    this->completion_end_ - this->completion_start_).ToStdString(wxMBConvUTF8());
+            auto server = this->SelectedServer();
+            if (seed.empty()) {
+                this->completion_start_ = -1;
+                return;
+            }
+            if (seed[0] == '/') {
+                for (auto command : {"/connect", "/disconnect", "/help", "/join", "/me", "/query"}) {
+                    if (IrcCasefold(command, "ascii").find(IrcCasefold(seed, "ascii")) == 0) {
+                        this->completion_candidates_.push_back(command);
+                    }
+                }
+            } else if (server != nullptr && this->IsChannel(*server, seed)) {
+                for (auto &entry : server->buffers) {
+                    if (entry.second.kind == BufferKind::Channel &&
+                            IrcCasefold(entry.first, server->case_mapping).find(
+                                    IrcCasefold(seed, server->case_mapping)) == 0) {
+                        this->completion_candidates_.push_back(entry.first);
+                    }
+                }
+            } else if (server != nullptr) {
+                auto selected = this->SelectedItem();
+                auto buffer = selected == nullptr ? nullptr : this->FindBuffer(*server, selected->target);
+                if (buffer != nullptr) {
+                    for (auto &person : buffer->people) {
+                        if (IrcCasefold(person.nick, server->case_mapping).find(
+                                IrcCasefold(seed, server->case_mapping)) == 0) {
+                            this->completion_candidates_.push_back(person.nick);
+                        }
+                    }
+                }
+            }
+            std::sort(this->completion_candidates_.begin(), this->completion_candidates_.end());
+            this->completion_candidates_.erase(
+                    std::unique(this->completion_candidates_.begin(), this->completion_candidates_.end()),
+                    this->completion_candidates_.end());
+            if (this->completion_candidates_.empty()) {
+                this->completion_start_ = -1;
+                return;
+            }
+        }
+
+        auto replacement = wxString::FromUTF8(this->completion_candidates_[this->completion_index_]);
+        this->input_->Replace(this->completion_start_, this->completion_end_, replacement);
+        this->completion_end_ = this->completion_start_ + replacement.size();
+        this->input_->SetInsertionPoint(this->completion_end_);
+    }
+
     void OnInput(wxCommandEvent &event) {
         auto input = this->input_->GetValue().ToStdString(wxMBConvUTF8());
-        this->input_->Clear();
         if (input.empty()) {
             return;
         }
+        auto *history = &this->SelectedInputHistory();
         if (input[0] == '/') {
-            this->HandleCommand(input);
-            return;
+            if (input.find('\n') != std::string::npos || input.find('\r') != std::string::npos) {
+                this->chat_output_->AppendText("Commands cannot contain line breaks.\n");
+                return;
+            }
+            if (!this->HandleCommand(input)) {
+                return;
+            }
+        } else {
+            auto selected = this->SelectedItem();
+            if (selected == nullptr || selected->target.empty()) {
+                this->chat_output_->AppendText("Select a channel or conversation before sending a message.\n");
+                return;
+            }
+            if (selected->server->state != ConnectionState::Connected) {
+                this->Append(*selected->server, selected->target, "Not connected.");
+                return;
+            }
+            if (!this->SendComposedMessage(*selected->server, selected->target, input, false)) {
+                return;
+            }
         }
-
-        auto selected = this->SelectedItem();
-        if (selected == nullptr || selected->target.empty()) {
-            this->chat_output_->AppendText("Select a channel or conversation before sending a message.\n");
-            return;
-        }
-        if (selected->server->state != ConnectionState::Connected) {
-            this->Append(*selected->server, selected->target, "Not connected.");
-            return;
-        }
-        this->SendLabeled(*selected->server, "PRIVMSG " + selected->target + " :" + input);
-        if (selected->server->enabled_capabilities.count("echo-message") != 0) {
-            return;
-        }
-        BufferMessage message;
-        message.timestamp = CurrentTimestamp();
-        message.sender = selected->server->config.nickname;
-        message.target = selected->target;
-        message.type = MessageType::Chat;
-        message.text = StripIrcFormatting(input);
-        this->Append(*selected->server, std::move(message));
+        this->RecordInput(*history, input);
+        this->input_->Clear();
+        this->completion_candidates_.clear();
+        this->completion_start_ = -1;
     }
 
     void OnInputKeyDown(wxKeyEvent &event) {
-        if (event.GetKeyCode() == WXK_UP) {
+        auto key = event.GetKeyCode();
+        if ((key == WXK_RETURN || key == WXK_NUMPAD_ENTER) && !event.ShiftDown()) {
+            wxCommandEvent submit;
+            this->OnInput(submit);
             return;
         }
+        if (key == WXK_UP) {
+            this->NavigateInputHistory(true);
+            return;
+        }
+        if (key == WXK_DOWN) {
+            this->NavigateInputHistory(false);
+            return;
+        }
+        if (key == WXK_TAB) {
+            this->CompleteInput();
+            return;
+        }
+        this->completion_candidates_.clear();
+        this->completion_start_ = -1;
         event.Skip();
     }
 
@@ -2524,6 +2894,7 @@ private:
         auto *editor = new wxPreferencesEditor;
         editor->AddPage(new SettingsPage(this->config_, [this]() {
             this->ApplyMessagePreferences();
+            this->ApplyInputPreferences();
         }));
         editor->Show(this);
     }
@@ -2562,6 +2933,7 @@ private:
                 "/connect host[:port]  Connect to an unsaved server\n"
                 "/join #channel       Join a channel on the selected server\n"
                 "/query nickname      Open a direct message on the selected server\n"
+                "/me action           Send an action to the selected conversation\n"
                 "/disconnect          Disconnect the selected server\n"
                 "/help                Show this dialog",
                 "IRC Commands",

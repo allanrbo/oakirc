@@ -69,6 +69,23 @@ bool TestFormattingRemoval() {
     return Check(plain == "Bold and colored text, preserved UTF-8: \xc3\xa6", "formatting was not removed");
 }
 
+bool TestMultilineFormattingRemoval() {
+    //
+    // Arrange
+    //
+    std::string text = "first line\n\x02" "second line";
+
+    //
+    // Act
+    //
+    auto plain = StripIrcFormatting(text);
+
+    //
+    // Assert
+    //
+    return Check(plain == "first line\nsecond line", "multiline text was not preserved");
+}
+
 bool TestStructuredMessageFormatting() {
     //
     // Arrange
@@ -127,7 +144,7 @@ bool TestCaseMapping() {
 }  // namespace
 
 int main() {
-    if (!TestPrivmsg() || !TestMessageTags() || !TestFormattingRemoval() ||
+    if (!TestPrivmsg() || !TestMessageTags() || !TestFormattingRemoval() || !TestMultilineFormattingRemoval() ||
             !TestStructuredMessageFormatting() || !TestCaseMapping()) {
         return 1;
     }

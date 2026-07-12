@@ -10,8 +10,6 @@ Implement "### 5. Protocol tests" from ROADMAP.md
 Implement "### 7. Desktop notifications" from ROADMAP.md
   I believe wxwidgets has some built-ins for this
 
-Implement "### 8. Input ergonomics" from ROADMAP.md
-
 Implement "### 9. Essential commands" from ROADMAP.md
 
 Implement "### 10. Better message rendering" from ROADMAP.md
@@ -41,6 +39,8 @@ Implement "### 22. Ignore and filtering rules" from ROADMAP.md
 
 DONE
 ====
+Implement "### 8. Input ergonomics" from ROADMAP.md
+
 Implement "### 6. Unread and activity state" from ROADMAP.md
 
 Implement "### 2. Proper history pagination" from ROADMAP.md
