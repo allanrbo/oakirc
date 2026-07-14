@@ -160,6 +160,13 @@ if(BUILD_TESTING)
                         $<TARGET_FILE:ircclient>
             )
             set_tests_properties(scrollback_window_integration_test PROPERTIES TIMEOUT 30)
+            add_test(
+                NAME direct_message_integration_test
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/direct_message_integration_test.py
+                        $<TARGET_FILE:ircclient>
+            )
+            set_tests_properties(direct_message_integration_test PROPERTIES TIMEOUT 20)
         endif()
     endif()
 endif()

@@ -44,6 +44,7 @@ struct BufferMessage {
     std::string reply_to;
     std::map<std::string, std::set<std::string>> reactions;
     bool historical = false;
+    bool pending_echo = false;
 };
 
 struct IrcTextSpan {

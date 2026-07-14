@@ -1,8 +1,6 @@
 TODO
 ====
 
-It seems that history doesn't work for direct messages / user to user msgs. It seems to be described in the https://ircv3.net/specs/extensions/chathistory doc though. Did we forget to implement it, or does Ergo just not support it? When I try to send a message to an offline user, it seems that nothing at all happens on the sender side. The sent line doesnt even show up in the buffer.
-
 multiline messages should be indented so the subsequent lines still start at the same column as the first lines in that message, ie after the username
 
 I dont like how the date transition lines are centered in the chat output buffer. Make them left align like everything else.
@@ -13,10 +11,13 @@ For self signed certs i get `[00:47] TLS handshake failed: error:0A000086:SSL ro
 
 We probably need a more gui driven way of joining channels, besides just the /join command. What do you suggest? Should we actually have a join channel dialog, which then could also have the ability to press a button to fetch a channel list if the server supports it?
 
+protocol trace colors are too hard too read. They should be higher contrast compared to the background
 
 DONE
 ====
 I think the IRC protocol is charming :-) Can we honor it by having a protocol trace window that can be opened from somewhere. Maybe the help menu, or server menu, or as a right click item from the server? What makes the most sense do you think? I guess if its from the help menu there would need to be a dialog first to choose which server. And then it should open a protocol trace history window, kind of like wireshark, where we see the plaintext protocol, colored different for server and client messages. Hex codes in python escape syntax for bytes that are non ascii. Each line timestamped with milisecond precision too. This will also help debugging some of the next features we will implement. It should be possible to open this trace later and see up to say the 500 last protocol messages. So we need to hook in somewhere low level in the protocol parser to trace the last 500 msgs, probably in a round robin buffer or something.
+
+It seems that history doesn't work for direct messages / user to user msgs. It seems to be described in the https://ircv3.net/specs/extensions/chathistory doc though. Did we forget to implement it, or does Ergo just not support it? When I try to send a message to an offline user, it seems that nothing at all happens on the sender side. The sent line doesnt even show up in the buffer.
 
 Implement "### 22. Ignore and filtering rules" from ROADMAP.md
 

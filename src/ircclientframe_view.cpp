@@ -546,6 +546,26 @@ bool IrcClientFrame::HasMessage(const Server &server, const BufferMessage &candi
 }
 
 void IrcClientFrame::Append(Server &server, BufferMessage message) {
+    // Replace an immediate local echo with the server-confirmed copy and metadata.
+    if (IrcEquals(message.sender, server.config.nickname, server.case_mapping)) {
+        auto buffer = this->FindBuffer(server, message.target);
+        if (buffer != nullptr) {
+            auto pending = std::find_if(buffer->messages.begin(), buffer->messages.end(), [&](const auto &candidate) {
+                return candidate.pending_echo && candidate.type == message.type &&
+                        candidate.text == message.text;
+            });
+            if (pending != buffer->messages.end()) {
+                *pending = std::move(message);
+                auto selected = this->SelectedItem();
+                if (selected != nullptr && selected->server == &server &&
+                        IrcEquals(selected->target, pending->target, server.case_mapping)) {
+                    this->DisplaySelection();
+                }
+                return;
+            }
+        }
+    }
+
     // Record catch-up boundaries before filtering historical messages.
     if (message.historical) {
         auto batch = server.history_batches.find(message.batch);

@@ -309,15 +309,14 @@ void IrcClientFrame::AppendLocalMessage(
             const std::string &target,
             const std::string &text,
             bool action) {
-    if (server.enabled_capabilities.count("echo-message") != 0) {
-        return;
-    }
+    // Display sent text immediately even when the server cannot deliver or echo it.
     BufferMessage message;
     message.timestamp = CurrentTimestamp();
     message.sender = server.config.nickname;
     message.target = target;
     message.type = action ? MessageType::Action : MessageType::Chat;
     message.text = text;
+    message.pending_echo = server.enabled_capabilities.count("echo-message") != 0;
     this->Append(server, std::move(message));
 }
 
