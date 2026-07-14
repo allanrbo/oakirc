@@ -174,9 +174,9 @@ count=0
     assert "new message two" in transcript
     assert "new message three" in transcript
     if truncated:
-        assert "Some messages may be missing" in transcript
+        assert "messages may be missing" in transcript
     else:
-        assert "Some messages may be missing" not in transcript
+        assert "messages may be missing" not in transcript
 
 
 def main():
