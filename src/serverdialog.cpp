@@ -21,10 +21,10 @@ ServerDialog::ServerDialog(wxWindow *parent, const ServerConfig &server, bool ed
 
     // Collect the connection and authentication details.
     fields->Add(new wxStaticText(this, wxID_ANY, "Name"), 0, wxALIGN_CENTER_VERTICAL);
-    this->name_ = new wxTextCtrl(this, wxID_ANY, editing ? wxString::FromUTF8(server.name) : "Local Ergo");
+    this->name_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(server.name));
     fields->Add(this->name_, 1, wxEXPAND);
     fields->Add(new wxStaticText(this, wxID_ANY, "Host(s)"), 0, wxALIGN_CENTER_VERTICAL);
-    this->host_ = new wxTextCtrl(this, wxID_ANY, editing ? wxString::FromUTF8(server.host) : "127.0.0.1");
+    this->host_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(server.host));
     fields->Add(this->host_, 1, wxEXPAND);
     fields->Add(new wxStaticText(this, wxID_ANY, "Port"), 0, wxALIGN_CENTER_VERTICAL);
     this->port_ = new wxTextCtrl(this, wxID_ANY, std::to_string(server.port));
