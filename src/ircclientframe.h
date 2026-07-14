@@ -139,6 +139,8 @@ private:
     // Send IRC output and compose single or multiline messages.
     void Send(Server &server, const std::string &line);
     void SendLabeled(Server &server, const std::string &line);
+    void TraceProtocol(Server &server, bool incoming, const std::string &line);
+    void AppendProtocolTraceLine(wxTextCtrl &output, const ProtocolTraceEntry &entry);
     void AppendLocalMessage(
             Server &server,
             const std::string &target,
@@ -216,6 +218,7 @@ private:
     void OnDisconnectServer(wxCommandEvent &event);
     void OnDeleteServer(wxCommandEvent &event);
     void OnShowCertificate(wxCommandEvent &event);
+    void ShowProtocolTrace(Server &server);
     void CloseBuffer(Server &server, const std::string &target);
     void MoveBuffer(Server &server, const std::string &target, int direction);
     void OnPeopleMenu(wxContextMenuEvent &event);

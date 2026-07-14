@@ -119,6 +119,54 @@ void IrcClientFrame::OnShowCertificate(wxCommandEvent &event) {
             this);
 }
 
+void IrcClientFrame::AppendProtocolTraceLine(wxTextCtrl &output, const ProtocolTraceEntry &entry) {
+    // Use stable direction labels and distinct colors for each side of the connection.
+    wxTextAttr style;
+    style.SetFontFamily(wxFONTFAMILY_TELETYPE);
+    style.SetTextColour(entry.incoming ? wxColour(0, 90, 160) : wxColour(30, 125, 45));
+    output.SetDefaultStyle(style);
+    output.AppendText(wxString::FromUTF8(
+            "[" + entry.timestamp + "] " + (entry.incoming ? "S -> C  " : "C -> S  ") +
+            entry.line + "\n"));
+}
+
+void IrcClientFrame::ShowProtocolTrace(Server &server) {
+    // Reuse the server's existing modeless trace window when it is already open.
+    if (server.protocol_trace_window) {
+        server.protocol_trace_window->Raise();
+        server.protocol_trace_window->SetFocus();
+        return;
+    }
+
+    // Build a resizable, monospaced transcript window for this server.
+    auto *window = new wxFrame(
+            this,
+            wxID_ANY,
+            wxString::FromUTF8(server.config.name) + " - Protocol Trace",
+            wxDefaultPosition,
+            wxSize(900, 500));
+    auto *output = new wxTextCtrl(
+            window,
+            wxID_ANY,
+            "",
+            wxDefaultPosition,
+            wxDefaultSize,
+            wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
+    output->SetFont(wxFontInfo().Family(wxFONTFAMILY_TELETYPE));
+    auto *sizer = new wxBoxSizer(wxVERTICAL);
+    sizer->Add(output, 1, wxEXPAND);
+    window->SetSizer(sizer);
+
+    // Populate retained history and continue appending while the window remains open.
+    server.protocol_trace_window = window;
+    server.protocol_trace_output = output;
+    for (auto &entry : server.protocol_trace) {
+        this->AppendProtocolTraceLine(*output, entry);
+    }
+    output->SetInsertionPointEnd();
+    window->Show();
+}
+
 void IrcClientFrame::CloseBuffer(Server &server, const std::string &target) {
     // Part an active channel before removing its local state.
     auto buffer = this->FindBuffer(server, target);
@@ -279,10 +327,15 @@ void IrcClientFrame::OnTreeMenu(wxTreeEvent &event) {
     menu.Append(ID_ConnectServer, "Connect");
     menu.Append(ID_DisconnectServer, "Disconnect");
     menu.AppendSeparator();
+    auto trace_id = menu.Append(wxID_ANY, "Protocol Trace...")->GetId();
+    menu.AppendSeparator();
     menu.Append(ID_DeleteServer, "Delete Server...");
     menu.Enable(ID_EditServer, server->saved);
     menu.Enable(ID_ConnectServer, server->state == ConnectionState::Disconnected);
     menu.Enable(ID_DisconnectServer, server->state != ConnectionState::Disconnected);
+    menu.Bind(wxEVT_MENU, [this, server](wxCommandEvent &event) {
+        this->ShowProtocolTrace(*server);
+    }, trace_id);
     this->PopupMenu(&menu);
 }
 

@@ -4,8 +4,10 @@
 #include <wx/secretstore.h>
 #include <wx/timer.h>
 #include <wx/treectrl.h>
+#include <wx/weakref.h>
 
 #include <chrono>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -138,6 +140,12 @@ struct MultilineBatch {
     bool has_line = false;
 };
 
+struct ProtocolTraceEntry {
+    std::string timestamp;
+    std::string line;
+    bool incoming = false;
+};
+
 struct Server {
     // Own the configured identity and active transport.
     ServerConfig config;
@@ -159,6 +167,11 @@ struct Server {
     std::vector<BufferMessage> messages;
     wxTreeItemId tree_item;
     std::map<std::string, Buffer> buffers;
+
+    // Retain recent raw IRC traffic for the protocol trace window.
+    std::deque<ProtocolTraceEntry> protocol_trace;
+    wxWeakRef<wxFrame> protocol_trace_window;
+    wxWeakRef<wxTextCtrl> protocol_trace_output;
 
     // Retain negotiated capabilities and active IRCv3 batches.
     std::set<std::string> offered_capabilities;

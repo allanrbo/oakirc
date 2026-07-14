@@ -258,7 +258,38 @@ void IrcClientFrame::Send(Server &server, const std::string &line) {
         this->Append(server, "", "Not connected.");
         return;
     }
+    this->TraceProtocol(server, false, line);
     server.transport->Send(line, server.transport_generation);
+}
+
+void IrcClientFrame::TraceProtocol(Server &server, bool incoming, const std::string &line) {
+    // Escape control and non-ASCII bytes using Python-style hexadecimal notation.
+    std::ostringstream escaped;
+    escaped << std::hex << std::setfill('0');
+    for (unsigned char byte : line) {
+        if (byte >= 0x20 && byte <= 0x7e) {
+            escaped << static_cast<char>(byte);
+        } else {
+            escaped << "\\x" << std::setw(2) << static_cast<int>(byte);
+        }
+    }
+
+    // Timestamp and retain the newest 500 protocol lines.
+    auto now = wxDateTime::UNow();
+    ProtocolTraceEntry entry;
+    entry.timestamp = (now.Format("%H:%M:%S.") +
+            wxString::Format("%03d", now.GetMillisecond())).ToStdString(wxMBConvUTF8());
+    entry.line = escaped.str();
+    entry.incoming = incoming;
+    server.protocol_trace.push_back(entry);
+    if (server.protocol_trace.size() > 500) {
+        server.protocol_trace.pop_front();
+    }
+
+    // Update an open trace window without requiring it to be reopened.
+    if (server.protocol_trace_output != nullptr) {
+        this->AppendProtocolTraceLine(*server.protocol_trace_output, entry);
+    }
 }
 
 void IrcClientFrame::SendLabeled(Server &server, const std::string &line) {
@@ -657,6 +688,7 @@ void IrcClientFrame::OnTransportEvent(wxThreadEvent &event) {
     if (result.type == IrcTransportEventType::Lines) {
         server.last_received = std::chrono::steady_clock::now();
         for (auto &line : result.lines) {
+            this->TraceProtocol(server, true, line);
             this->HandleMessage(server, IrcMessage::Parse(line));
         }
         return;
