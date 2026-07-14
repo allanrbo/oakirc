@@ -1,8 +1,6 @@
 TODO
 ====
 
-I dont like how the date transition lines are centered in the chat output buffer. Make them left align like everything else.
-
 The default server in the server add dialog should not be called "Local Ergo". Let the default server name field be blank, and host name field too. Probably fine with 6697 as default port and sys username as default nick tho.
 
 For self signed certs i get `[00:47] TLS handshake failed: error:0A000086:SSL routines::certificate verify failed` which makes sense. But would it be possible to provide any additional error details about why the cert verify failed?
@@ -18,6 +16,8 @@ I think the IRC protocol is charming :-) Can we honor it by having a protocol tr
 It seems that history doesn't work for direct messages / user to user msgs. It seems to be described in the https://ircv3.net/specs/extensions/chathistory doc though. Did we forget to implement it, or does Ergo just not support it? When I try to send a message to an offline user, it seems that nothing at all happens on the sender side. The sent line doesnt even show up in the buffer.
 
 multiline messages should be indented so the subsequent lines still start at the same column as the first lines in that message, ie after the username
+
+I dont like how the date transition lines are centered in the chat output buffer. Make them left align like everything else.
 
 Implement "### 22. Ignore and filtering rules" from ROADMAP.md
 

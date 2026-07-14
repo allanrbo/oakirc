@@ -294,11 +294,9 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
     if (valid_timestamp) {
         auto date = local_timestamp.FormatISODate().ToStdString(wxMBConvUTF8());
         if (date != this->rendered_date_) {
-            auto divider = muted;
-            divider.SetAlignment(wxTEXT_ALIGNMENT_CENTER);
             auto label = local_timestamp.Format("%A, %B ") +
                     wxString::Format("%d", local_timestamp.GetDay()) + local_timestamp.Format(", %Y");
-            this->AppendStyledText(label.ToStdString(wxMBConvUTF8()) + "\n", divider);
+            this->AppendStyledText(label.ToStdString(wxMBConvUTF8()) + "\n", muted);
             this->rendered_date_ = date;
         }
         this->AppendStyledText(
