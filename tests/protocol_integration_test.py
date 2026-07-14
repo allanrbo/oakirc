@@ -7,7 +7,7 @@ import threading
 import time
 
 
-def run_server(listener, wire):
+def run_server(listener, wire, history_requested, history_release):
     connection, address = listener.accept()
     registered = False
     pending = b""
@@ -44,6 +44,8 @@ def run_server(listener, wire):
                     connection.sendall(b":test 353 integration = #integration :integration alice bob\r\n")
                     connection.sendall(b":test 366 integration #integration :End\r\n")
                 elif "CHATHISTORY LATEST #integration" in line:
+                    history_requested.set()
+                    history_release.wait(5)
                     connection.sendall(b":test BATCH +history chathistory #integration\r\n")
                     connection.sendall(
                         b"@batch=history;time=2026-07-12T01:01:00.000Z;msgid=old "
@@ -89,7 +91,12 @@ def main():
     listener.listen(1)
     port = listener.getsockname()[1]
     wire = []
-    server = threading.Thread(target=run_server, args=(listener, wire))
+    history_requested = threading.Event()
+    history_release = threading.Event()
+    server = threading.Thread(
+        target=run_server,
+        args=(listener, wire, history_requested, history_release),
+    )
     server.start()
 
     config = tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False)
@@ -117,6 +124,8 @@ count=0
     config.close()
     screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     screenshot.close()
+    responsive_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    responsive_screenshot.close()
 
     #
     # Act
@@ -127,9 +136,23 @@ count=0
     client = subprocess.Popen([sys.argv[1], "--config", config.name], env=environment)
     try:
         window = wait_for_window("IRC Client - " + os.path.basename(config.name).removesuffix(".conf"))
-        time.sleep(2)
+        requested = history_requested.wait(10)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
         subprocess.run(["xdotool", "mousemove", "--window", window, "450", "575", "click", "1"], check=True)
+
+        # Exercise the event loop while the server deliberately withholds history.
+        started = time.monotonic()
+        subprocess.run(["xdotool", "type", "--clearmodifiers", "responsive probe"], check=True)
+        subprocess.run(["import", "-window", window, responsive_screenshot.name], check=True)
+        responsive_transcript = subprocess.run(
+            ["tesseract", responsive_screenshot.name, "stdout"], capture_output=True, text=True, check=True
+        ).stdout
+        responsive_elapsed = time.monotonic() - started
+
+        # Release history, clear the probe, and exercise normal outgoing IRC input.
+        history_release.set()
+        subprocess.run(["xdotool", "key", "ctrl+a", "BackSpace"], check=True)
+        time.sleep(1)
         subprocess.run(["xdotool", "type", "--clearmodifiers", "/me waves"], check=True)
         subprocess.run(["xdotool", "key", "Return"], check=True)
         deadline = time.monotonic() + 3
@@ -142,16 +165,21 @@ count=0
             ["tesseract", screenshot.name, "stdout"], capture_output=True, text=True, check=True
         ).stdout
     finally:
+        history_release.set()
         client.terminate()
         client.wait(timeout=5)
         listener.close()
         server.join(timeout=5)
         os.unlink(config.name)
         os.unlink(screenshot.name)
+        os.unlink(responsive_screenshot.name)
 
     #
     # Assert
     #
+    assert requested
+    assert "responsive probe" in responsive_transcript
+    assert responsive_elapsed < 2
     assert any(line.startswith("CAP REQ :") and "draft/chathistory" in line for line in wire)
     assert any("CHATHISTORY TARGETS" in line for line in wire)
     assert any("CHATHISTORY LATEST #integration" in line for line in wire)

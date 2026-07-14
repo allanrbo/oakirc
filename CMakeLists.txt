@@ -117,6 +117,8 @@ add_executable(ircclient
     src/ircclientframe_internal.h
     src/ircclientframe_protocol.cpp
     src/ircclientframe_view.cpp
+    src/irctransport.cpp
+    src/irctransport.h
     src/main.cpp
     src/serverdialog.cpp
     src/settingspage.cpp

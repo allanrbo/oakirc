@@ -31,7 +31,7 @@ private:
     wxTreeItemId tree_root_;
 
     // Retain connection timers, server state, and input state.
-    wxTimer tls_poll_timer_;
+    wxTimer transport_timer_;
     wxTimer health_timer_;
     std::vector<std::unique_ptr<Server>> servers_;
     InputHistory input_history_;
@@ -126,12 +126,8 @@ private:
     void MergeHistory(Server &server, HistoryBatch batch);
 
     // Establish and maintain TCP, TLS, and IRC registration.
-    void CleanupTls(Server &server);
     void ConnectionFailed(Server &server, const wxString &message);
-    bool VerifyTlsPeer(Server &server);
     void RegisterWithIrc(Server &server);
-    void ContinueTlsHandshake(Server &server);
-    void StartTls(Server &server);
     wxString PasswordKey(const ServerConfig &server) const;
     void SaveAuthenticationPassword(Server &server);
     void DeleteAuthenticationPassword(const ServerConfig &server);
@@ -142,7 +138,6 @@ private:
     void ScheduleReconnect(Server &server);
 
     // Queue IRC output and compose single or multiline messages.
-    void FlushTlsOutput(Server &server);
     void SendNow(Server &server, const std::string &line);
     void DrainOutgoing(Server &server);
     void Send(Server &server, const std::string &line);
@@ -174,9 +169,8 @@ private:
     bool ApplyStsPolicy(Server &server, const std::string &value);
     void FinishCapabilityList(Server &server);
     void HandleCapabilityMessage(Server &server, const IrcMessage &message);
-    void ReadSocket(Server &server);
-    void OnSocket(wxSocketEvent &event);
-    void OnTlsPoll(wxTimerEvent &event);
+    void OnTransportEvent(wxThreadEvent &event);
+    void OnTransportTimer(wxTimerEvent &event);
     void OnHealthTimer(wxTimerEvent &event);
 
     // Maintain people and dispatch incoming IRC command families.

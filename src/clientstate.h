@@ -2,11 +2,8 @@
 #define CLIENTSTATE_H
 
 #include <wx/secretstore.h>
-#include <wx/socket.h>
 #include <wx/timer.h>
 #include <wx/treectrl.h>
-
-#include <openssl/ssl.h>
 
 #include <chrono>
 #include <deque>
@@ -18,6 +15,7 @@
 #include <vector>
 
 #include "ircmessage.h"
+#include "irctransport.h"
 #include "serverdialog.h"
 
 enum class ConnectionState {
@@ -137,17 +135,15 @@ struct Server {
     ServerConfig config;
     bool saved = false;
     ConnectionState state = ConnectionState::Disconnected;
-    wxSocketClient *socket = nullptr;
-    SSL_CTX *ssl_context = nullptr;
-    SSL *ssl = nullptr;
-    bool tls_ready = false;
+    std::unique_ptr<IrcTransport> transport;
+    unsigned long transport_generation = 0;
+    bool transport_connected = false;
+    std::string certificate_details;
     wxSecretValue password;
     bool sasl_in_progress = false;
-    std::string received;
     std::string active_host;
 
     // Queue writes and enforce a small client-side flood limit.
-    std::string tls_outgoing;
     std::deque<std::string> outgoing;
     double send_tokens = 4;
     std::chrono::steady_clock::time_point send_tokens_at;

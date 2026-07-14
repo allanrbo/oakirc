@@ -5,17 +5,13 @@
 #include <wx/filename.h>
 #include <wx/preferences.h>
 #include <wx/secretstore.h>
-#include <wx/socket.h>
 #include <wx/spinctrl.h>
 #include <wx/splitter.h>
 #include <wx/timer.h>
 #include <wx/treectrl.h>
 #include <wx/wx.h>
 
-#include <openssl/err.h>
 #include <openssl/evp.h>
-#include <openssl/ssl.h>
-#include <openssl/x509v3.h>
 
 #include <algorithm>
 #include <cctype>
@@ -45,7 +41,7 @@
 #error "wxWidgets must be built with secret store support"
 #endif
 
-// IDs shared by menu and socket events across frame implementation files.
+// IDs shared by menus and worker events across frame implementation files.
 enum
 {
     ID_ShowLicenses = wxID_HIGHEST + 1,
@@ -59,7 +55,7 @@ enum
     ID_FindBuffer,
     ID_FindAllBuffers,
     ID_IgnoreRules,
-    ID_ServerSocket
+    ID_TransportEvent
 };
 
 class BufferTreeData : public wxTreeItemData {
@@ -101,16 +97,6 @@ inline bool IsNoisyHistServText(const std::string &text) {
 
 inline std::string CurrentTimestamp() {
     return (wxDateTime::Now().ToUTC().FormatISOCombined('T') + ".000Z").ToStdString(wxMBConvUTF8());
-}
-
-inline wxString OpenSslError(const wxString &message) {
-    unsigned long code = ERR_get_error();
-    if (code == 0) {
-        return message;
-    }
-    char detail[256];
-    ERR_error_string_n(code, detail, sizeof(detail));
-    return message + ": " + wxString::FromUTF8(detail);
 }
 
 #endif  // IRCCLIENTFRAME_INTERNAL_H

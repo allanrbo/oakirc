@@ -1,0 +1,499 @@
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#endif
+
+#include "irctransport.h"
+
+#include <wx/socket.h>
+#include <wx/thread.h>
+
+#include <openssl/err.h>
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cctype>
+#include <iomanip>
+#include <sstream>
+
+#include "ircmessage.h"
+
+namespace {
+std::string OpenSslError(const std::string &message) {
+    unsigned long code = ERR_get_error();
+    if (code == 0) {
+        return message;
+    }
+    char detail[256];
+    ERR_error_string_n(code, detail, sizeof(detail));
+    return message + ": " + detail;
+}
+
+std::string Lowercase(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
+        return std::tolower(c);
+    });
+    return value;
+}
+
+bool SetNonblocking(wxSOCKET_T socket) {
+#ifdef _WIN32
+    u_long enabled = 1;
+    return ioctlsocket(static_cast<SOCKET>(socket), FIONBIO, &enabled) == 0;
+#else
+    int enabled = 1;
+    return ioctl(socket, FIONBIO, &enabled) == 0;
+#endif
+}
+
+bool SocketWouldBlock() {
+#ifdef _WIN32
+    return WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+    return errno == EAGAIN || errno == EWOULDBLOCK;
+#endif
+}
+
+std::string CertificateDetails(X509 *certificate) {
+    // Format the certificate identity and validity period.
+    char subject[1024];
+    char issuer[1024];
+    X509_NAME_oneline(X509_get_subject_name(certificate), subject, sizeof(subject));
+    X509_NAME_oneline(X509_get_issuer_name(certificate), issuer, sizeof(issuer));
+    auto format_time = [](const ASN1_TIME *time) {
+        BIO *bio = BIO_new(BIO_s_mem());
+        ASN1_TIME_print(bio, time);
+        char *data;
+        auto size = BIO_get_mem_data(bio, &data);
+        std::string result(data, size);
+        BIO_free(bio);
+        return result;
+    };
+
+    // Add the conventional colon-separated SHA-256 fingerprint.
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int length;
+    X509_digest(certificate, EVP_sha256(), digest, &length);
+    std::ostringstream fingerprint;
+    fingerprint << std::hex << std::setfill('0');
+    for (unsigned int i = 0; i < length; ++i) {
+        if (i != 0) {
+            fingerprint << ':';
+        }
+        fingerprint << std::setw(2) << static_cast<int>(digest[i]);
+    }
+
+    return "Subject: " + std::string(subject) + "\nIssuer: " + issuer +
+            "\nValid from: " + format_time(X509_get0_notBefore(certificate)) +
+            "\nValid until: " + format_time(X509_get0_notAfter(certificate)) +
+            "\nSHA-256: " + fingerprint.str();
+}
+}  // namespace
+
+struct IrcTransport::Connection {
+    std::unique_ptr<wxSocketClient> socket;
+    SSL_CTX *ssl_context = nullptr;
+    SSL *ssl = nullptr;
+    std::string received;
+    std::string certificate_details;
+    bool tls = false;
+
+    ~Connection() {
+        if (ssl != nullptr) {
+            SSL_shutdown(ssl);
+            SSL_free(ssl);
+        }
+        if (ssl_context != nullptr) {
+            SSL_CTX_free(ssl_context);
+        }
+        if (socket != nullptr) {
+            socket->Close();
+        }
+    }
+};
+
+IrcTransport::IrcTransport(wxEvtHandler *event_target, int event_id, void *owner) :
+        event_target_(event_target), event_id_(event_id), owner_(owner), thread_(&IrcTransport::Run, this) {}
+
+IrcTransport::~IrcTransport() {
+    this->Shutdown();
+}
+
+void IrcTransport::Queue(Command command) {
+    {
+        std::lock_guard<std::mutex> lock(this->mutex_);
+        if (this->stopping_) {
+            return;
+        }
+        this->commands_.push_back(std::move(command));
+    }
+    this->condition_.notify_one();
+}
+
+void IrcTransport::Connect(IrcTransportConfig config, unsigned long generation) {
+    Command command;
+    command.type = CommandType::Connect;
+    command.generation = generation;
+    command.config = std::move(config);
+    this->Queue(std::move(command));
+}
+
+void IrcTransport::Send(std::string line, unsigned long generation) {
+    Command command;
+    command.type = CommandType::Send;
+    command.generation = generation;
+    command.line = std::move(line);
+    this->Queue(std::move(command));
+}
+
+void IrcTransport::Disconnect(unsigned long generation) {
+    Command command;
+    command.type = CommandType::Disconnect;
+    command.generation = generation;
+    this->Queue(std::move(command));
+}
+
+void IrcTransport::Shutdown() {
+    {
+        std::lock_guard<std::mutex> lock(this->mutex_);
+        if (this->stopping_) {
+            return;
+        }
+        this->stopping_ = true;
+        this->commands_.clear();
+        Command command;
+        command.type = CommandType::Shutdown;
+        this->commands_.push_back(std::move(command));
+    }
+    this->condition_.notify_one();
+    if (this->thread_.joinable()) {
+        this->thread_.join();
+    }
+}
+
+void IrcTransport::Post(IrcTransportEvent event) {
+    event.owner = this->owner_;
+    wxThreadEvent thread_event(wxEVT_THREAD, this->event_id_);
+    thread_event.SetPayload(std::move(event));
+    wxQueueEvent(this->event_target_, thread_event.Clone());
+}
+
+std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
+        const Command &command,
+        std::string &error) {
+    // Resolve the host entirely inside the transport thread.
+    std::unique_ptr<wxSockAddress> address;
+#if wxUSE_IPV6
+    if (command.config.host.find(':') != std::string::npos) {
+        auto ipv6 = std::make_unique<wxIPV6address>();
+        if (ipv6->Hostname(wxString::FromUTF8(command.config.host)) && ipv6->Service(command.config.port)) {
+            address = std::move(ipv6);
+        }
+    } else
+#endif
+    {
+        auto ipv4 = std::make_unique<wxIPV4address>();
+        if (ipv4->Hostname(wxString::FromUTF8(command.config.host)) && ipv4->Service(command.config.port)) {
+            address = std::move(ipv4);
+        }
+    }
+    if (address == nullptr) {
+        error = "DNS lookup failed for " + command.config.host + ".";
+        return nullptr;
+    }
+
+    // Connect in worker-safe mode, which keeps wx socket events out of the GUI loop.
+    auto connection = std::make_unique<Connection>();
+    connection->socket = std::make_unique<wxSocketClient>(wxSOCKET_BLOCK);
+    if (!connection->socket->Connect(*address, true) || !connection->socket->IsConnected()) {
+        error = "TCP connection failed.";
+        return nullptr;
+    }
+
+    // Keep subsequent plain and TLS IO nonblocking without registering GTK events.
+    if (!SetNonblocking(connection->socket->GetSocket())) {
+        error = "Could not configure the TCP connection.";
+        return nullptr;
+    }
+    if (!command.config.tls) {
+        return connection;
+    }
+
+    // Configure TLS trust and the optional client certificate.
+    connection->tls = true;
+    connection->ssl_context = SSL_CTX_new(TLS_client_method());
+    if (connection->ssl_context == nullptr ||
+            SSL_CTX_set_min_proto_version(connection->ssl_context, TLS1_2_VERSION) != 1) {
+        error = OpenSslError("Could not initialize TLS");
+        return nullptr;
+    }
+    bool system_verification = command.config.verify_tls && command.config.tls_fingerprint.empty();
+    if (system_verification && SSL_CTX_set_default_verify_paths(connection->ssl_context) != 1) {
+        error = OpenSslError("Could not load TLS certificate authorities");
+        return nullptr;
+    }
+    SSL_CTX_set_verify(
+            connection->ssl_context, system_verification ? SSL_VERIFY_PEER : SSL_VERIFY_NONE, nullptr);
+    if (!command.config.client_certificate.empty() &&
+            (SSL_CTX_use_certificate_chain_file(
+                     connection->ssl_context, command.config.client_certificate.c_str()) != 1 ||
+                    SSL_CTX_use_PrivateKey_file(
+                            connection->ssl_context,
+                            command.config.client_key.c_str(),
+                            SSL_FILETYPE_PEM) != 1 ||
+                    SSL_CTX_check_private_key(connection->ssl_context) != 1)) {
+        error = OpenSslError("Could not load the TLS client certificate");
+        return nullptr;
+    }
+
+    // Complete the nonblocking TLS handshake inside the worker.
+    connection->ssl = SSL_new(connection->ssl_context);
+    if (connection->ssl == nullptr ||
+            SSL_set_tlsext_host_name(connection->ssl, command.config.host.c_str()) != 1 ||
+            SSL_set_fd(connection->ssl, static_cast<int>(connection->socket->GetSocket())) != 1) {
+        error = OpenSslError("Could not initialize the TLS connection");
+        return nullptr;
+    }
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (true) {
+        int result = SSL_connect(connection->ssl);
+        if (result == 1) {
+            break;
+        }
+        int ssl_error = SSL_get_error(connection->ssl, result);
+        if (std::chrono::steady_clock::now() >= deadline) {
+            error = "TLS handshake timed out.";
+            return nullptr;
+        }
+        if (ssl_error == SSL_ERROR_WANT_READ) {
+            connection->socket->WaitForRead(0, 100);
+        } else if (ssl_error == SSL_ERROR_WANT_WRITE) {
+            connection->socket->WaitForWrite(0, 100);
+        } else {
+            error = OpenSslError("TLS handshake failed");
+            return nullptr;
+        }
+    }
+
+    // Verify the certificate against a pin or the system trust store.
+    X509 *certificate = SSL_get1_peer_certificate(connection->ssl);
+    if (certificate != nullptr) {
+        connection->certificate_details = CertificateDetails(certificate);
+    }
+    bool certificate_ok = true;
+    if (command.config.verify_tls || !command.config.tls_fingerprint.empty()) {
+        certificate_ok = certificate != nullptr;
+    }
+    if (certificate_ok && !command.config.tls_fingerprint.empty()) {
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        unsigned int length;
+        certificate_ok = X509_digest(certificate, EVP_sha256(), digest, &length) == 1;
+        std::ostringstream fingerprint;
+        fingerprint << std::hex << std::setfill('0');
+        for (unsigned int i = 0; certificate_ok && i < length; ++i) {
+            fingerprint << std::setw(2) << static_cast<int>(digest[i]);
+        }
+        auto expected = Lowercase(command.config.tls_fingerprint);
+        expected.erase(std::remove(expected.begin(), expected.end(), ':'), expected.end());
+        certificate_ok = certificate_ok && fingerprint.str() == expected;
+    } else if (certificate_ok && command.config.verify_tls) {
+        bool ip_literal = command.config.host.find(':') != std::string::npos ||
+                std::all_of(command.config.host.begin(), command.config.host.end(), [](unsigned char c) {
+                    return std::isdigit(c) || c == '.';
+                });
+        int matches = ip_literal ? X509_check_ip_asc(certificate, command.config.host.c_str(), 0) :
+                                   X509_check_host(
+                                           certificate,
+                                           command.config.host.c_str(),
+                                           command.config.host.size(),
+                                           0,
+                                           nullptr);
+        certificate_ok = SSL_get_verify_result(connection->ssl) == X509_V_OK && matches == 1;
+    }
+    X509_free(certificate);
+    if (!certificate_ok) {
+        error = "TLS certificate verification failed.";
+        return nullptr;
+    }
+    return connection;
+}
+
+bool IrcTransport::Write(Connection &connection, const std::string &line, std::string &error) {
+    auto data = line + "\r\n";
+    size_t offset = 0;
+    while (offset < data.size()) {
+        int count;
+        if (connection.tls) {
+            count = SSL_write(connection.ssl, data.data() + offset, data.size() - offset);
+            if (count <= 0) {
+                int ssl_error = SSL_get_error(connection.ssl, count);
+                if (ssl_error == SSL_ERROR_WANT_READ) {
+                    connection.socket->WaitForRead(0, 100);
+                    continue;
+                }
+                if (ssl_error == SSL_ERROR_WANT_WRITE) {
+                    connection.socket->WaitForWrite(0, 100);
+                    continue;
+                }
+                error = OpenSslError("TLS write failed");
+                return false;
+            }
+        } else {
+            count = static_cast<int>(::send(
+                    connection.socket->GetSocket(),
+                    data.data() + offset,
+                    static_cast<int>(data.size() - offset),
+                    0));
+            if (count <= 0) {
+                if (count < 0 && SocketWouldBlock()) {
+                    connection.socket->WaitForWrite(0, 100);
+                    continue;
+                }
+                error = "TCP write failed.";
+                return false;
+            }
+        }
+        offset += count;
+    }
+    return true;
+}
+
+bool IrcTransport::Read(Connection &connection, std::vector<std::string> &lines, std::string &error) {
+    // Wait briefly so commands remain responsive without polling continuously.
+    if ((!connection.tls || SSL_pending(connection.ssl) == 0) &&
+            !connection.socket->WaitForRead(0, 25)) {
+        if (!connection.socket->IsConnected()) {
+            error = "Connection closed.";
+            return false;
+        }
+        return true;
+    }
+
+    // Drain all currently available bytes from the socket.
+    char buffer[4096];
+    while (true) {
+        int count;
+        if (connection.tls) {
+            count = SSL_read(connection.ssl, buffer, sizeof(buffer));
+            if (count <= 0) {
+                int ssl_error = SSL_get_error(connection.ssl, count);
+                if (ssl_error == SSL_ERROR_WANT_READ) {
+                    break;
+                }
+                if (ssl_error == SSL_ERROR_WANT_WRITE) {
+                    connection.socket->WaitForWrite(0, 100);
+                    continue;
+                }
+                error = ssl_error == SSL_ERROR_ZERO_RETURN ? "Connection closed." :
+                                                             OpenSslError("TLS read failed");
+                return false;
+            }
+        } else {
+            count = static_cast<int>(::recv(
+                    connection.socket->GetSocket(), buffer, sizeof(buffer), 0));
+            if (count <= 0) {
+                if (count < 0 && SocketWouldBlock()) {
+                    break;
+                }
+                error = "Connection closed.";
+                return false;
+            }
+        }
+        connection.received.append(buffer, count);
+        if (count < static_cast<int>(sizeof(buffer)) &&
+                (!connection.tls || SSL_pending(connection.ssl) == 0)) {
+            break;
+        }
+    }
+    lines = ExtractIrcLines(connection.received);
+    return true;
+}
+
+void IrcTransport::Run() {
+    std::unique_ptr<Connection> connection;
+    unsigned long generation = 0;
+
+    while (true) {
+        // Wait for commands when idle and briefly collect them when connected.
+        std::deque<Command> commands;
+        {
+            std::unique_lock<std::mutex> lock(this->mutex_);
+            if (connection == nullptr) {
+                this->condition_.wait(lock, [&]() {
+                    return !this->commands_.empty();
+                });
+            } else {
+                this->condition_.wait_for(lock, std::chrono::milliseconds(10), [&]() {
+                    return !this->commands_.empty();
+                });
+            }
+            commands.swap(this->commands_);
+        }
+
+        // Apply commands serially so the worker exclusively owns the connection.
+        for (auto &command : commands) {
+            if (command.type == CommandType::Shutdown) {
+                return;
+            }
+            if (command.type == CommandType::Disconnect) {
+                generation = command.generation;
+                connection.reset();
+                continue;
+            }
+            if (command.type == CommandType::Connect) {
+                generation = command.generation;
+                connection.reset();
+                std::string error;
+                connection = this->Open(command, error);
+                IrcTransportEvent event;
+                event.generation = generation;
+                if (connection == nullptr) {
+                    event.type = IrcTransportEventType::Failed;
+                    event.message = std::move(error);
+                } else {
+                    event.type = IrcTransportEventType::Connected;
+                    event.certificate_details = connection->certificate_details;
+                }
+                this->Post(std::move(event));
+                continue;
+            }
+            if (command.type == CommandType::Send && connection != nullptr &&
+                    command.generation == generation) {
+                std::string error;
+                if (!this->Write(*connection, command.line, error)) {
+                    connection.reset();
+                    IrcTransportEvent event;
+                    event.generation = generation;
+                    event.type = IrcTransportEventType::Closed;
+                    event.message = std::move(error);
+                    this->Post(std::move(event));
+                }
+            }
+        }
+
+        // Deliver complete IRC lines in batches to the wx event loop.
+        if (connection != nullptr) {
+            std::vector<std::string> lines;
+            std::string error;
+            if (!this->Read(*connection, lines, error)) {
+                connection.reset();
+                IrcTransportEvent event;
+                event.generation = generation;
+                event.type = IrcTransportEventType::Closed;
+                event.message = std::move(error);
+                this->Post(std::move(event));
+            } else if (!lines.empty()) {
+                IrcTransportEvent event;
+                event.generation = generation;
+                event.type = IrcTransportEventType::Lines;
+                event.lines = std::move(lines);
+                this->Post(std::move(event));
+            }
+        }
+    }
+}

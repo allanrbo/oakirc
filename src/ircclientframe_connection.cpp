@@ -1,31 +1,16 @@
 #include "ircclientframe_internal.h"
 
-void IrcClientFrame::CleanupTls(Server &server) {
-    if (server.ssl != nullptr) {
-        SSL_free(server.ssl);
-        server.ssl = nullptr;
-    }
-    if (server.ssl_context != nullptr) {
-        SSL_CTX_free(server.ssl_context);
-        server.ssl_context = nullptr;
-    }
-    server.tls_ready = false;
-}
-
 void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
     // Preserve the history boundary before tearing down the transport.
     if (server.state == ConnectionState::Connected) {
         server.history_since = CurrentTimestamp();
     }
-    this->CleanupTls(server);
-    if (server.socket != nullptr) {
-        server.socket->Notify(false);
-        server.socket->Destroy();
-        server.socket = nullptr;
-    }
+    server.transport->Disconnect(++server.transport_generation);
 
     // Publish the disconnected state and arrange another attempt.
     server.state = ConnectionState::Disconnected;
+    server.transport_connected = false;
+    server.certificate_details.clear();
     server.outgoing.clear();
     this->UpdateServerLabel(server);
     this->SetChannelsOffline(server);
@@ -36,49 +21,6 @@ void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
     this->ScheduleReconnect(server);
 }
 
-bool IrcClientFrame::VerifyTlsPeer(Server &server) {
-    // Require a peer certificate for either verification mode.
-    X509 *certificate = SSL_get1_peer_certificate(server.ssl);
-    if (certificate == nullptr) {
-        return false;
-    }
-
-    // Prefer an explicitly pinned SHA-256 fingerprint when configured.
-    if (!server.config.tls_fingerprint.empty()) {
-        unsigned char digest[EVP_MAX_MD_SIZE];
-        unsigned int length;
-        bool ok = X509_digest(certificate, EVP_sha256(), digest, &length) == 1;
-        std::ostringstream fingerprint;
-        fingerprint << std::hex << std::setfill('0');
-        for (unsigned int i = 0; ok && i < length; ++i) {
-            fingerprint << std::setw(2) << static_cast<int>(digest[i]);
-        }
-        auto expected = Lowercase(server.config.tls_fingerprint);
-        expected.erase(std::remove(expected.begin(), expected.end(), ':'), expected.end());
-        X509_free(certificate);
-        return ok && fingerprint.str() == expected;
-    }
-
-    // Otherwise require system trust and a matching host or IP address.
-    if (SSL_get_verify_result(server.ssl) != X509_V_OK) {
-        X509_free(certificate);
-        return false;
-    }
-    bool ip_literal = server.active_host.find(':') != std::string::npos ||
-            std::all_of(server.active_host.begin(), server.active_host.end(), [](unsigned char c) {
-                return std::isdigit(c) || c == '.';
-            });
-    int matches = ip_literal ? X509_check_ip_asc(certificate, server.active_host.c_str(), 0) :
-                               X509_check_host(
-                                       certificate,
-                                       server.active_host.c_str(),
-                                       server.active_host.size(),
-                                       0,
-                                       nullptr);
-    X509_free(certificate);
-    return matches == 1;
-}
-
 void IrcClientFrame::RegisterWithIrc(Server &server) {
     this->Append(server, "", "Socket connected. Registering with IRC...");
     server.connection_stage = "IRC registration";
@@ -86,71 +28,6 @@ void IrcClientFrame::RegisterWithIrc(Server &server) {
     this->Send(server, "CAP LS 302");
     this->Send(server, "NICK " + server.config.nickname);
     this->Send(server, "USER " + server.config.nickname + " 0 * :" + server.config.nickname);
-}
-
-void IrcClientFrame::ContinueTlsHandshake(Server &server) {
-    // Complete verification and IRC registration after the handshake.
-    int result = SSL_connect(server.ssl);
-    if (result == 1) {
-        if ((server.config.verify_tls || !server.config.tls_fingerprint.empty()) &&
-                !this->VerifyTlsPeer(server)) {
-            this->ConnectionFailed(server, "TLS certificate verification failed.");
-            return;
-        }
-        server.tls_ready = true;
-        server.connection_stage = "IRC registration";
-        server.socket->SetNotify(wxSOCKET_INPUT_FLAG | wxSOCKET_LOST_FLAG);
-        this->Append(server, "", "TLS connection established.");
-        if (!server.config.verify_tls && server.config.tls_fingerprint.empty()) {
-            this->Append(server, "", "WARNING: TLS certificate verification is disabled.");
-        }
-        this->RegisterWithIrc(server);
-        return;
-    }
-
-    // Leave nonblocking handshakes pending until the next socket event.
-    int error = SSL_get_error(server.ssl, result);
-    if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) {
-        return;
-    }
-    this->ConnectionFailed(server, OpenSslError("TLS handshake failed"));
-}
-
-void IrcClientFrame::StartTls(Server &server) {
-    // Configure TLS 1.2 or newer and the selected trust policy.
-    server.ssl_context = SSL_CTX_new(TLS_client_method());
-    if (server.ssl_context == nullptr || SSL_CTX_set_min_proto_version(server.ssl_context, TLS1_2_VERSION) != 1) {
-        this->ConnectionFailed(server, OpenSslError("Could not initialize TLS"));
-        return;
-    }
-    bool system_verification = server.config.verify_tls && server.config.tls_fingerprint.empty();
-    if (system_verification && SSL_CTX_set_default_verify_paths(server.ssl_context) != 1) {
-        this->ConnectionFailed(server, OpenSslError("Could not load TLS certificate authorities"));
-        return;
-    }
-    SSL_CTX_set_verify(server.ssl_context, system_verification ? SSL_VERIFY_PEER : SSL_VERIFY_NONE, nullptr);
-
-    // Load the optional client certificate as a complete key pair.
-    if (!server.config.client_certificate.empty() &&
-            (SSL_CTX_use_certificate_chain_file(
-                     server.ssl_context, server.config.client_certificate.c_str()) != 1 ||
-                    SSL_CTX_use_PrivateKey_file(
-                            server.ssl_context, server.config.client_key.c_str(), SSL_FILETYPE_PEM) != 1 ||
-                    SSL_CTX_check_private_key(server.ssl_context) != 1)) {
-        this->ConnectionFailed(server, OpenSslError("Could not load the TLS client certificate"));
-        return;
-    }
-
-    // Attach OpenSSL to the connected nonblocking socket and begin the handshake.
-    server.ssl = SSL_new(server.ssl_context);
-    if (server.ssl == nullptr || SSL_set_tlsext_host_name(server.ssl, server.active_host.c_str()) != 1 ||
-            SSL_set_fd(server.ssl, static_cast<int>(server.socket->GetSocket())) != 1) {
-        this->ConnectionFailed(server, OpenSslError("Could not initialize the TLS connection"));
-        return;
-    }
-    server.connection_stage = "TLS handshake";
-    server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-    this->ContinueTlsHandshake(server);
 }
 
 wxString IrcClientFrame::PasswordKey(const ServerConfig &server) const {
@@ -268,49 +145,17 @@ void IrcClientFrame::StartConnection(Server &server) {
         }
     }
 
-    // Resolve the selected host to the appropriate socket address type.
-    std::unique_ptr<wxSockAddress> address;
-#if wxUSE_IPV6
-    if (server.active_host.find(':') != std::string::npos) {
-        auto ipv6 = std::make_unique<wxIPV6address>();
-        if (ipv6->Hostname(wxString::FromUTF8(server.active_host)) && ipv6->Service(server.config.port)) {
-            address = std::move(ipv6);
-        }
-    } else
-#endif
-    {
-        auto ipv4 = std::make_unique<wxIPV4address>();
-        if (ipv4->Hostname(wxString::FromUTF8(server.active_host)) && ipv4->Service(server.config.port)) {
-            address = std::move(ipv4);
-        }
-    }
-    if (address == nullptr) {
-        this->Append(server, "", "DNS lookup failed for " + wxString::FromUTF8(server.active_host) + ".");
-        this->ScheduleReconnect(server);
-        return;
-    }
-
-    // Start an asynchronous connection owned by this server entry.
-    server.socket = new wxSocketClient;
-    server.socket->SetClientData(&server);
-    server.socket->SetEventHandler(*this, ID_ServerSocket);
-    int notifications = wxSOCKET_CONNECTION_FLAG | wxSOCKET_INPUT_FLAG | wxSOCKET_LOST_FLAG;
-    if (server.config.tls) {
-        notifications |= wxSOCKET_OUTPUT_FLAG;
-    }
-    server.socket->SetNotify(notifications);
-    server.socket->SetFlags(wxSOCKET_NOWAIT);
-    server.socket->Notify(true);
+    // Mark the attempt before handing all DNS, TCP, and TLS work to the worker.
     server.state = ConnectionState::Connecting;
-    server.connection_stage = "TCP connection";
-    server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    server.transport_connected = false;
+    server.certificate_details.clear();
+    server.connection_stage = "transport connection";
+    server.connection_deadline = std::chrono::steady_clock::time_point();
 
     // Reset transport queues and capability negotiation state.
-    server.tls_outgoing.clear();
     server.outgoing.clear();
     server.send_tokens = 4;
     server.send_tokens_at = std::chrono::steady_clock::now();
-    server.received.clear();
     server.offered_capabilities.clear();
     server.offered_capability_values.clear();
     server.enabled_capabilities.clear();
@@ -350,15 +195,22 @@ void IrcClientFrame::StartConnection(Server &server) {
     server.ping_token.clear();
     server.ping_ms = -1;
 
-    // Publish the attempt and start the asynchronous TCP connection.
-    this->CleanupTls(server);
+    // Publish the attempt and send an immutable configuration to the worker.
     this->UpdateServerLabel(server);
     this->Append(
             server,
             "",
             "Connecting to " + wxString::FromUTF8(server.active_host) + ":" +
                     std::to_string(server.config.port) + "...");
-    server.socket->Connect(*address, false);
+    IrcTransportConfig transport_config;
+    transport_config.host = server.active_host;
+    transport_config.port = server.config.port;
+    transport_config.tls = server.config.tls;
+    transport_config.verify_tls = server.config.verify_tls;
+    transport_config.tls_fingerprint = server.config.tls_fingerprint;
+    transport_config.client_certificate = server.config.client_certificate;
+    transport_config.client_key = server.config.client_key;
+    server.transport->Connect(std::move(transport_config), ++server.transport_generation);
 }
 
 void IrcClientFrame::Disconnect(Server &server, const wxString &reason) {
@@ -372,23 +224,16 @@ void IrcClientFrame::Disconnect(Server &server, const wxString &reason) {
         this->SaveServers();
     }
 
-    // Shut down the active transport without scheduling a reconnect.
-    if (server.socket != nullptr) {
-        if (server.tls_ready) {
-            SSL_shutdown(server.ssl);
-        }
-        this->CleanupTls(server);
-        server.socket->Notify(false);
-        server.socket->Close();
-        server.socket->Destroy();
-        server.socket = nullptr;
-    }
+    // Ask the worker to close the active transport without scheduling a reconnect.
+    server.transport->Disconnect(++server.transport_generation);
 
     // Publish the offline state and discard pending output.
     if (server.state != ConnectionState::Disconnected) {
         this->Append(server, "", reason);
     }
     server.state = ConnectionState::Disconnected;
+    server.transport_connected = false;
+    server.certificate_details.clear();
     this->UpdateServerLabel(server);
     this->SetChannelsOffline(server);
     server.outgoing.clear();
@@ -408,38 +253,12 @@ void IrcClientFrame::ScheduleReconnect(Server &server) {
     server.reconnect_timer->StartOnce(delay * 1000);
 }
 
-void IrcClientFrame::FlushTlsOutput(Server &server) {
-    while (!server.tls_outgoing.empty()) {
-        int written = SSL_write(server.ssl, server.tls_outgoing.data(), server.tls_outgoing.size());
-        if (written > 0) {
-            server.tls_outgoing.erase(0, written);
-            BIO_flush(SSL_get_wbio(server.ssl));
-            continue;
-        }
-        int error = SSL_get_error(server.ssl, written);
-        if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) {
-            return;
-        }
-        this->ConnectionFailed(server, OpenSslError("TLS write failed"));
-        return;
-    }
-}
-
 void IrcClientFrame::SendNow(Server &server, const std::string &line) {
-    if (server.socket == nullptr || !server.socket->IsConnected()) {
+    if (!server.transport_connected) {
         this->Append(server, "", "Not connected.");
         return;
     }
-    auto data = line + "\r\n";
-    if (server.config.tls) {
-        if (!server.tls_ready) {
-            return;
-        }
-        server.tls_outgoing += data;
-        this->FlushTlsOutput(server);
-    } else {
-        server.socket->Write(data.data(), data.size());
-    }
+    server.transport->Send(line, server.transport_generation);
 }
 
 void IrcClientFrame::DrainOutgoing(Server &server) {
@@ -460,7 +279,7 @@ void IrcClientFrame::DrainOutgoing(Server &server) {
         server.outgoing.pop_front();
         server.send_tokens -= 1;
         this->SendNow(server, line);
-        if (server.socket == nullptr) {
+        if (!server.transport_connected) {
             return;
         }
     }
@@ -846,104 +665,50 @@ void IrcClientFrame::HandleCapabilityMessage(Server &server, const IrcMessage &m
     }
 }
 
-void IrcClientFrame::ReadSocket(Server &server) {
-    // Drain currently available TLS or plain socket bytes.
-    char buffer[4096];
-    bool received_data = false;
-    if (server.config.tls) {
-        while (true) {
-            int count = SSL_read(server.ssl, buffer, sizeof(buffer));
-            if (count > 0) {
-                server.received.append(buffer, count);
-                received_data = true;
-                continue;
-            }
-            int error = SSL_get_error(server.ssl, count);
-            if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) {
-                break;
-            }
-            this->ConnectionFailed(server, OpenSslError("TLS read failed"));
-            return;
-        }
-    } else {
-        do {
-            server.socket->Read(buffer, sizeof(buffer));
-            server.received.append(buffer, server.socket->LastCount());
-            received_data = received_data || server.socket->LastCount() != 0;
-        } while (server.socket->LastCount() == sizeof(buffer));
+void IrcClientFrame::OnTransportEvent(wxThreadEvent &event) {
+    auto result = event.GetPayload<IrcTransportEvent>();
+
+    // Ignore events for deleted servers or superseded connection attempts.
+    auto found = std::find_if(this->servers_.begin(), this->servers_.end(), [&](const auto &server) {
+        return server.get() == result.owner;
+    });
+    if (found == this->servers_.end() || result.generation != (*found)->transport_generation) {
+        return;
     }
-    if (received_data) {
+    auto &server = **found;
+
+    // Begin IRC registration only after the worker has completed TCP and TLS.
+    if (result.type == IrcTransportEventType::Connected) {
+        server.transport_connected = true;
+        server.certificate_details = std::move(result.certificate_details);
+        if (server.config.tls) {
+            this->Append(server, "", "TLS connection established.");
+            if (!server.config.verify_tls && server.config.tls_fingerprint.empty()) {
+                this->Append(server, "", "WARNING: TLS certificate verification is disabled.");
+            }
+        }
+        this->RegisterWithIrc(server);
+        return;
+    }
+
+    // Parse complete IRC lines delivered by the worker without touching its socket.
+    if (result.type == IrcTransportEventType::Lines) {
         server.last_received = std::chrono::steady_clock::now();
+        for (auto &line : result.lines) {
+            this->HandleMessage(server, IrcMessage::Parse(line));
+        }
+        return;
     }
 
-    // Parse and dispatch each complete IRC line from the receive buffer.
-    for (auto &line : ExtractIrcLines(server.received)) {
-        this->HandleMessage(server, IrcMessage::Parse(line));
-    }
+    // Publish transport failures and let the existing reconnect policy take over.
+    this->ConnectionFailed(server, wxString::FromUTF8(result.message));
 }
 
-void IrcClientFrame::OnSocket(wxSocketEvent &event) {
-    // Route readiness notifications through the current transport stage.
-    auto socket = event.GetSocket();
-    auto server = static_cast<Server *>(socket->GetClientData());
-    if (event.GetSocketEvent() == wxSOCKET_CONNECTION) {
-        if (server->config.tls) {
-            this->StartTls(*server);
-        } else {
-            this->RegisterWithIrc(*server);
-        }
-    } else if (event.GetSocketEvent() == wxSOCKET_OUTPUT && server->ssl != nullptr) {
-        if (server->tls_ready) {
-            this->FlushTlsOutput(*server);
-        } else {
-            this->ContinueTlsHandshake(*server);
-        }
-    } else if (event.GetSocketEvent() == wxSOCKET_INPUT) {
-        if (server->ssl != nullptr && !server->tls_ready) {
-            this->ContinueTlsHandshake(*server);
-        } else {
-            this->ReadSocket(*server);
-        }
-    } else if (event.GetSocketEvent() == wxSOCKET_LOST) {
-        // Publish an unexpected close and schedule failover when requested.
-        this->CleanupTls(*server);
-        server->socket = nullptr;
-        bool was_connected = server->state == ConnectionState::Connected;
-        if (was_connected) {
-            server->history_since = CurrentTimestamp();
-        }
-        server->state = ConnectionState::Disconnected;
-        server->outgoing.clear();
-        this->UpdateServerLabel(*server);
-        this->SetChannelsOffline(*server);
-        auto reason = was_connected ? wxString("Connection closed.") :
-                "TCP connection failed (socket error " + std::to_string(socket->LastError()) + ").";
-        this->Append(*server, "", reason);
-        if (server->saved) {
-            this->SaveServers();
-        }
-        socket->Destroy();
-        this->ScheduleReconnect(*server);
-    }
-}
-
-void IrcClientFrame::OnTlsPoll(wxTimerEvent &event) {
-    // Advance queued writes, TLS handshakes, and TLS reads without blocking.
+void IrcClientFrame::OnTransportTimer(wxTimerEvent &event) {
+    // Apply flood control on the UI-owned command queues only.
     for (auto &server : this->servers_) {
-        if (server->socket != nullptr && !server->outgoing.empty()) {
+        if (server->transport_connected && !server->outgoing.empty()) {
             this->DrainOutgoing(*server);
-        }
-        if (!server->config.tls || server->socket == nullptr || server->ssl == nullptr) {
-            continue;
-        }
-        if (server->tls_ready) {
-            this->FlushTlsOutput(*server);
-            if (server->socket == nullptr) {
-                continue;
-            }
-            this->ReadSocket(*server);
-        } else {
-            this->ContinueTlsHandshake(*server);
         }
     }
 }

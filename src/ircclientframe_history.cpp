@@ -163,11 +163,44 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
         buffer.messages.push_back(std::move(marker));
     }
 
-    // Deduplicate, merge, and restore chronological order.
-    for (auto &message : batch.messages) {
-        if (!this->HasMessage(server, message)) {
-            buffer.messages.push_back(std::move(message));
+    // Index existing identities once instead of rescanning every buffer per message.
+    std::set<std::string> message_ids;
+    std::set<std::string> untagged_content;
+    auto content_key = [&](const BufferMessage &message) {
+        return message.timestamp + '\0' + message.sender + '\0' +
+                IrcCasefold(message.target, server.case_mapping) + '\0' +
+                std::to_string(static_cast<int>(message.type)) + '\0' + message.text;
+    };
+    auto index_message = [&](const BufferMessage &message) {
+        if (message.message_id.empty()) {
+            untagged_content.insert(content_key(message));
+        } else {
+            message_ids.insert(message.message_id);
         }
+    };
+    for (auto &message : server.messages) {
+        index_message(message);
+    }
+    for (auto &entry : server.buffers) {
+        for (auto &message : entry.second.messages) {
+            index_message(message);
+        }
+    }
+
+    // Merge new identities and restore chronological order.
+    for (auto &message : batch.messages) {
+        auto key = content_key(message);
+        bool duplicate = message.message_id.empty() ? untagged_content.count(key) != 0 :
+                message_ids.count(message.message_id) != 0 || untagged_content.count(key) != 0;
+        if (duplicate) {
+            continue;
+        }
+        if (message.message_id.empty()) {
+            untagged_content.insert(std::move(key));
+        } else {
+            message_ids.insert(message.message_id);
+        }
+        buffer.messages.push_back(std::move(message));
     }
     std::stable_sort(buffer.messages.begin(), buffer.messages.end(), [](const auto &left, const auto &right) {
         return left.timestamp < right.timestamp;

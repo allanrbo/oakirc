@@ -105,55 +105,18 @@ void IrcClientFrame::OnDeleteServer(wxCommandEvent &event) {
 }
 
 void IrcClientFrame::OnShowCertificate(wxCommandEvent &event) {
-    // Require an active TLS session with a peer certificate.
+    // Require certificate details copied from an active TLS worker.
     auto server = this->SelectedServer();
-    if (server == nullptr || !server->tls_ready) {
+    if (server == nullptr || !server->transport_connected || server->certificate_details.empty()) {
         wxMessageBox("Select a connected TLS server first.", "TLS Certificate",
                 wxOK | wxICON_INFORMATION, this);
         return;
     }
-    X509 *certificate = SSL_get1_peer_certificate(server->ssl);
-    if (certificate == nullptr) {
-        wxMessageBox("The server did not provide a certificate.", "TLS Certificate",
-                wxOK | wxICON_ERROR, this);
-        return;
-    }
-
-    // Format certificate identity and validity details.
-    char subject[1024];
-    char issuer[1024];
-    X509_NAME_oneline(X509_get_subject_name(certificate), subject, sizeof(subject));
-    X509_NAME_oneline(X509_get_issuer_name(certificate), issuer, sizeof(issuer));
-    auto format_time = [](const ASN1_TIME *time) {
-        BIO *bio = BIO_new(BIO_s_mem());
-        ASN1_TIME_print(bio, time);
-        char *data;
-        auto size = BIO_get_mem_data(bio, &data);
-        std::string result(data, size);
-        BIO_free(bio);
-        return result;
-    };
-
-    // Calculate the SHA-256 fingerprint in conventional colon notation.
-    unsigned char digest[EVP_MAX_MD_SIZE];
-    unsigned int length;
-    X509_digest(certificate, EVP_sha256(), digest, &length);
-    std::ostringstream fingerprint;
-    fingerprint << std::hex << std::setfill('0');
-    for (unsigned int i = 0; i < length; ++i) {
-        if (i != 0) {
-            fingerprint << ':';
-        }
-        fingerprint << std::setw(2) << static_cast<int>(digest[i]);
-    }
-
-    // Release the certificate after composing the modal details.
-    auto details = "Subject: " + std::string(subject) + "\nIssuer: " + issuer +
-            "\nValid from: " + format_time(X509_get0_notBefore(certificate)) +
-            "\nValid until: " + format_time(X509_get0_notAfter(certificate)) +
-            "\nSHA-256: " + fingerprint.str();
-    X509_free(certificate);
-    wxMessageBox(wxString::FromUTF8(details), "TLS Certificate", wxOK | wxICON_INFORMATION, this);
+    wxMessageBox(
+            wxString::FromUTF8(server->certificate_details),
+            "TLS Certificate",
+            wxOK | wxICON_INFORMATION,
+            this);
 }
 
 void IrcClientFrame::CloseBuffer(Server &server, const std::string &target) {

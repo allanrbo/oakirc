@@ -1,5 +1,7 @@
 #include "ircclientframe_internal.h"
 
+#include <wx/socket.h>
+
 IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bool show_config_name) :
             wxFrame(
                     nullptr,
@@ -16,13 +18,16 @@ IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bo
     this->Centre();
     this->CreateStatusBar();
 
-    // Start the socket and health event loops.
-    this->Bind(wxEVT_SOCKET, &IrcClientFrame::OnSocket, this, ID_ServerSocket);
+    // Start the transport response and health event loops.
+    this->Bind(wxEVT_THREAD, &IrcClientFrame::OnTransportEvent, this, ID_TransportEvent);
     this->Bind(wxEVT_ACTIVATE, &IrcClientFrame::OnActivate, this);
-    this->tls_poll_timer_.Bind(wxEVT_TIMER, &IrcClientFrame::OnTlsPoll, this);
-    this->tls_poll_timer_.Start(50);
+    this->transport_timer_.Bind(wxEVT_TIMER, &IrcClientFrame::OnTransportTimer, this);
+    this->transport_timer_.Start(50);
     this->health_timer_.Bind(wxEVT_TIMER, &IrcClientFrame::OnHealthTimer, this);
     this->health_timer_.Start(1000);
+
+    // Initialize wx networking on the main thread before creating transport workers.
+    wxSocketBase::Initialize();
 
     // Restore saved rules, servers, and the initial transcript.
     this->LoadIgnoreRules();
@@ -42,7 +47,7 @@ IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bo
 
 IrcClientFrame::~IrcClientFrame() {
     // Stop callbacks before saving or releasing server resources.
-    this->tls_poll_timer_.Stop();
+    this->transport_timer_.Stop();
     this->health_timer_.Stop();
 
     // Record the disconnect boundary once for all saved servers.
@@ -60,15 +65,11 @@ IrcClientFrame::~IrcClientFrame() {
         this->SaveServers();
     }
 
-    // Release TLS and socket resources without further notifications.
+    // Join transport workers before their server state or event target disappears.
     for (auto &server : this->servers_) {
-        this->CleanupTls(*server);
-        if (server->socket != nullptr) {
-            server->socket->Notify(false);
-            server->socket->Destroy();
-            server->socket = nullptr;
-        }
+        server->transport->Shutdown();
     }
+    wxSocketBase::Shutdown();
 }
 
 void IrcClientFrame::CreateMenus() {
@@ -444,6 +445,7 @@ Server *IrcClientFrame::AddServer(const ServerConfig &config, bool saved) {
     server->saved = saved;
     auto result = server.get();
     result->reconnect_timer = std::make_unique<wxTimer>();
+    result->transport = std::make_unique<IrcTransport>(this, ID_TransportEvent, result);
     result->reconnect_timer->Bind(wxEVT_TIMER, [this, result](wxTimerEvent &event) {
         this->StartConnection(*result);
     });
