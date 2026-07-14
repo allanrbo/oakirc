@@ -349,6 +349,8 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
 }
 
 void IrcClientFrame::RenderMessages(const Server &server, const std::vector<BufferMessage> &messages) {
+    // Avoid relayout and repaint after every styled fragment in a large transcript.
+    this->chat_output_->Freeze();
     this->chat_output_->Clear();
     this->rendered_date_.clear();
     for (auto &message : messages) {
@@ -356,10 +358,12 @@ void IrcClientFrame::RenderMessages(const Server &server, const std::vector<Buff
             this->AppendRenderedMessage(message);
         }
     }
+    this->chat_output_->Thaw();
 }
 
 void IrcClientFrame::RenderBuffer(const Server &server, const Buffer &buffer) {
     // Render the history boundary or in-progress indicator first.
+    this->chat_output_->Freeze();
     this->chat_output_->Clear();
     this->rendered_date_.clear();
     auto muted = this->MessageStyle();
@@ -390,6 +394,7 @@ void IrcClientFrame::RenderBuffer(const Server &server, const Buffer &buffer) {
         this->AppendStyledText("[" + nicks + (buffer.typing.size() == 1 ? " is" : " are") +
                 " typing...]\n", muted);
     }
+    this->chat_output_->Thaw();
 }
 
 BufferMessage IrcClientFrame::MessageFromIrc(

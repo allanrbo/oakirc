@@ -18,11 +18,9 @@ IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bo
     this->Centre();
     this->CreateStatusBar();
 
-    // Start the transport response and health event loops.
+    // Start the transport response and connection health event loops.
     this->Bind(wxEVT_THREAD, &IrcClientFrame::OnTransportEvent, this, ID_TransportEvent);
     this->Bind(wxEVT_ACTIVATE, &IrcClientFrame::OnActivate, this);
-    this->transport_timer_.Bind(wxEVT_TIMER, &IrcClientFrame::OnTransportTimer, this);
-    this->transport_timer_.Start(50);
     this->health_timer_.Bind(wxEVT_TIMER, &IrcClientFrame::OnHealthTimer, this);
     this->health_timer_.Start(1000);
 
@@ -47,7 +45,6 @@ IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bo
 
 IrcClientFrame::~IrcClientFrame() {
     // Stop callbacks before saving or releasing server resources.
-    this->transport_timer_.Stop();
     this->health_timer_.Stop();
 
     // Record the disconnect boundary once for all saved servers.

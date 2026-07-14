@@ -7,7 +7,7 @@ import threading
 import time
 
 
-def run_server(listener, wire, history_requested, history_release):
+def run_server(listener, wire, timings, history_requested, history_release):
     connection, address = listener.accept()
     registered = False
     pending = b""
@@ -23,6 +23,7 @@ def run_server(listener, wire, history_requested, history_release):
                 wire.append(line)
                 command = line.split(" ", 1)[0]
                 if command == "CAP" and "LS" in line:
+                    timings["registration"] = time.monotonic()
                     connection.sendall(
                         b":test CAP * LS :message-tags server-time batch draft/chathistory "
                         b"echo-message labeled-response standard-replies\r\n"
@@ -44,6 +45,7 @@ def run_server(listener, wire, history_requested, history_release):
                     connection.sendall(b":test 353 integration = #integration :integration alice bob\r\n")
                     connection.sendall(b":test 366 integration #integration :End\r\n")
                 elif "CHATHISTORY LATEST #integration" in line:
+                    timings["history"] = time.monotonic()
                     history_requested.set()
                     history_release.wait(5)
                     connection.sendall(b":test BATCH +history chathistory #integration\r\n")
@@ -91,11 +93,12 @@ def main():
     listener.listen(1)
     port = listener.getsockname()[1]
     wire = []
+    timings = {}
     history_requested = threading.Event()
     history_release = threading.Event()
     server = threading.Thread(
         target=run_server,
-        args=(listener, wire, history_requested, history_release),
+        args=(listener, wire, timings, history_requested, history_release),
     )
     server.start()
 
@@ -183,6 +186,7 @@ count=0
     assert any(line.startswith("CAP REQ :") and "draft/chathistory" in line for line in wire)
     assert any("CHATHISTORY TARGETS" in line for line in wire)
     assert any("CHATHISTORY LATEST #integration" in line for line in wire)
+    assert timings["history"] - timings["registration"] < 1
     assert any("PRIVMSG #integration :\x01ACTION waves\x01" in line for line in wire)
     assert "history line" in transcript
     assert "live line" in transcript

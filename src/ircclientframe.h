@@ -30,8 +30,7 @@ private:
     wxListBox *people_;
     wxTreeItemId tree_root_;
 
-    // Retain connection timers, server state, and input state.
-    wxTimer transport_timer_;
+    // Retain connection health, server state, and input state.
     wxTimer health_timer_;
     std::vector<std::unique_ptr<Server>> servers_;
     InputHistory input_history_;
@@ -137,9 +136,7 @@ private:
     void Disconnect(Server &server, const wxString &reason);
     void ScheduleReconnect(Server &server);
 
-    // Queue IRC output and compose single or multiline messages.
-    void SendNow(Server &server, const std::string &line);
-    void DrainOutgoing(Server &server);
+    // Send IRC output and compose single or multiline messages.
     void Send(Server &server, const std::string &line);
     void SendLabeled(Server &server, const std::string &line);
     void AppendLocalMessage(
@@ -170,7 +167,6 @@ private:
     void FinishCapabilityList(Server &server);
     void HandleCapabilityMessage(Server &server, const IrcMessage &message);
     void OnTransportEvent(wxThreadEvent &event);
-    void OnTransportTimer(wxTimerEvent &event);
     void OnHealthTimer(wxTimerEvent &event);
 
     // Maintain people and dispatch incoming IRC command families.

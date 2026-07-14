@@ -405,8 +405,9 @@ bool IrcTransport::Read(Connection &connection, std::vector<std::string> &lines,
             }
         }
         connection.received.append(buffer, count);
-        if (count < static_cast<int>(sizeof(buffer)) &&
-                (!connection.tls || SSL_pending(connection.ssl) == 0)) {
+
+        // TLS records may be short, so only stop when SSL_read reports WANT_READ.
+        if (!connection.tls && count < static_cast<int>(sizeof(buffer))) {
             break;
         }
     }

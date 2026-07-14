@@ -296,7 +296,7 @@ void IrcClientFrame::RenameNick(Server &server, const std::string &old_nick, con
 void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &message) {
     // Answer server health checks and record ping latency.
     if (message.command == "PING" && !message.params.empty()) {
-        this->SendNow(server, "PONG :" + message.params.back());
+        this->Send(server, "PONG :" + message.params.back());
         return;
     }
     if (message.command == "PONG" && !server.ping_token.empty() &&

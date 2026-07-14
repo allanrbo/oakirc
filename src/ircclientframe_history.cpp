@@ -224,9 +224,12 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
 
     // Redraw and keep the previous viewport stable after a prepend.
     auto selected = this->SelectedItem();
-    this->DisplaySelection();
-    if (batch.prepend && selected != nullptr && selected->server == &server &&
-            IrcEquals(selected->target, batch.target, server.case_mapping)) {
+    bool selected_target = selected != nullptr && selected->server == &server &&
+            IrcEquals(selected->target, batch.target, server.case_mapping);
+    if (selected_target) {
+        this->DisplaySelection();
+    }
+    if (batch.prepend && selected_target) {
         auto visible_size = std::count_if(buffer.messages.begin(), buffer.messages.end(), [&](const auto &message) {
             return !this->ShouldHideMessage(server, message);
         });

@@ -6,7 +6,6 @@
 #include <wx/treectrl.h>
 
 #include <chrono>
-#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -142,11 +141,6 @@ struct Server {
     wxSecretValue password;
     bool sasl_in_progress = false;
     std::string active_host;
-
-    // Queue writes and enforce a small client-side flood limit.
-    std::deque<std::string> outgoing;
-    double send_tokens = 4;
-    std::chrono::steady_clock::time_point send_tokens_at;
 
     // Describe the current connection attempt and its deadline.
     std::string connection_stage;

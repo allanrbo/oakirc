@@ -11,7 +11,6 @@ void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
     server.state = ConnectionState::Disconnected;
     server.transport_connected = false;
     server.certificate_details.clear();
-    server.outgoing.clear();
     this->UpdateServerLabel(server);
     this->SetChannelsOffline(server);
     this->Append(server, "", message);
@@ -152,10 +151,7 @@ void IrcClientFrame::StartConnection(Server &server) {
     server.connection_stage = "transport connection";
     server.connection_deadline = std::chrono::steady_clock::time_point();
 
-    // Reset transport queues and capability negotiation state.
-    server.outgoing.clear();
-    server.send_tokens = 4;
-    server.send_tokens_at = std::chrono::steady_clock::now();
+    // Reset capability negotiation state.
     server.offered_capabilities.clear();
     server.offered_capability_values.clear();
     server.enabled_capabilities.clear();
@@ -236,7 +232,6 @@ void IrcClientFrame::Disconnect(Server &server, const wxString &reason) {
     server.certificate_details.clear();
     this->UpdateServerLabel(server);
     this->SetChannelsOffline(server);
-    server.outgoing.clear();
 }
 
 void IrcClientFrame::ScheduleReconnect(Server &server) {
@@ -253,50 +248,17 @@ void IrcClientFrame::ScheduleReconnect(Server &server) {
     server.reconnect_timer->StartOnce(delay * 1000);
 }
 
-void IrcClientFrame::SendNow(Server &server, const std::string &line) {
+void IrcClientFrame::Send(Server &server, const std::string &line) {
+    // Reject protocol overflow before handing the line to the transport worker.
+    if (line.size() > 510) {
+        this->Append(server, "", "IRC command exceeds the 512-byte protocol limit.");
+        return;
+    }
     if (!server.transport_connected) {
         this->Append(server, "", "Not connected.");
         return;
     }
     server.transport->Send(line, server.transport_generation);
-}
-
-void IrcClientFrame::DrainOutgoing(Server &server) {
-    // Refill two tokens per second up to a four-message burst.
-    auto now = std::chrono::steady_clock::now();
-    if (server.send_tokens_at.time_since_epoch().count() == 0) {
-        server.send_tokens_at = now;
-    }
-    server.send_tokens = std::min(
-            4.0,
-            server.send_tokens +
-                    std::chrono::duration<double>(now - server.send_tokens_at).count() * 2.0);
-    server.send_tokens_at = now;
-
-    // Send queued lines while tokens and the connection remain available.
-    while (server.send_tokens >= 1 && !server.outgoing.empty()) {
-        auto line = std::move(server.outgoing.front());
-        server.outgoing.pop_front();
-        server.send_tokens -= 1;
-        this->SendNow(server, line);
-        if (!server.transport_connected) {
-            return;
-        }
-    }
-}
-
-void IrcClientFrame::Send(Server &server, const std::string &line) {
-    // Reject protocol overflow and unbounded client-side queueing.
-    if (line.size() > 510) {
-        this->Append(server, "", "IRC command exceeds the 512-byte protocol limit.");
-        return;
-    }
-    if (server.outgoing.size() >= 100) {
-        this->Append(server, "", "Outgoing message queue is full.");
-        return;
-    }
-    server.outgoing.push_back(line);
-    this->DrainOutgoing(server);
 }
 
 void IrcClientFrame::SendLabeled(Server &server, const std::string &line) {
@@ -704,15 +666,6 @@ void IrcClientFrame::OnTransportEvent(wxThreadEvent &event) {
     this->ConnectionFailed(server, wxString::FromUTF8(result.message));
 }
 
-void IrcClientFrame::OnTransportTimer(wxTimerEvent &event) {
-    // Apply flood control on the UI-owned command queues only.
-    for (auto &server : this->servers_) {
-        if (server->transport_connected && !server->outgoing.empty()) {
-            this->DrainOutgoing(*server);
-        }
-    }
-}
-
 void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
     auto now = std::chrono::steady_clock::now();
 
@@ -764,7 +717,7 @@ void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
             server->ping_token = std::to_string(
                     std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
             server->ping_sent = now;
-            this->SendNow(*server, "PING " + server->ping_token);
+            this->Send(*server, "PING " + server->ping_token);
         }
     }
 
