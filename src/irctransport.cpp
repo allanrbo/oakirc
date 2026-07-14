@@ -276,6 +276,10 @@ std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
             connection->socket->WaitForWrite(0, 100);
         } else {
             error = OpenSslError("TLS handshake failed");
+            auto verify_result = SSL_get_verify_result(connection->ssl);
+            if (system_verification && verify_result != X509_V_OK) {
+                error += ": " + std::string(X509_verify_cert_error_string(verify_result));
+            }
             return nullptr;
         }
     }
@@ -285,23 +289,27 @@ std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
     if (certificate != nullptr) {
         connection->certificate_details = CertificateDetails(certificate);
     }
-    bool certificate_ok = true;
-    if (command.config.verify_tls || !command.config.tls_fingerprint.empty()) {
-        certificate_ok = certificate != nullptr;
-    }
-    if (certificate_ok && !command.config.tls_fingerprint.empty()) {
+    std::string certificate_error;
+    if ((command.config.verify_tls || !command.config.tls_fingerprint.empty()) && certificate == nullptr) {
+        certificate_error = "The server did not provide a TLS certificate.";
+    } else if (!command.config.tls_fingerprint.empty()) {
         unsigned char digest[EVP_MAX_MD_SIZE];
         unsigned int length;
-        certificate_ok = X509_digest(certificate, EVP_sha256(), digest, &length) == 1;
+        bool digest_ok = X509_digest(certificate, EVP_sha256(), digest, &length) == 1;
         std::ostringstream fingerprint;
         fingerprint << std::hex << std::setfill('0');
-        for (unsigned int i = 0; certificate_ok && i < length; ++i) {
+        for (unsigned int i = 0; digest_ok && i < length; ++i) {
             fingerprint << std::setw(2) << static_cast<int>(digest[i]);
         }
         auto expected = Lowercase(command.config.tls_fingerprint);
         expected.erase(std::remove(expected.begin(), expected.end(), ':'), expected.end());
-        certificate_ok = certificate_ok && fingerprint.str() == expected;
-    } else if (certificate_ok && command.config.verify_tls) {
+        if (!digest_ok) {
+            certificate_error = "Could not calculate the server certificate fingerprint.";
+        } else if (fingerprint.str() != expected) {
+            certificate_error = "The server certificate does not match the trusted SHA-256 fingerprint.";
+        }
+    } else if (command.config.verify_tls) {
+        auto verify_result = SSL_get_verify_result(connection->ssl);
         bool ip_literal = command.config.host.find(':') != std::string::npos ||
                 std::all_of(command.config.host.begin(), command.config.host.end(), [](unsigned char c) {
                     return std::isdigit(c) || c == '.';
@@ -313,11 +321,16 @@ std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
                                            command.config.host.size(),
                                            0,
                                            nullptr);
-        certificate_ok = SSL_get_verify_result(connection->ssl) == X509_V_OK && matches == 1;
+        if (verify_result != X509_V_OK) {
+            certificate_error = "TLS certificate verification failed: " +
+                    std::string(X509_verify_cert_error_string(verify_result)) + ".";
+        } else if (matches != 1) {
+            certificate_error = "The TLS certificate is not valid for " + command.config.host + ".";
+        }
     }
     X509_free(certificate);
-    if (!certificate_ok) {
-        error = "TLS certificate verification failed.";
+    if (!certificate_error.empty()) {
+        error = std::move(certificate_error);
         return nullptr;
     }
     return connection;
