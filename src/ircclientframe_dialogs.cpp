@@ -599,6 +599,7 @@ void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
             buffer->view_end = std::min(buffer->view_start + 400, buffer->messages.size());
             buffer->view_scroll = 0;
             buffer->view_initialized = true;
+            buffer->view_follow_bottom = false;
             buffer->view_anchor = result.message_index;
             buffer->view_anchor_at_bottom = false;
             this->tree_->SelectItem(buffer->tree_item);

@@ -27,6 +27,7 @@ private:
     wxTreeCtrl *tree_;
     wxSearchCtrl *buffer_filter_;
     wxTextCtrl *chat_output_;
+    wxStaticText *typing_indicator_;
     wxTextCtrl *input_;
     wxListBox *people_;
     wxTreeItemId tree_root_;
@@ -74,6 +75,7 @@ private:
     BufferTreeData *SelectedItem() const;
     Server *SelectedServer() const;
     void DisplaySelection();
+    void UpdateTypingIndicator(const Buffer *buffer);
     void ApplyMessagePreferences();
 
     // Render structured messages with IRC formatting.

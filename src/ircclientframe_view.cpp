@@ -161,6 +161,7 @@ void IrcClientFrame::DisplaySelection() {
     // Resolve the selection and clear people from the previous buffer.
     auto item = this->SelectedItem();
     this->people_->Clear();
+    this->UpdateTypingIndicator(nullptr);
     if (item == nullptr) {
         this->ShowWelcome();
         return;
@@ -175,6 +176,7 @@ void IrcClientFrame::DisplaySelection() {
     // Buffer selections display the transcript and enriched people list.
     auto &buffer = item->server->buffers[item->target];
     this->RenderBuffer(*item->server, item->target, buffer);
+    this->UpdateTypingIndicator(&buffer);
     for (auto &person : buffer.people) {
         auto label = person.prefixes + person.nick;
         if (!person.account.empty() && person.account != "0" && person.account != "*") {
@@ -187,6 +189,22 @@ void IrcClientFrame::DisplaySelection() {
             label += " [away]";
         }
         this->people_->Append(wxString::FromUTF8(label));
+    }
+}
+
+void IrcClientFrame::UpdateTypingIndicator(const Buffer *buffer) {
+    // Keep transient typing state outside the scrollable transcript.
+    std::string nicks;
+    if (buffer != nullptr) {
+        for (auto &entry : buffer->typing) {
+            nicks += (nicks.empty() ? "" : ", ") + entry.first;
+        }
+    }
+    if (nicks.empty()) {
+        this->typing_indicator_->SetLabel(" ");
+    } else {
+        this->typing_indicator_->SetLabel(wxString::FromUTF8(
+                nicks + (buffer->typing.size() == 1 ? " is" : " are") + " typing..."));
     }
 }
 
@@ -423,22 +441,12 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
         }
     }
 
-    // Add transient typing state below the stored transcript.
-    if (buffer.view_end == buffer.messages.size() && !buffer.typing.empty()) {
-        std::string nicks;
-        for (auto &entry : buffer.typing) {
-            nicks += (nicks.empty() ? "" : ", ") + entry.first;
-        }
-        this->AppendStyledText("[" + nicks + (buffer.typing.size() == 1 ? " is" : " are") +
-                " typing...]\n", muted);
-    }
-
     // Let GTK's deferred insertion scroll place the retained edge approximately where it was.
     if (anchor_position >= 0) {
         this->chat_output_->SetInsertionPoint(
                 anchor_at_bottom ? anchor_position :
                         (scroll_marker_position >= 0 ? scroll_marker_position : this->chat_output_->GetLastPosition()));
-    } else if (buffer.view_scroll < 0) {
+    } else if (buffer.view_follow_bottom) {
         this->chat_output_->SetInsertionPointEnd();
     } else {
         this->chat_output_->SetInsertionPoint(0);
@@ -449,8 +457,9 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
     auto generation = ++buffer.view_generation;
     auto saved_scroll = buffer.view_scroll;
     auto *server_pointer = &server;
-    this->CallAfter([this, server_pointer, target, generation, saved_scroll, anchor_position]() {
-        this->CallAfter([this, server_pointer, target, generation, saved_scroll, anchor_position]() {
+    auto follow_bottom = buffer.view_follow_bottom;
+    this->CallAfter([this, server_pointer, target, generation, saved_scroll, anchor_position, follow_bottom]() {
+        this->CallAfter([this, server_pointer, target, generation, saved_scroll, anchor_position, follow_bottom]() {
             auto selected = this->SelectedItem();
             if (selected == nullptr || selected->server != server_pointer ||
                     !IrcEquals(selected->target, target, server_pointer->case_mapping)) {
@@ -460,8 +469,9 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
             if (current == nullptr || current->view_generation != generation) {
                 return;
             }
-            if (anchor_position < 0 && saved_scroll >= 0) {
-                this->chat_output_->SetScrollPos(wxVERTICAL, saved_scroll);
+            if (anchor_position < 0 && !follow_bottom && saved_scroll >= 0) {
+                auto current_scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
+                this->chat_output_->ScrollLines(saved_scroll - current_scroll);
             }
             current->view_scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
         });
@@ -618,12 +628,9 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
                 server,
                 target,
                 this->IsChannel(server, target) ? BufferKind::Channel : BufferKind::Query);
-        bool widget_at_bottom = this->chat_output_->GetScrollPos(wxVERTICAL) +
-                this->chat_output_->GetScrollThumb(wxVERTICAL) >=
-                this->chat_output_->GetScrollRange(wxVERTICAL) - 1;
         follow_new_message = selected_target &&
                 (!buffer->view_initialized ||
-                        (buffer->view_end == buffer->messages.size() && widget_at_bottom));
+                        (buffer->view_end == buffer->messages.size() && buffer->view_follow_bottom));
         buffer->messages.push_back(std::move(message));
         this->RecalculateUnread(server, target, *buffer);
         this->MaybeShowNotification(server, target, *buffer, buffer->messages.back());
@@ -645,6 +652,7 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
     }
     ++buffer->view_end;
     buffer->view_scroll = -1;
+    buffer->view_follow_bottom = true;
     if (buffer->view_end - buffer->view_start > 500) {
         buffer->view_end = buffer->messages.size();
         buffer->view_start = buffer->view_end > 400 ? buffer->view_end - 400 : 0;
@@ -870,6 +878,9 @@ void IrcClientFrame::OnTreeSelection(wxTreeEvent &event) {
             auto old_buffer = this->FindBuffer(*old_data->server, old_data->target);
             if (old_buffer != nullptr) {
                 old_buffer->view_scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
+                old_buffer->view_follow_bottom = old_buffer->view_end == old_buffer->messages.size() &&
+                        old_buffer->view_scroll + this->chat_output_->GetScrollThumb(wxVERTICAL) >=
+                                this->chat_output_->GetScrollRange(wxVERTICAL) - 1;
             }
         }
     }
@@ -917,6 +928,9 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
     }
     auto scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
     buffer->view_scroll = scroll;
+    bool at_bottom = scroll + this->chat_output_->GetScrollThumb(wxVERTICAL) >=
+            this->chat_output_->GetScrollRange(wxVERTICAL) - 1;
+    buffer->view_follow_bottom = buffer->view_end == buffer->messages.size() && at_bottom;
 
     // Replace the older half of the widget while retaining its first visible message.
     if (direction <= 0 && scroll == 0 && buffer->view_start > 0) {
@@ -930,6 +944,7 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
             buffer->view_anchor = anchor;
         }
         buffer->view_anchor_at_bottom = false;
+        buffer->view_follow_bottom = false;
         this->DisplaySelection();
         return;
     }
@@ -943,8 +958,6 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
     }
 
     // Replace the newer half when the scrollbar reaches the bottom edge.
-    bool at_bottom = scroll + this->chat_output_->GetScrollThumb(wxVERTICAL) >=
-            this->chat_output_->GetScrollRange(wxVERTICAL) - 1;
     if (direction >= 0 && at_bottom && buffer->view_end < buffer->messages.size()) {
         auto anchor = buffer->view_end;
         while (anchor > buffer->view_start &&
@@ -957,6 +970,7 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
             buffer->view_anchor = anchor - 1;
         }
         buffer->view_anchor_at_bottom = true;
+        buffer->view_follow_bottom = false;
         this->DisplaySelection();
     }
 }

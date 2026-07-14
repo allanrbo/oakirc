@@ -861,7 +861,11 @@ void IrcClientFrame::HandleModernMessage(Server &server, const IrcMessage &messa
                                                              std::chrono::seconds(30);
                 buffer->typing[message.Nick()] = std::chrono::steady_clock::now() + duration;
             }
-            this->DisplaySelection();
+            auto selected = this->SelectedItem();
+            if (selected != nullptr && selected->server == &server &&
+                    IrcEquals(selected->target, target, server.case_mapping)) {
+                this->UpdateTypingIndicator(buffer);
+            }
         }
         auto reaction = message.tags.find("+draft/react");
         auto reply = message.tags.find("+reply");
@@ -989,8 +993,12 @@ void IrcClientFrame::HandleChatMessage(Server &server, const IrcMessage &message
         auto type = MessageType::Chat;
         auto text = message.params[1];
         auto buffer = this->FindBuffer(server, target);
-        if (buffer != nullptr) {
-            buffer->typing.erase(message.Nick());
+        if (buffer != nullptr && buffer->typing.erase(message.Nick()) != 0) {
+            auto selected = this->SelectedItem();
+            if (selected != nullptr && selected->server == &server &&
+                    IrcEquals(selected->target, target, server.case_mapping)) {
+                this->UpdateTypingIndicator(buffer);
+            }
         }
         if (text.size() >= 9 && text.compare(0, 8, "\x01" "ACTION ") == 0 && text.back() == '\x01') {
             type = MessageType::Action;

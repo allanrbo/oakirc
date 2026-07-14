@@ -1,8 +1,16 @@
 TODO
 ====
 
+
+bug: after using the chanenl join dialog joining a channel that i was already joined, it keep saying "(joining)" in the name. Oh and after a while it said "(failed)"
+
+It seems that history still doesn't work for direct messages / user to user msgs. I tried via my a.conf and b.conf to send msgs between allan2 and allan3, and when i restarted the clients, the DMs were empty again. It seems to be described in the https://ircv3.net/specs/extensions/chathistory doc though. Did we forget to implement it, or does Ergo just not support it? When I try to send a message to an offline user, it seems that nothing at all happens on the sender side. The sent line doesnt even show up in the buffer.
+
+
 DONE
 ====
+bug: auto scrolling is really broken. It's all over the place, jumping up and down. It defaults to scorll back as far as possible rather than new as possible it seems. I guess the "is typing" indicators are whats causing it to jump so much? But still, it should never be jumping this much. Please carefully get this under control.
+
 protocol trace colors are too hard too read. They should be higher contrast compared to the background
 
 I think the IRC protocol is charming :-) Can we honor it by having a protocol trace window that can be opened from somewhere. Maybe the help menu, or server menu, or as a right click item from the server? What makes the most sense do you think? I guess if its from the help menu there would need to be a dialog first to choose which server. And then it should open a protocol trace history window, kind of like wireshark, where we see the plaintext protocol, colored different for server and client messages. Hex codes in python escape syntax for bytes that are non ascii. Each line timestamped with milisecond precision too. This will also help debugging some of the next features we will implement. It should be possible to open this trace later and see up to say the 500 last protocol messages. So we need to hook in somewhere low level in the protocol parser to trace the last 500 msgs, probably in a round robin buffer or something.

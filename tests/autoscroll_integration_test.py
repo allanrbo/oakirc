@@ -1,0 +1,182 @@
+import datetime
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+
+def send_history(connection):
+    connection.sendall(b":test BATCH +history chathistory #autoscroll\r\n")
+    started = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+    for number in range(600):
+        timestamp = (started + datetime.timedelta(minutes=number)).isoformat(timespec="milliseconds")
+        connection.sendall(
+            f"@batch=history;time={timestamp.replace('+00:00', 'Z')};msgid=a{number} "
+            f":alice!u@h PRIVMSG #autoscroll :A{number}\r\n".encode()
+        )
+    connection.sendall(b":test BATCH -history\r\n")
+
+
+def run_server(listener, connection_ready, history_sent, connection_holder):
+    connection, address = listener.accept()
+    connection_holder["connection"] = connection
+    connection_ready.set()
+    registered = False
+    pending = b""
+    with connection:
+        while True:
+            data = connection.recv(4096)
+            if not data:
+                return
+            pending += data
+            while b"\r\n" in pending:
+                raw, pending = pending.split(b"\r\n", 1)
+                line = raw.decode()
+                if "CAP LS" in line:
+                    connection.sendall(
+                        b":test CAP * LS :message-tags server-time batch draft/chathistory labeled-response\r\n"
+                    )
+                elif "CAP REQ" in line:
+                    capabilities = line.split(" :", 1)[1]
+                    connection.sendall(f":test CAP * ACK :{capabilities}\r\n".encode())
+                elif "CAP END" in line and not registered:
+                    registered = True
+                    connection.sendall(b":test 001 scrolltest :Welcome\r\n")
+                    connection.sendall(
+                        b":test 005 scrolltest CHATHISTORY=1000 MSGREFTYPES=msgid,timestamp :supported\r\n"
+                    )
+                elif "JOIN #autoscroll" in line:
+                    connection.sendall(b":scrolltest!u@h JOIN #autoscroll\r\n")
+                    connection.sendall(b":test 353 scrolltest = #autoscroll :scrolltest alice\r\n")
+                    connection.sendall(b":test 366 scrolltest #autoscroll :End\r\n")
+                elif "CHATHISTORY LATEST #autoscroll" in line:
+                    send_history(connection)
+                    history_sent.set()
+
+
+def wait_for_window(title):
+    for attempt in range(100):
+        result = subprocess.run(
+            ["xdotool", "search", "--onlyvisible", "--name", title],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.splitlines()[0]
+        time.sleep(0.1)
+    raise RuntimeError("client window did not appear")
+
+
+def capture(window, path):
+    subprocess.run(["import", "-window", window, path], check=True)
+    transcript = subprocess.run(
+        ["tesseract", path, "stdout"], capture_output=True, text=True, check=True
+    ).stdout
+    messages = {int(value) for value in re.findall(r"[Aa](\d{2,3})", transcript)}
+    return transcript, messages
+
+
+def main():
+    if os.environ.get("IRCCLIENT_TEST_XVFB") != "1":
+        os.environ["IRCCLIENT_TEST_XVFB"] = "1"
+        os.execvp(
+            "xvfb-run",
+            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
+            sys.argv,
+        )
+
+    #
+    # Arrange
+    #
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    connection_ready = threading.Event()
+    history_sent = threading.Event()
+    connection_holder = {}
+    server = threading.Thread(
+        target=run_server,
+        args=(listener, connection_ready, history_sent, connection_holder),
+    )
+    server.start()
+
+    config = tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False)
+    config.write(f"""[servers]
+count=1
+[servers/0]
+name=Autoscroll Test
+host=127.0.0.1
+port={listener.getsockname()[1]}
+nickname=scrolltest
+tls=0
+verify_tls=1
+desired_connected=1
+[servers/0/channels]
+count=1
+0=#autoscroll
+[servers/0/channels/0]
+joined=1
+[servers/0/channel_reads]
+[servers/0/queries]
+count=0
+""")
+    config.close()
+    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(4)]
+    for path in paths:
+        path.close()
+
+    #
+    # Act
+    #
+    client = subprocess.Popen([sys.argv[1], "--config", config.name])
+    try:
+        title = "IRC Client - " + os.path.basename(config.name).removesuffix(".conf")
+        window = wait_for_window(title)
+        assert connection_ready.wait(5)
+        assert history_sent.wait(5)
+        time.sleep(1)
+        subprocess.run(["xdotool", "windowsize", window, "1000", "700"], check=True)
+        subprocess.run(["xdotool", "windowfocus", window], check=True)
+        subprocess.run(["xdotool", "mousemove", "--window", window, "100", "106", "click", "1"], check=True)
+        time.sleep(0.3)
+        initial_transcript, initial = capture(window, paths[0].name)
+
+        subprocess.run(["xdotool", "mousemove", "--window", window, "500", "300", "click", "1"], check=True)
+        subprocess.run(["xdotool", "click", "--repeat", "20", "--delay", "10", "4"], check=True)
+        time.sleep(0.3)
+        before_transcript, before = capture(window, paths[1].name)
+
+        connection_holder["connection"].sendall(b"@+typing=active :alice!u@h TAGMSG #autoscroll\r\n")
+        time.sleep(0.3)
+        typing_transcript, during = capture(window, paths[2].name)
+        connection_holder["connection"].sendall(b"@+typing=done :alice!u@h TAGMSG #autoscroll\r\n")
+        time.sleep(0.3)
+        after_transcript, after = capture(window, paths[3].name)
+    finally:
+        client.terminate()
+        client.wait(timeout=5)
+        listener.close()
+        server.join(timeout=5)
+        os.unlink(config.name)
+        for path in paths:
+            os.unlink(path.name)
+
+    #
+    # Assert
+    #
+    assert initial and max(initial) > 580
+    assert before and max(before) < max(initial) - 10
+    assert "alice is typing" in typing_transcript.lower()
+    assert before & during
+    assert abs(max(before) - max(during)) <= 3
+    assert before & after
+    assert abs(max(before) - max(after)) <= 3
+
+
+if __name__ == "__main__":
+    main()

@@ -106,6 +106,7 @@ struct Buffer {
     size_t view_end = 0;
     int view_scroll = -1;
     bool view_initialized = false;
+    bool view_follow_bottom = true;
     std::optional<size_t> view_anchor;
     bool view_anchor_at_bottom = false;
     unsigned long view_generation = 0;

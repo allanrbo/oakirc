@@ -243,7 +243,8 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
         buffer.view_end = std::min(buffer.view_start + 500, buffer.messages.size());
         buffer.view_anchor = anchor_index;
         buffer.view_anchor_at_bottom = false;
-    } else if (!batch.prepend && view_at_end) {
+        buffer.view_follow_bottom = false;
+    } else if (!batch.prepend && view_at_end && buffer.view_follow_bottom) {
         buffer.view_end = buffer.messages.size();
         buffer.view_start = buffer.view_end > 400 ? buffer.view_end - 400 : 0;
         buffer.view_scroll = -1;
