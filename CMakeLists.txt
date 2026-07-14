@@ -119,6 +119,8 @@ add_executable(ircclient
     src/ircclientframe_view.cpp
     src/irctransport.cpp
     src/irctransport.h
+    src/joinchanneldialog.cpp
+    src/joinchanneldialog.h
     src/main.cpp
     src/serverdialog.cpp
     src/settingspage.cpp
@@ -167,6 +169,13 @@ if(BUILD_TESTING)
                         $<TARGET_FILE:ircclient>
             )
             set_tests_properties(direct_message_integration_test PROPERTIES TIMEOUT 20)
+            add_test(
+                NAME channel_list_integration_test
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/channel_list_integration_test.py
+                        $<TARGET_FILE:ircclient>
+            )
+            set_tests_properties(channel_list_integration_test PROPERTIES TIMEOUT 20)
         endif()
     endif()
 endif()

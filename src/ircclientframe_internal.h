@@ -33,6 +33,7 @@
 
 #include "ircclientframe.h"
 #include "ircmessage.h"
+#include "joinchanneldialog.h"
 #include "licenses.h"
 #include "serverdialog.h"
 #include "settingspage.h"
@@ -52,6 +53,7 @@ enum
     ID_DisconnectServer,
     ID_DeleteServer,
     ID_ShowCertificate,
+    ID_JoinChannel,
     ID_FindBuffer,
     ID_FindAllBuffers,
     ID_IgnoreRules,

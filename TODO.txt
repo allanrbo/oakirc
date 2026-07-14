@@ -1,8 +1,6 @@
 TODO
 ====
 
-We probably need a more gui driven way of joining channels, besides just the /join command. What do you suggest? Should we actually have a join channel dialog, which then could also have the ability to press a button to fetch a channel list if the server supports it?
-
 protocol trace colors are too hard too read. They should be higher contrast compared to the background
 
 DONE
@@ -18,6 +16,8 @@ I dont like how the date transition lines are centered in the chat output buffer
 The default server in the server add dialog should not be called "Local Ergo". Let the default server name field be blank, and host name field too. Probably fine with 6697 as default port and sys username as default nick tho.
 
 For self signed certs i get `[00:47] TLS handshake failed: error:0A000086:SSL routines::certificate verify failed` which makes sense. But would it be possible to provide any additional error details about why the cert verify failed?
+
+We probably need a more gui driven way of joining channels, besides just the /join command. What do you suggest? Should we actually have a join channel dialog, which then could also have the ability to press a button to fetch a channel list if the server supports it?
 
 Implement "### 22. Ignore and filtering rules" from ROADMAP.md
 

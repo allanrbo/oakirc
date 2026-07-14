@@ -119,6 +119,29 @@ void IrcClientFrame::OnShowCertificate(wxCommandEvent &event) {
             this);
 }
 
+void IrcClientFrame::OnJoinChannel(wxCommandEvent &event) {
+    // Require one selected, registered connection for LIST and JOIN.
+    auto server = this->SelectedServer();
+    if (server == nullptr || server->state != ConnectionState::Connected) {
+        wxMessageBox("Select a connected server first.", "Join Channel",
+                wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
+    // Keep the modal dialog reachable from incoming LIST numerics.
+    JoinChannelDialog dialog(this, server->config.name, [this, server]() {
+        this->SendLabeled(*server, "LIST");
+    });
+    this->join_dialog_ = &dialog;
+    this->join_dialog_server_ = server;
+    auto result = dialog.ShowModal();
+    this->join_dialog_ = nullptr;
+    this->join_dialog_server_ = nullptr;
+    if (result == wxID_OK) {
+        this->Join(*server, dialog.GetChannel());
+    }
+}
+
 void IrcClientFrame::AppendProtocolTraceLine(wxTextCtrl &output, const ProtocolTraceEntry &entry) {
     // Use stable direction labels and distinct colors for each side of the connection.
     wxTextAttr style;
@@ -326,6 +349,7 @@ void IrcClientFrame::OnTreeMenu(wxTreeEvent &event) {
     menu.AppendSeparator();
     menu.Append(ID_ConnectServer, "Connect");
     menu.Append(ID_DisconnectServer, "Disconnect");
+    menu.Append(ID_JoinChannel, "Join Channel...");
     menu.AppendSeparator();
     auto trace_id = menu.Append(wxID_ANY, "Protocol Trace...")->GetId();
     menu.AppendSeparator();

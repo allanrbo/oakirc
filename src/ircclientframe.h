@@ -13,6 +13,7 @@
 #include "clientstate.h"
 
 class BufferTreeData;
+class JoinChannelDialog;
 
 class IrcClientFrame : public wxFrame {
 public:
@@ -45,6 +46,8 @@ private:
     Server *notification_server_ = nullptr;
     std::string notification_target_;
     std::vector<IgnoreRule> ignore_rules_;
+    JoinChannelDialog *join_dialog_ = nullptr;
+    Server *join_dialog_server_ = nullptr;
 
     // Construct the frame and persist application settings.
     void CreateMenus();
@@ -218,6 +221,7 @@ private:
     void OnDisconnectServer(wxCommandEvent &event);
     void OnDeleteServer(wxCommandEvent &event);
     void OnShowCertificate(wxCommandEvent &event);
+    void OnJoinChannel(wxCommandEvent &event);
     void ShowProtocolTrace(Server &server);
     void CloseBuffer(Server &server, const std::string &target);
     void MoveBuffer(Server &server, const std::string &target, int direction);

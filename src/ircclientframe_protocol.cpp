@@ -1041,6 +1041,17 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
         return;
     }
 
+    // Feed asynchronous LIST rows into the active dialog without blocking the UI.
+    if (message.command == "322" && message.params.size() >= 4) {
+        if (this->join_dialog_ != nullptr && this->join_dialog_server_ == &server) {
+            this->join_dialog_->AddChannel(message.params[1], message.params[2], message.params[3]);
+        }
+        return;
+    }
+    if (message.command == "321" || message.command == "323") {
+        return;
+    }
+
     // Route person metadata notifications and WHO replies.
     bool user_state_message = (message.command == "ACCOUNT" && !message.params.empty()) ||
             message.command == "AWAY" ||
