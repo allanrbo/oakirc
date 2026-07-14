@@ -451,16 +451,34 @@ bool IrcClientFrame::HasMessage(const Server &server, const BufferMessage &candi
 }
 
 void IrcClientFrame::Append(Server &server, BufferMessage message) {
-    // Drop ignored messages and divert active history batches before storage.
-    if (this->ShouldIgnore(server, message)) {
-        return;
-    }
+    // Record catch-up boundaries before filtering historical messages.
     if (message.historical) {
         auto batch = server.history_batches.find(message.batch);
         if (batch != server.history_batches.end()) {
-            batch->second.messages.push_back(std::move(message));
+            auto reference = this->HistoryReference(server, &message);
+            if (batch->second.catchup_reference.rfind("msgid=", 0) == 0) {
+                if (message.message_id == batch->second.catchup_reference.substr(6)) {
+                    batch->second.overlaps_catchup = true;
+                }
+            } else if (batch->second.catchup_reference.rfind("timestamp=", 0) == 0) {
+                if (message.timestamp == batch->second.catchup_reference.substr(10)) {
+                    batch->second.overlaps_catchup = true;
+                }
+            }
+            if (batch->second.oldest_reference.empty()) {
+                batch->second.oldest_reference = reference;
+                batch->second.oldest_timestamp = message.timestamp;
+            }
+            if (!this->ShouldIgnore(server, message)) {
+                batch->second.messages.push_back(std::move(message));
+            }
             return;
         }
+    }
+
+    // Drop ignored live messages before normal storage and notification handling.
+    if (this->ShouldIgnore(server, message)) {
+        return;
     }
 
     // Suppress live/history overlap across every server buffer.
@@ -510,6 +528,8 @@ void IrcClientFrame::SetChannelsOffline(Server &server) {
         entry.second.history_loading = false;
         entry.second.history_request_prepend = false;
         entry.second.history_request_initial = false;
+        entry.second.history_request_catchup = false;
+        entry.second.history_catchup_reference.clear();
         this->UpdateBufferLabel(server, entry.first, entry.second);
     }
     this->DisplaySelection();

@@ -328,7 +328,7 @@ void IrcClientFrame::StartConnection(Server &server) {
     server.channel_modes_b = "k";
     server.channel_modes_c = "l";
     server.supports_whox = false;
-    server.history_limit = 100;
+    server.history_limit = 1000;
     server.message_reference_types = {"msgid", "timestamp"};
     server.multiline_max_bytes = 0;
     server.multiline_max_lines = 0;
@@ -339,6 +339,8 @@ void IrcClientFrame::StartConnection(Server &server) {
         entry.second.history_loading = false;
         entry.second.history_request_prepend = false;
         entry.second.history_request_initial = false;
+        entry.second.history_request_catchup = false;
+        entry.second.history_catchup_reference.clear();
     }
 
     // Reset registration and connection-health state before connecting.
@@ -980,6 +982,7 @@ void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
                 this->UpdateBufferLabel(*server, entry.first, buffer);
             } else if (buffer.history_loading) {
                 buffer.history_loading = false;
+                buffer.history_catchup_reference.clear();
                 this->Append(*server, entry.first, "History request timed out.");
             }
         }

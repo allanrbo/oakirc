@@ -47,16 +47,38 @@ void IrcClientFrame::RequestLatestHistory(Server &server, const std::string &tar
         return;
     }
 
-    // Request messages after the latest local boundary, or the latest page.
+    // Preserve the local boundary, then start from the server's newest page.
     auto reference = this->HistoryReference(server, this->HistoryBoundary(buffer, false));
     buffer.history_loading = true;
     buffer.request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     buffer.history_request_prepend = false;
     buffer.history_request_initial = reference.empty();
+    buffer.history_request_catchup = !reference.empty();
+    buffer.history_catchup_reference = reference;
     this->DisplaySelection();
     this->SendLabeled(
             server,
-            "CHATHISTORY LATEST " + target + " " + (reference.empty() ? "*" : reference) + " " +
+            "CHATHISTORY LATEST " + target + " * " + std::to_string(server.history_limit));
+}
+
+void IrcClientFrame::RequestCatchupHistory(
+        Server &server,
+        const std::string &target,
+        const std::string &reference) {
+    // Continue backward from the oldest message in the preceding catch-up page.
+    auto buffer = this->FindBuffer(server, target);
+    if (buffer == nullptr || !this->CanRequestHistory(server) || buffer->history_loading || reference.empty()) {
+        return;
+    }
+    buffer->history_loading = true;
+    buffer->request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    buffer->history_request_prepend = false;
+    buffer->history_request_initial = false;
+    buffer->history_request_catchup = true;
+    this->DisplaySelection();
+    this->SendLabeled(
+            server,
+            "CHATHISTORY BEFORE " + target + " " + reference + " " +
                     std::to_string(server.history_limit));
 }
 
@@ -70,6 +92,8 @@ void IrcClientFrame::RequestHistorySince(Server &server, const std::string &targ
     buffer.request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     buffer.history_request_prepend = false;
     buffer.history_request_initial = false;
+    buffer.history_request_catchup = false;
+    buffer.history_catchup_reference.clear();
     this->DisplaySelection();
     this->SendLabeled(
             server,
@@ -98,6 +122,8 @@ void IrcClientFrame::RequestOlderHistory(Server &server, const std::string &targ
     buffer->request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     buffer->history_request_prepend = true;
     buffer->history_request_initial = false;
+    buffer->history_request_catchup = false;
+    buffer->history_catchup_reference.clear();
     this->DisplaySelection();
     this->SendLabeled(
             server,
@@ -125,6 +151,18 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
         return !this->ShouldHideMessage(server, message);
     });
 
+    // Mark a server-retention gap before the first recoverable message.
+    bool missing_history = !batch.catchup_reference.empty() && !batch.overlaps_catchup &&
+            (batch.end || batch.oldest_reference.empty());
+    if (missing_history) {
+        BufferMessage marker;
+        marker.timestamp = batch.oldest_timestamp.empty() ? CurrentTimestamp() : batch.oldest_timestamp;
+        marker.target = batch.target;
+        marker.text = "Some messages may be missing because they are no longer available from the server.";
+        marker.historical = true;
+        buffer.messages.push_back(std::move(marker));
+    }
+
     // Deduplicate, merge, and restore chronological order.
     for (auto &message : batch.messages) {
         if (!this->HasMessage(server, message)) {
@@ -141,6 +179,14 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
     if (batch.can_mark_complete && (batch.end || batch.messages.empty())) {
         buffer.history_complete = true;
     }
+    std::string next_reference;
+    if (!batch.catchup_reference.empty()) {
+        if (batch.overlaps_catchup || missing_history) {
+            buffer.history_catchup_reference.clear();
+        } else {
+            next_reference = batch.oldest_reference;
+        }
+    }
     this->RecalculateUnread(server, batch.target, buffer);
 
     // Redraw and keep the previous viewport stable after a prepend.
@@ -152,5 +198,10 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
             return !this->ShouldHideMessage(server, message);
         });
         this->chat_output_->ScrollLines(static_cast<int>(visible_size - previous_visible_size));
+    }
+
+    // Continue catch-up until the local boundary or server retention limit.
+    if (!next_reference.empty()) {
+        this->RequestCatchupHistory(server, batch.target, next_reference);
     }
 }

@@ -89,6 +89,8 @@ struct Buffer {
     bool history_complete = false;
     bool history_request_prepend = false;
     bool history_request_initial = false;
+    bool history_request_catchup = false;
+    std::string history_catchup_reference;
     std::chrono::steady_clock::time_point request_deadline;
 
     // Retain read state independently from the rendered transcript.
@@ -112,6 +114,10 @@ struct HistoryBatch {
     bool prepend = false;
     bool can_mark_complete = false;
     bool end = false;
+    std::string catchup_reference;
+    std::string oldest_reference;
+    std::string oldest_timestamp;
+    bool overlaps_catchup = false;
 };
 
 struct HistoryTargetsBatch {
@@ -188,7 +194,7 @@ struct Server {
     unsigned long next_label = 0;
 
     // Retain history and multiline limits for outgoing requests.
-    long history_limit = 100;
+    long history_limit = 1000;
     std::vector<std::string> message_reference_types = {"msgid", "timestamp"};
     std::string history_since;
     std::string history_targets_lower;

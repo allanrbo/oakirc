@@ -115,7 +115,7 @@ void IrcClientFrame::HandleISupport(Server &server, const IrcMessage &message) {
         } else if (name == "CHATHISTORY") {
             long limit;
             if (wxString::FromUTF8(value).ToLong(&limit) && limit >= 0) {
-                server.history_limit = limit == 0 ? 100 : limit;
+                server.history_limit = limit == 0 ? 1000 : limit;
             }
         } else if (name == "MSGREFTYPES") {
             std::istringstream types(value);
@@ -424,8 +424,12 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
             batch.prepend = buffer.history_request_prepend;
             batch.can_mark_complete = buffer.history_request_prepend || buffer.history_request_initial;
             batch.end = message.tags.count("draft/chathistory-end") != 0;
+            if (buffer.history_request_catchup) {
+                batch.catchup_reference = buffer.history_catchup_reference;
+            }
             buffer.history_request_prepend = false;
             buffer.history_request_initial = false;
+            buffer.history_request_catchup = false;
             server.history_batches[reference.substr(1)] = std::move(batch);
         } else if (reference[0] == '+' && message.params.size() >= 2 &&
                 message.params[1] == "draft/chathistory-targets") {
@@ -805,6 +809,7 @@ void IrcClientFrame::HandleStandardReplyMessage(Server &server, const IrcMessage
                 if (buffer != nullptr) {
                     target = message.params[i];
                     buffer->history_loading = false;
+                    buffer->history_catchup_reference.clear();
                     auto pending = std::find_if(
                             server.pending_join_messages.begin(),
                             server.pending_join_messages.end(),

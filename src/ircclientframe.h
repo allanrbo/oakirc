@@ -118,6 +118,7 @@ private:
     const BufferMessage *HistoryBoundary(const Buffer &buffer, bool oldest) const;
     std::string HistoryReference(const Server &server, const BufferMessage *message) const;
     void RequestLatestHistory(Server &server, const std::string &target);
+    void RequestCatchupHistory(Server &server, const std::string &target, const std::string &reference);
     void RequestHistorySince(Server &server, const std::string &target, const std::string &timestamp);
     void RequestOlderHistory(Server &server, const std::string &target);
     void RequestHistoryTargets(Server &server, const std::string &upper_timestamp);
