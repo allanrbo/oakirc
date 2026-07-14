@@ -7,7 +7,7 @@ import threading
 import time
 
 
-def run_server(listener, wire, registered, list_sent):
+def run_server(listener, wire, registered, joined, list_sent):
     connection, address = listener.accept()
     registration_complete = False
     pending = b""
@@ -35,7 +35,8 @@ def run_server(listener, wire, registered, list_sent):
                     connection.sendall(b":test 323 integration :End of LIST\r\n")
                     list_sent.set()
                 elif "JOIN #listed" in line:
-                    return
+                    connection.sendall(b":integration!u@h JOIN #listed\r\n")
+                    joined.set()
 
 
 def wait_for_window(title):
@@ -69,8 +70,9 @@ def main():
     listener.listen(1)
     wire = []
     registered = threading.Event()
+    joined = threading.Event()
     list_sent = threading.Event()
-    server = threading.Thread(target=run_server, args=(listener, wire, registered, list_sent))
+    server = threading.Thread(target=run_server, args=(listener, wire, registered, joined, list_sent))
     server.start()
 
     config = tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False)
@@ -85,7 +87,10 @@ tls=0
 verify_tls=1
 desired_connected=1
 [servers/0/channels]
-count=0
+count=1
+0=#listed
+[servers/0/channels/0]
+joined=1
 [servers/0/channel_reads]
 [servers/0/queries]
 count=0
@@ -100,6 +105,7 @@ count=0
         title = "IRC Client - " + os.path.basename(config.name).removesuffix(".conf")
         window = wait_for_window(title)
         assert registered.wait(5)
+        assert joined.wait(5)
         time.sleep(0.5)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
         subprocess.run(["xdotool", "key", "Home", "ctrl+j"], check=True)
@@ -111,9 +117,7 @@ count=0
             ["xdotool", "mousemove", "--window", dialog, "100", "95", "click", "--repeat", "2", "1"],
             check=True,
         )
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline and not any("JOIN #listed" in line for line in wire):
-            time.sleep(0.05)
+        time.sleep(0.5)
     finally:
         client.terminate()
         client.wait(timeout=5)
@@ -125,7 +129,7 @@ count=0
     # Assert
     #
     assert any("LIST" in line for line in wire)
-    assert any("JOIN #listed" in line for line in wire)
+    assert sum("JOIN #listed" in line for line in wire) == 1
 
 
 if __name__ == "__main__":

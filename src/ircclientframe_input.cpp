@@ -24,8 +24,14 @@ void IrcClientFrame::Join(Server &server, const std::string &channel) {
         this->SaveServers();
     }
 
-    // Reveal the buffer and publish the pending join state.
+    // Selecting an existing joined channel does not require another JOIN.
     this->buffer_filter_->SetValue("");
+    if (buffer.channel_state == ChannelState::Joined) {
+        this->tree_->SelectItem(buffer.tree_item);
+        return;
+    }
+
+    // Reveal the buffer and publish the pending join state.
     this->SetChannelState(server, channel, ChannelState::Joining);
     this->SendLabeled(server, "JOIN " + channel);
 }
