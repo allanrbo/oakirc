@@ -20,6 +20,12 @@ An optional IRC account can be authenticated with IRCv3 SASL PLAIN. Account
 passwords are stored in the operating system key store and are never written
 to the settings file.
 
+Ergo associates direct-message history with authenticated accounts. Register
+with `/msg NickServ REGISTER password`, then edit the server and fill in its
+Account and Password fields. Anonymous nickname profiles cannot recover direct
+messages after reconnecting. Delivery while the recipient is offline also
+requires Ergo's always-on account setting.
+
 See `README.DEVELOPER.md` for build instructions.
 
 The default settings file follows the XDG convention on Linux and is stored

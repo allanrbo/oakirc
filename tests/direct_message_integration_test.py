@@ -7,7 +7,7 @@ import threading
 import time
 
 
-def run_server(listener, wire, history_sent):
+def run_server(listener, wire, empty_history_sent, history_sent):
     connection, address = listener.accept()
     registered = False
     pending = b""
@@ -44,6 +44,12 @@ def run_server(listener, wire, history_sent):
                         b"@batch=targets :test CHATHISTORY TARGETS bob 2026-07-14T01:00:00.000Z\r\n"
                     )
                     connection.sendall(b":test BATCH -targets\r\n")
+                elif "CHATHISTORY LATEST emptyuser" in line:
+                    connection.sendall(
+                        b"@draft/chathistory-end :test BATCH +empty chathistory emptyuser\r\n"
+                    )
+                    connection.sendall(b":test BATCH -empty\r\n")
+                    empty_history_sent.set()
                 elif "CHATHISTORY LATEST bob timestamp=2026-07-13T00:00:00.000Z" in line:
                     connection.sendall(b":test BATCH +history chathistory bob\r\n")
                     connection.sendall(
@@ -86,8 +92,12 @@ def main():
     listener.bind(("127.0.0.1", 0))
     listener.listen(1)
     wire = []
+    empty_history_sent = threading.Event()
     history_sent = threading.Event()
-    server = threading.Thread(target=run_server, args=(listener, wire, history_sent))
+    server = threading.Thread(
+        target=run_server,
+        args=(listener, wire, empty_history_sent, history_sent),
+    )
     server.start()
 
     config = tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False)
@@ -107,11 +117,14 @@ history_since=2026-07-13T00:00:00.000Z
 count=0
 [servers/0/channel_reads]
 [servers/0/queries]
-count=0
+count=1
+0=emptyuser
 """)
     config.close()
     screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     screenshot.close()
+    empty_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    empty_screenshot.close()
 
     #
     # Act
@@ -120,6 +133,7 @@ count=0
     try:
         title = "IRC Client - " + os.path.basename(config.name).removesuffix(".conf")
         window = wait_for_window(title)
+        assert empty_history_sent.wait(5)
         assert history_sent.wait(5)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
         subprocess.run(["xdotool", "key", "End"], check=True)
@@ -134,6 +148,19 @@ count=0
             text=True,
             check=True,
         ).stdout
+
+        subprocess.run(
+            ["xdotool", "mousemove", "--window", window, "100", "106", "click", "1"],
+            check=True,
+        )
+        time.sleep(0.2)
+        subprocess.run(["import", "-window", window, empty_screenshot.name], check=True)
+        empty_transcript = subprocess.run(
+            ["tesseract", empty_screenshot.name, "stdout"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
     finally:
         client.terminate()
         client.wait(timeout=5)
@@ -141,6 +168,7 @@ count=0
         server.join(timeout=5)
         os.unlink(config.name)
         os.unlink(screenshot.name)
+        os.unlink(empty_screenshot.name)
 
     #
     # Assert
@@ -153,6 +181,8 @@ count=0
     assert any("PRIVMSG bob :message to offline bob" in line for line in wire)
     assert "missed direct message" in transcript
     assert "message to offline bob" in transcript
+    assert "account authentication may" in empty_transcript.lower(), empty_transcript
+    assert "be required" in empty_transcript.lower(), empty_transcript
 
 
 if __name__ == "__main__":

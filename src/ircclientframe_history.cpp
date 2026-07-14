@@ -177,6 +177,16 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
         buffer.messages.push_back(std::move(marker));
     }
 
+    // Explain an empty anonymous query instead of silently showing a blank transcript.
+    if (buffer.kind == BufferKind::Query && buffer.messages.empty() && batch.messages.empty() &&
+            server.config.account.empty()) {
+        BufferMessage marker;
+        marker.timestamp = CurrentTimestamp();
+        marker.target = batch.target;
+        marker.text = "No direct-message history was returned. Account authentication may be required.";
+        buffer.messages.push_back(std::move(marker));
+    }
+
     // Index existing identities once instead of rescanning every buffer per message.
     std::set<std::string> message_ids;
     std::set<std::string> untagged_content;
