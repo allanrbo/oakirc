@@ -289,6 +289,7 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
     // Establish normal and muted styles, adding a divider for each local day.
     auto normal = this->MessageStyle();
     auto muted = normal;
+    size_t prefix_width = 0;
     muted.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
     if (valid_timestamp) {
         auto date = local_timestamp.FormatISODate().ToStdString(wxMBConvUTF8());
@@ -302,6 +303,7 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
         }
         this->AppendStyledText(
                 "[" + local_timestamp.Format("%H:%M").ToStdString(wxMBConvUTF8()) + "] ", muted);
+        prefix_width = 8;
     }
 
     // Render the sender prefix and choose a body style by message type.
@@ -315,11 +317,14 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
         nick.SetFont(font);
         this->AppendStyledText(message.sender, nick);
         this->AppendStyledText("> ", normal);
+        prefix_width += wxString::FromUTF8(message.sender).size() + 3;
     } else if (message.type == MessageType::Notice) {
         this->AppendStyledText("-" + message.sender + "- ", muted);
+        prefix_width += wxString::FromUTF8(message.sender).size() + 3;
         body = muted;
     } else if (message.type == MessageType::Action) {
         this->AppendStyledText("* " + message.sender + " ", this->MessageStyle());
+        prefix_width += wxString::FromUTF8(message.sender).size() + 3;
         auto font = body.GetFont();
         font.SetStyle(wxFONTSTYLE_ITALIC);
         body.SetFont(font);
@@ -334,7 +339,7 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
     }
 
     // Append the formatted body and modern message annotations.
-    this->AppendFormattedText(message.text, body);
+    this->AppendFormattedText(IndentContinuationLines(message.text, prefix_width), body);
     if (!message.reply_to.empty()) {
         this->AppendStyledText(" [reply to " + message.reply_to + "]", muted);
     }

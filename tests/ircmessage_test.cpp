@@ -127,6 +127,25 @@ bool TestMultilineFormattingRemoval() {
     return Check(plain == "first line\nsecond line", "multiline text was not preserved");
 }
 
+bool TestMultilineIndentation() {
+    //
+    // Arrange
+    //
+    std::string text = "first line\nsecond line\nthird line";
+
+    //
+    // Act
+    //
+    auto indented = IndentContinuationLines(text, 12);
+
+    //
+    // Assert
+    //
+    return Check(
+            indented == "first line\n            second line\n            third line",
+            "multiline continuation indentation was incorrect");
+}
+
 bool TestFormattingSpans() {
     //
     // Arrange
@@ -211,7 +230,8 @@ bool TestCaseMapping() {
 int main() {
     if (!TestPrivmsg() || !TestMessageTags() || !TestPartialLines() || !TestMalformedMessage() ||
             !TestFormattingRemoval() || !TestMultilineFormattingRemoval() ||
-            !TestFormattingSpans() || !TestStructuredMessageFormatting() || !TestCaseMapping()) {
+            !TestMultilineIndentation() || !TestFormattingSpans() ||
+            !TestStructuredMessageFormatting() || !TestCaseMapping()) {
         return 1;
     }
     return 0;

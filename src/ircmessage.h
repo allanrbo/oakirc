@@ -63,6 +63,7 @@ std::vector<IrcTextSpan> ParseIrcFormatting(const std::string &text);
 std::vector<std::string> ExtractIrcLines(std::string &received);
 std::string IrcCasefold(std::string value, const std::string &case_mapping);
 bool IrcEquals(const std::string &left, const std::string &right, const std::string &case_mapping);
+std::string IndentContinuationLines(const std::string &text, size_t width);
 std::string StripIrcFormatting(const std::string &text);
 
 #endif  // IRCMESSAGE_H

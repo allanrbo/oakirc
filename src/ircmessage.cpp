@@ -117,6 +117,19 @@ std::string FormatBufferMessage(const BufferMessage &message) {
     return timestamp + StripIrcFormatting(message.text);
 }
 
+std::string IndentContinuationLines(const std::string &text, size_t width) {
+    // Insert the visible message-prefix width after each logical line break.
+    std::string result;
+    result.reserve(text.size());
+    for (char character : text) {
+        result += character;
+        if (character == '\n') {
+            result.append(width, ' ');
+        }
+    }
+    return result;
+}
+
 std::vector<IrcTextSpan> ParseIrcFormatting(const std::string &text) {
     // Accumulate text under the current IRC formatting state.
     std::vector<IrcTextSpan> spans;
