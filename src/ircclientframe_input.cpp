@@ -31,7 +31,8 @@ void IrcClientFrame::Join(Server &server, const std::string &channel) {
         return;
     }
 
-    // Reveal the buffer and publish the pending join state.
+    // Reveal the requested buffer and publish the pending join state.
+    this->tree_->SelectItem(buffer.tree_item);
     this->SetChannelState(server, channel, ChannelState::Joining);
     this->SendLabeled(server, "JOIN " + channel);
 }

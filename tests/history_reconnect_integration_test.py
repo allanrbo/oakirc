@@ -149,6 +149,10 @@ count=0
         time.sleep(1)
         subprocess.run(["xdotool", "windowsize", window, "1000", "700"], check=True)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
+        subprocess.run(
+            ["xdotool", "mousemove", "--window", window, "100", "106", "click", "1"],
+            check=True,
+        )
         time.sleep(1)
         subprocess.run(["import", "-window", window, screenshot.name], check=True)
         transcript = subprocess.run(

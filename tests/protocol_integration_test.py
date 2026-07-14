@@ -141,6 +141,10 @@ count=0
         window = wait_for_window("IRC Client - " + os.path.basename(config.name).removesuffix(".conf"))
         requested = history_requested.wait(10)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
+        subprocess.run(
+            ["xdotool", "mousemove", "--window", window, "100", "106", "click", "1"],
+            check=True,
+        )
         subprocess.run(["xdotool", "mousemove", "--window", window, "450", "575", "click", "1"], check=True)
 
         # Exercise the event loop while the server deliberately withholds history.

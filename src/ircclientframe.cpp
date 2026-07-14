@@ -34,6 +34,9 @@ IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bo
 
     // Focus navigation and reconnect saved servers after the frame is ready.
     this->CallAfter([this]() {
+        if (!this->servers_.empty()) {
+            this->tree_->SelectItem(this->servers_.front()->tree_item);
+        }
         this->tree_->SetFocus();
         for (auto &server : this->servers_) {
             if (server->desired_connected) {

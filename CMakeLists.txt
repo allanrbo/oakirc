@@ -183,6 +183,13 @@ if(BUILD_TESTING)
                         $<TARGET_FILE:ircclient>
             )
             set_tests_properties(autoscroll_integration_test PROPERTIES TIMEOUT 20)
+            add_test(
+                NAME startup_selection_integration_test
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/startup_selection_integration_test.py
+                        $<TARGET_FILE:ircclient>
+            )
+            set_tests_properties(startup_selection_integration_test PROPERTIES TIMEOUT 20)
         endif()
     endif()
 endif()

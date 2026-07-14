@@ -592,9 +592,6 @@ void IrcClientFrame::HandleMembershipMessage(Server &server, const IrcMessage &m
         if (IrcEquals(message.Nick(), server.config.nickname, server.case_mapping)) {
             buffer.channel_state = ChannelState::Joined;
             this->UpdateBufferLabel(server, channel, buffer);
-            if (buffer.tree_item.IsOk()) {
-                this->tree_->SelectItem(buffer.tree_item);
-            }
             this->SendLabeled(
                     server,
                     server.supports_whox ? "WHO " + channel + " %tcuhnaf,152" : "WHO " + channel);

@@ -1,9 +1,10 @@
 TODO
 ====
 
-
 DONE
 ====
+it seems to always default the the "#scrollback" channel. Why? Should it maybe default to the server top level msgs instead? Or else at least the most recently viewed channel stored in the conf or something
+
 bug: auto scrolling is really broken. It's all over the place, jumping up and down. It defaults to scorll back as far as possible rather than new as possible it seems. I guess the "is typing" indicators are whats causing it to jump so much? But still, it should never be jumping this much. Please carefully get this under control.
 
 bug: after using the chanenl join dialog joining a channel that i was already joined, it keep saying "(joining)" in the name. Oh and after a while it said "(failed)"
