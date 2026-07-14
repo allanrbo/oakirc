@@ -420,6 +420,7 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
             auto &messages = entry.second.messages;
             messages.erase(std::remove_if(messages.begin(), messages.end(),
                     [&](const auto &message) { return this->ShouldIgnore(*server, message); }), messages.end());
+            entry.second.view_initialized = false;
             this->RecalculateUnread(*server, entry.first, entry.second);
         }
     }
@@ -467,6 +468,7 @@ void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
         Server *server;
         std::string target;
         wxString line;
+        size_t message_index;
     };
     std::vector<SearchResult> results;
     wxArrayString choices;
@@ -474,7 +476,8 @@ void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
     // Add visible matching messages with their server and buffer context.
     auto add_messages = [&](Server &server, const std::string &target,
                                 const std::vector<BufferMessage> &messages) {
-        for (auto &message : messages) {
+        for (size_t i = 0; i < messages.size(); ++i) {
+            auto &message = messages[i];
             if (this->ShouldHideMessage(server, message)) {
                 continue;
             }
@@ -484,7 +487,7 @@ void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
             }
             auto location = target.empty() ? server.config.name : server.config.name + " / " + target;
             choices.Add(wxString::FromUTF8(location) + ": " + line);
-            results.push_back({&server, target, line});
+            results.push_back({&server, target, line, i});
         }
     };
 
@@ -512,9 +515,16 @@ void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
     } else {
         auto buffer = this->FindBuffer(*result.server, result.target);
         if (buffer != nullptr) {
+            buffer->view_start = result.message_index > 200 ? result.message_index - 200 : 0;
+            buffer->view_end = std::min(buffer->view_start + 400, buffer->messages.size());
+            buffer->view_scroll = 0;
+            buffer->view_initialized = true;
+            buffer->view_anchor = result.message_index;
+            buffer->view_anchor_at_bottom = false;
             this->tree_->SelectItem(buffer->tree_item);
         }
     }
+    this->DisplaySelection();
 
     // Select the exact rendered line after tree navigation redraws the buffer.
     auto position = this->chat_output_->GetValue().find(result.line);

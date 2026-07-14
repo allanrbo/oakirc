@@ -142,14 +142,28 @@ void IrcClientFrame::RequestHistoryTargets(Server &server, const std::string &up
 }
 
 void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
-    // Remember the visible size so prepending can preserve scroll position.
+    // Preserve the selected in-memory window while merging the new page.
     auto &buffer = this->EnsureBuffer(
             server,
             batch.target,
             this->IsChannel(server, batch.target) ? BufferKind::Channel : BufferKind::Query);
-    auto previous_visible_size = std::count_if(buffer.messages.begin(), buffer.messages.end(), [&](const auto &message) {
-        return !this->ShouldHideMessage(server, message);
-    });
+    auto selected = this->SelectedItem();
+    bool selected_target = selected != nullptr && selected->server == &server &&
+            IrcEquals(selected->target, batch.target, server.case_mapping);
+    bool view_at_end = !buffer.view_initialized || buffer.view_end == buffer.messages.size();
+    auto previous_window_size = buffer.view_end - buffer.view_start;
+    size_t anchor_offset = 0;
+    std::optional<BufferMessage> view_anchor;
+    if (buffer.view_initialized && buffer.view_start < buffer.messages.size()) {
+        auto anchor = buffer.view_start;
+        while (anchor < buffer.view_end && this->ShouldHideMessage(server, buffer.messages[anchor])) {
+            ++anchor;
+        }
+        if (anchor < buffer.view_end) {
+            anchor_offset = anchor - buffer.view_start;
+            view_anchor = buffer.messages[anchor];
+        }
+    }
 
     // Mark a server-retention gap before the first recoverable message.
     bool missing_history = !batch.catchup_reference.empty() && !batch.overlaps_catchup &&
@@ -206,6 +220,38 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
         return left.timestamp < right.timestamp;
     });
 
+    // Relocate the old window anchor after chronological insertion.
+    std::optional<size_t> anchor_index;
+    if (view_anchor.has_value()) {
+        for (size_t i = 0; i < buffer.messages.size(); ++i) {
+            auto &message = buffer.messages[i];
+            bool same_message = !view_anchor->message_id.empty() ?
+                    message.message_id == view_anchor->message_id :
+                    message.timestamp == view_anchor->timestamp && message.sender == view_anchor->sender &&
+                            message.type == view_anchor->type && message.text == view_anchor->text;
+            if (same_message) {
+                anchor_index = i;
+                break;
+            }
+        }
+    }
+
+    // Reveal half a window of newly prepended history without moving the old top message.
+    bool reveal_older = batch.prepend && selected_target && buffer.view_scroll == 0 && anchor_index.has_value();
+    if (reveal_older) {
+        buffer.view_start = *anchor_index > 250 ? *anchor_index - 250 : 0;
+        buffer.view_end = std::min(buffer.view_start + 500, buffer.messages.size());
+        buffer.view_anchor = anchor_index;
+        buffer.view_anchor_at_bottom = false;
+    } else if (!batch.prepend && view_at_end) {
+        buffer.view_end = buffer.messages.size();
+        buffer.view_start = buffer.view_end > 400 ? buffer.view_end - 400 : 0;
+        buffer.view_scroll = -1;
+    } else if (anchor_index.has_value()) {
+        buffer.view_start = *anchor_index >= anchor_offset ? *anchor_index - anchor_offset : 0;
+        buffer.view_end = std::min(buffer.view_start + previous_window_size, buffer.messages.size());
+    }
+
     // Complete the request and recalculate the buffer's read state.
     buffer.history_loading = false;
     buffer.request_deadline = std::chrono::steady_clock::time_point();
@@ -222,18 +268,9 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
     }
     this->RecalculateUnread(server, batch.target, buffer);
 
-    // Redraw and keep the previous viewport stable after a prepend.
-    auto selected = this->SelectedItem();
-    bool selected_target = selected != nullptr && selected->server == &server &&
-            IrcEquals(selected->target, batch.target, server.case_mapping);
+    // Redraw only when the completed batch belongs to the selected target.
     if (selected_target) {
         this->DisplaySelection();
-    }
-    if (batch.prepend && selected_target) {
-        auto visible_size = std::count_if(buffer.messages.begin(), buffer.messages.end(), [&](const auto &message) {
-            return !this->ShouldHideMessage(server, message);
-        });
-        this->chat_output_->ScrollLines(static_cast<int>(visible_size - previous_visible_size));
     }
 
     // Continue catch-up until the local boundary or server retention limit.

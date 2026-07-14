@@ -99,6 +99,15 @@ struct Buffer {
     InputHistory input_history;
     bool desired_joined = true;
 
+    // Keep a bounded sliding window in the native transcript widget.
+    size_t view_start = 0;
+    size_t view_end = 0;
+    int view_scroll = -1;
+    bool view_initialized = false;
+    std::optional<size_t> view_anchor;
+    bool view_anchor_at_bottom = false;
+    unsigned long view_generation = 0;
+
     // Track local and remote typing state for this conversation.
     std::map<std::string, std::chrono::steady_clock::time_point> typing;
     std::chrono::steady_clock::time_point typing_sent_at;

@@ -161,6 +161,12 @@ void IrcClientFrame::CreateContent() {
             wxDefaultSize,
             wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2 | wxTE_AUTO_URL);
     this->chat_output_->Bind(wxEVT_MOUSEWHEEL, &IrcClientFrame::OnChatMouseWheel, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_TOP, &IrcClientFrame::OnChatScroll, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_BOTTOM, &IrcClientFrame::OnChatScroll, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_LINEUP, &IrcClientFrame::OnChatScroll, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_LINEDOWN, &IrcClientFrame::OnChatScroll, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_PAGEUP, &IrcClientFrame::OnChatScroll, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_PAGEDOWN, &IrcClientFrame::OnChatScroll, this);
     this->chat_output_->Bind(wxEVT_SCROLLWIN_THUMBRELEASE, &IrcClientFrame::OnChatScroll, this);
     this->chat_output_->Bind(wxEVT_TEXT_URL, &IrcClientFrame::OnTextUrl, this);
     chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 4);

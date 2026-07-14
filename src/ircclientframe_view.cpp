@@ -174,7 +174,7 @@ void IrcClientFrame::DisplaySelection() {
 
     // Buffer selections display the transcript and enriched people list.
     auto &buffer = item->server->buffers[item->target];
-    this->RenderBuffer(*item->server, buffer);
+    this->RenderBuffer(*item->server, item->target, buffer);
     for (auto &person : buffer.people) {
         auto label = person.prefixes + person.nick;
         if (!person.account.empty() && person.account != "0" && person.account != "*") {
@@ -361,32 +361,67 @@ void IrcClientFrame::RenderMessages(const Server &server, const std::vector<Buff
     this->chat_output_->Thaw();
 }
 
-void IrcClientFrame::RenderBuffer(const Server &server, const Buffer &buffer) {
+void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buffer &buffer) {
+    // Initialize and clamp the buffer's bounded message window.
+    if (!buffer.view_initialized) {
+        buffer.view_end = buffer.messages.size();
+        buffer.view_start = buffer.view_end > 400 ? buffer.view_end - 400 : 0;
+        buffer.view_scroll = -1;
+        buffer.view_initialized = true;
+    }
+    buffer.view_start = std::min(buffer.view_start, buffer.messages.size());
+    buffer.view_end = std::min(std::max(buffer.view_end, buffer.view_start), buffer.messages.size());
+    if (buffer.view_end - buffer.view_start > 500) {
+        buffer.view_end = buffer.view_start + 500;
+    }
+
+    // Retain an edge message while replacing one half of the rendered window.
+    auto anchor_index = buffer.view_anchor;
+    bool anchor_at_bottom = buffer.view_anchor_at_bottom;
+    buffer.view_anchor.reset();
+    buffer.view_anchor_at_bottom = false;
+    long anchor_position = -1;
+    long scroll_marker_position = -1;
+    int messages_after_anchor = 0;
+
     // Render the history boundary or in-progress indicator first.
     this->chat_output_->Freeze();
     this->chat_output_->Clear();
     this->rendered_date_.clear();
     auto muted = this->MessageStyle();
     muted.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
-    if (buffer.history_loading) {
+    if (buffer.view_start == 0 && buffer.history_loading) {
         this->AppendStyledText("[Loading history...]\n", muted);
-    } else if (buffer.history_complete) {
+    } else if (buffer.view_start == 0 && buffer.history_complete) {
         this->AppendStyledText("[Beginning of available history]\n", muted);
     }
 
     // Render visible messages with a separator at the first unread item.
-    for (size_t i = 0; i < buffer.messages.size(); ++i) {
+    int visible_rows = std::max(
+            1,
+            this->chat_output_->GetClientSize().y / this->chat_output_->GetCharHeight() - 1);
+    for (size_t i = buffer.view_start; i < buffer.view_end; ++i) {
         if (this->ShouldHideMessage(server, buffer.messages[i])) {
             continue;
+        }
+        if (anchor_index.has_value() && *anchor_index == i) {
+            anchor_position = this->chat_output_->GetLastPosition();
+        }
+        if (anchor_position >= 0 && !anchor_at_bottom && scroll_marker_position < 0 &&
+                messages_after_anchor >= visible_rows) {
+            scroll_marker_position = this->chat_output_->GetLastPosition();
         }
         if (buffer.first_unread.has_value() && *buffer.first_unread == i) {
             this->AppendStyledText("[Unread messages]\n", muted);
         }
         this->AppendRenderedMessage(buffer.messages[i]);
+        if (anchor_position >= 0) {
+            ++messages_after_anchor;
+        }
     }
 
     // Add transient typing state below the stored transcript.
-    if (!buffer.typing.empty()) {
+    if (buffer.view_end == buffer.messages.size() && !buffer.typing.empty()) {
         std::string nicks;
         for (auto &entry : buffer.typing) {
             nicks += (nicks.empty() ? "" : ", ") + entry.first;
@@ -394,7 +429,40 @@ void IrcClientFrame::RenderBuffer(const Server &server, const Buffer &buffer) {
         this->AppendStyledText("[" + nicks + (buffer.typing.size() == 1 ? " is" : " are") +
                 " typing...]\n", muted);
     }
+
+    // Let GTK's deferred insertion scroll place the retained edge approximately where it was.
+    if (anchor_position >= 0) {
+        this->chat_output_->SetInsertionPoint(
+                anchor_at_bottom ? anchor_position :
+                        (scroll_marker_position >= 0 ? scroll_marker_position : this->chat_output_->GetLastPosition()));
+    } else if (buffer.view_scroll < 0) {
+        this->chat_output_->SetInsertionPointEnd();
+    } else {
+        this->chat_output_->SetInsertionPoint(0);
+    }
     this->chat_output_->Thaw();
+
+    // Restore ordinary saved offsets after GTK has processed its deferred insertion scroll.
+    auto generation = ++buffer.view_generation;
+    auto saved_scroll = buffer.view_scroll;
+    auto *server_pointer = &server;
+    this->CallAfter([this, server_pointer, target, generation, saved_scroll, anchor_position]() {
+        this->CallAfter([this, server_pointer, target, generation, saved_scroll, anchor_position]() {
+            auto selected = this->SelectedItem();
+            if (selected == nullptr || selected->server != server_pointer ||
+                    !IrcEquals(selected->target, target, server_pointer->case_mapping)) {
+                return;
+            }
+            auto current = this->FindBuffer(*server_pointer, target);
+            if (current == nullptr || current->view_generation != generation) {
+                return;
+            }
+            if (anchor_position < 0 && saved_scroll >= 0) {
+                this->chat_output_->SetScrollPos(wxVERTICAL, saved_scroll);
+            }
+            current->view_scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
+        });
+    });
 }
 
 BufferMessage IrcClientFrame::MessageFromIrc(
@@ -514,6 +582,10 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
     }
     auto target = message.target;
     Buffer *buffer = nullptr;
+    auto selected = this->SelectedItem();
+    bool selected_target = selected != nullptr && selected->server == &server &&
+            IrcEquals(selected->target, target, server.case_mapping);
+    bool follow_new_message = false;
 
     // Store server messages directly and conversation messages in a buffer.
     if (target.empty()) {
@@ -523,17 +595,39 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
                 server,
                 target,
                 this->IsChannel(server, target) ? BufferKind::Channel : BufferKind::Query);
+        bool widget_at_bottom = this->chat_output_->GetScrollPos(wxVERTICAL) +
+                this->chat_output_->GetScrollThumb(wxVERTICAL) >=
+                this->chat_output_->GetScrollRange(wxVERTICAL) - 1;
+        follow_new_message = selected_target &&
+                (!buffer->view_initialized ||
+                        (buffer->view_end == buffer->messages.size() && widget_at_bottom));
         buffer->messages.push_back(std::move(message));
         this->RecalculateUnread(server, target, *buffer);
         this->MaybeShowNotification(server, target, *buffer, buffer->messages.back());
     }
 
-    // Append immediately when the destination is selected and visible.
-    auto selected = this->SelectedItem();
-    if (selected != nullptr && selected->server == &server &&
-            IrcEquals(selected->target, target, server.case_mapping) &&
-            !this->ShouldHideMessage(server, target.empty() ? server.messages.back() : buffer->messages.back())) {
-        this->AppendRenderedMessage(target.empty() ? server.messages.back() : buffer->messages.back());
+    // Keep selected server transcripts on the simple append-only path.
+    if (target.empty() && selected_target && !this->ShouldHideMessage(server, server.messages.back())) {
+        this->AppendRenderedMessage(server.messages.back());
+        return;
+    }
+
+    // Follow live traffic only while the selected conversation is already at its newest edge.
+    if (buffer == nullptr || !follow_new_message) {
+        return;
+    }
+    if (!buffer->view_initialized) {
+        this->DisplaySelection();
+        return;
+    }
+    ++buffer->view_end;
+    buffer->view_scroll = -1;
+    if (buffer->view_end - buffer->view_start > 500) {
+        buffer->view_end = buffer->messages.size();
+        buffer->view_start = buffer->view_end > 400 ? buffer->view_end - 400 : 0;
+        this->DisplaySelection();
+    } else if (!this->ShouldHideMessage(server, buffer->messages.back())) {
+        this->AppendRenderedMessage(buffer->messages.back());
     }
 }
 
@@ -745,6 +839,19 @@ void IrcClientFrame::RecalculateUnread(Server &server, const std::string &target
 }
 
 void IrcClientFrame::OnTreeSelection(wxTreeEvent &event) {
+    // Save the previous buffer's native scroll offset before changing transcripts.
+    auto old_item = event.GetOldItem();
+    if (old_item.IsOk()) {
+        auto old_data = static_cast<BufferTreeData *>(this->tree_->GetItemData(old_item));
+        if (old_data != nullptr && !old_data->target.empty()) {
+            auto old_buffer = this->FindBuffer(*old_data->server, old_data->target);
+            if (old_buffer != nullptr) {
+                old_buffer->view_scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
+            }
+        }
+    }
+
+    // Mark the newly selected conversation as read before displaying it.
     auto selected = this->SelectedItem();
     if (selected != nullptr && !selected->target.empty()) {
         auto buffer = this->FindBuffer(*selected->server, selected->target);
@@ -775,32 +882,84 @@ void IrcClientFrame::OnActivate(wxActivateEvent &event) {
     event.Skip();
 }
 
-void IrcClientFrame::MaybeRequestOlderHistory() {
-    if (this->chat_output_->GetScrollPos(wxVERTICAL) > 0) {
-        return;
-    }
+void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
+    // Resolve the active conversation and remember its native scroll offset.
     auto selected = this->SelectedItem();
-    if (selected == nullptr || selected->target.empty() ||
-            selected->server->state != ConnectionState::Connected) {
+    if (selected == nullptr || selected->target.empty()) {
         return;
     }
-    this->RequestOlderHistory(*selected->server, selected->target);
+    auto buffer = this->FindBuffer(*selected->server, selected->target);
+    if (buffer == nullptr || !buffer->view_initialized) {
+        return;
+    }
+    auto scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
+    buffer->view_scroll = scroll;
+
+    // Replace the older half of the widget while retaining its first visible message.
+    if (direction <= 0 && scroll == 0 && buffer->view_start > 0) {
+        auto anchor = buffer->view_start;
+        while (anchor < buffer->view_end && this->ShouldHideMessage(*selected->server, buffer->messages[anchor])) {
+            ++anchor;
+        }
+        buffer->view_start = buffer->view_start > 250 ? buffer->view_start - 250 : 0;
+        buffer->view_end = std::min(buffer->view_start + 500, buffer->messages.size());
+        if (anchor < buffer->view_end) {
+            buffer->view_anchor = anchor;
+        }
+        buffer->view_anchor_at_bottom = false;
+        this->DisplaySelection();
+        return;
+    }
+
+    // Fetch another asynchronous page only after exhausting older in-memory messages.
+    if (direction <= 0 && scroll == 0) {
+        if (selected->server->state == ConnectionState::Connected) {
+            this->RequestOlderHistory(*selected->server, selected->target);
+        }
+        return;
+    }
+
+    // Replace the newer half when the scrollbar reaches the bottom edge.
+    bool at_bottom = scroll + this->chat_output_->GetScrollThumb(wxVERTICAL) >=
+            this->chat_output_->GetScrollRange(wxVERTICAL) - 1;
+    if (direction >= 0 && at_bottom && buffer->view_end < buffer->messages.size()) {
+        auto anchor = buffer->view_end;
+        while (anchor > buffer->view_start &&
+                this->ShouldHideMessage(*selected->server, buffer->messages[anchor - 1])) {
+            --anchor;
+        }
+        buffer->view_end = std::min(buffer->view_end + 250, buffer->messages.size());
+        buffer->view_start = buffer->view_end > 500 ? buffer->view_end - 500 : 0;
+        if (anchor > buffer->view_start) {
+            buffer->view_anchor = anchor - 1;
+        }
+        buffer->view_anchor_at_bottom = true;
+        this->DisplaySelection();
+    }
 }
 
 void IrcClientFrame::OnChatMouseWheel(wxMouseEvent &event) {
-    bool scrolling_up = event.GetWheelRotation() > 0;
+    int direction = event.GetWheelRotation() > 0 ? -1 : 1;
     event.Skip();
-    if (scrolling_up) {
-        this->CallAfter([this]() {
-            this->MaybeRequestOlderHistory();
-        });
-    }
+    this->CallAfter([this, direction]() {
+        this->MaybeMoveBufferWindow(direction);
+    });
 }
 
 void IrcClientFrame::OnChatScroll(wxScrollWinEvent &event) {
+    int direction = 0;
+    if (event.GetEventType() == wxEVT_SCROLLWIN_TOP ||
+            event.GetEventType() == wxEVT_SCROLLWIN_LINEUP ||
+            event.GetEventType() == wxEVT_SCROLLWIN_PAGEUP) {
+        direction = -1;
+    } else if (event.GetEventType() == wxEVT_SCROLLWIN_BOTTOM ||
+            event.GetEventType() == wxEVT_SCROLLWIN_LINEDOWN ||
+            event.GetEventType() == wxEVT_SCROLLWIN_PAGEDOWN) {
+        direction = 1;
+    }
     event.Skip();
-    this->CallAfter([this]() {
-        this->MaybeRequestOlderHistory();
+    this->CallAfter([this, direction]() {
+        this->MaybeMoveBufferWindow(direction);
     });
 }
 

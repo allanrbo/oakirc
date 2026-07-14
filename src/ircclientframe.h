@@ -81,7 +81,7 @@ private:
     void AppendFormattedText(const std::string &text, const wxTextAttr &base);
     void AppendRenderedMessage(const BufferMessage &message);
     void RenderMessages(const Server &server, const std::vector<BufferMessage> &messages);
-    void RenderBuffer(const Server &server, const Buffer &buffer);
+    void RenderBuffer(Server &server, const std::string &target, Buffer &buffer);
 
     // Normalize, deduplicate, and store incoming messages.
     BufferMessage MessageFromIrc(
@@ -108,7 +108,7 @@ private:
     void RecalculateUnread(Server &server, const std::string &target, Buffer &buffer);
     void OnTreeSelection(wxTreeEvent &event);
     void OnActivate(wxActivateEvent &event);
-    void MaybeRequestOlderHistory();
+    void MaybeMoveBufferWindow(int direction);
     void OnChatMouseWheel(wxMouseEvent &event);
     void OnChatScroll(wxScrollWinEvent &event);
     void OnTextUrl(wxTextUrlEvent &event);
