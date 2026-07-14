@@ -143,10 +143,13 @@ void IrcClientFrame::OnJoinChannel(wxCommandEvent &event) {
 }
 
 void IrcClientFrame::AppendProtocolTraceLine(wxTextCtrl &output, const ProtocolTraceEntry &entry) {
-    // Use stable direction labels and distinct colors for each side of the connection.
+    // Use high-contrast direction colors appropriate for the current system theme.
+    bool dark_background = output.GetBackgroundColour().GetLuminance() < 0.5;
+    auto incoming = dark_background ? wxColour(102, 194, 255) : wxColour(0, 80, 150);
+    auto outgoing = dark_background ? wxColour(126, 231, 135) : wxColour(22, 124, 46);
     wxTextAttr style;
     style.SetFontFamily(wxFONTFAMILY_TELETYPE);
-    style.SetTextColour(entry.incoming ? wxColour(0, 90, 160) : wxColour(30, 125, 45));
+    style.SetTextColour(entry.incoming ? incoming : outgoing);
     output.SetDefaultStyle(style);
     output.AppendText(wxString::FromUTF8(
             "[" + entry.timestamp + "] " + (entry.incoming ? "S -> C  " : "C -> S  ") +
