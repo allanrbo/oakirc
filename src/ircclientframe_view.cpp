@@ -204,6 +204,7 @@ wxTextAttr IrcClientFrame::MessageStyle() const {
     style.SetFont(this->chat_output_->GetFont());
     style.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
     style.SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
+    style.SetAlignment(wxTEXT_ALIGNMENT_LEFT);
     return style;
 }
 
@@ -276,12 +277,31 @@ void IrcClientFrame::AppendFormattedText(const std::string &text, const wxTextAt
 }
 
 void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
-    // Establish normal and muted styles and render the timestamp.
+    // Interpret IRCv3 server time as UTC and convert it to local time.
+    wxDateTime local_timestamp;
+    bool valid_timestamp = message.timestamp.size() >= 20 && message.timestamp[10] == 'T' &&
+            message.timestamp.back() == 'Z' &&
+            local_timestamp.ParseISOCombined(wxString::FromUTF8(message.timestamp.substr(0, 19)));
+    if (valid_timestamp) {
+        local_timestamp.MakeFromUTC();
+    }
+
+    // Establish normal and muted styles, adding a divider for each local day.
     auto normal = this->MessageStyle();
     auto muted = normal;
     muted.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
-    if (message.timestamp.size() >= 16 && message.timestamp[10] == 'T') {
-        this->AppendStyledText("[" + message.timestamp.substr(11, 5) + "] ", muted);
+    if (valid_timestamp) {
+        auto date = local_timestamp.FormatISODate().ToStdString(wxMBConvUTF8());
+        if (date != this->rendered_date_) {
+            auto divider = muted;
+            divider.SetAlignment(wxTEXT_ALIGNMENT_CENTER);
+            auto label = local_timestamp.Format("%A, %B ") +
+                    wxString::Format("%d", local_timestamp.GetDay()) + local_timestamp.Format(", %Y");
+            this->AppendStyledText(label.ToStdString(wxMBConvUTF8()) + "\n", divider);
+            this->rendered_date_ = date;
+        }
+        this->AppendStyledText(
+                "[" + local_timestamp.Format("%H:%M").ToStdString(wxMBConvUTF8()) + "] ", muted);
     }
 
     // Render the sender prefix and choose a body style by message type.
@@ -330,6 +350,7 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
 
 void IrcClientFrame::RenderMessages(const Server &server, const std::vector<BufferMessage> &messages) {
     this->chat_output_->Clear();
+    this->rendered_date_.clear();
     for (auto &message : messages) {
         if (!this->ShouldHideMessage(server, message)) {
             this->AppendRenderedMessage(message);
@@ -340,6 +361,7 @@ void IrcClientFrame::RenderMessages(const Server &server, const std::vector<Buff
 void IrcClientFrame::RenderBuffer(const Server &server, const Buffer &buffer) {
     // Render the history boundary or in-progress indicator first.
     this->chat_output_->Clear();
+    this->rendered_date_.clear();
     auto muted = this->MessageStyle();
     muted.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
     if (buffer.history_loading) {

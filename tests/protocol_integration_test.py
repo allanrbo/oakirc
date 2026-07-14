@@ -46,7 +46,7 @@ def run_server(listener, wire):
                 elif "CHATHISTORY LATEST #integration" in line:
                     connection.sendall(b":test BATCH +history chathistory #integration\r\n")
                     connection.sendall(
-                        b"@batch=history;time=2026-07-12T10:01:00.000Z;msgid=old "
+                        b"@batch=history;time=2026-07-12T01:01:00.000Z;msgid=old "
                         b":alice!u@h PRIVMSG #integration :history line\r\n"
                     )
                     connection.sendall(b":test BATCH -history\r\n")
@@ -121,7 +121,10 @@ count=0
     #
     # Act
     #
-    client = subprocess.Popen([sys.argv[1], "--config", config.name])
+    environment = os.environ.copy()
+    environment["LC_ALL"] = "C"
+    environment["TZ"] = "America/Los_Angeles"
+    client = subprocess.Popen([sys.argv[1], "--config", config.name], env=environment)
     try:
         window = wait_for_window("IRC Client - " + os.path.basename(config.name).removesuffix(".conf"))
         time.sleep(2)
@@ -155,6 +158,10 @@ count=0
     assert any("PRIVMSG #integration :\x01ACTION waves\x01" in line for line in wire)
     assert "history line" in transcript
     assert "live line" in transcript
+    assert "Saturday, July 11, 2026" in transcript
+    assert "Sunday, July 12, 2026" in transcript
+    assert "[18:01]" in transcript
+    assert "[03:02]" in transcript
 
 
 if __name__ == "__main__":

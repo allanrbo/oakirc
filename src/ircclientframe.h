@@ -39,6 +39,7 @@ private:
     size_t completion_index_ = 0;
     long completion_start_ = -1;
     long completion_end_ = -1;
+    std::string rendered_date_;
 
     // Keep the one active desktop notification and ignore rules.
     std::unique_ptr<wxNotificationMessage> notification_;
