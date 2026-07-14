@@ -18,7 +18,6 @@ private:
     wxConfigBase *config_;
     std::function<void()> settings_changed_;
     wxCheckBox *hide_histserv_events_;
-    wxCheckBox *spell_check_;
     wxCheckBox *notifications_;
     wxCheckBox *notify_channel_messages_;
     wxCheckBox *hide_notification_text_;

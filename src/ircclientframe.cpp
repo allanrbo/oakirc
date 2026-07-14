@@ -1,0 +1,442 @@
+#include "ircclientframe_internal.h"
+
+IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bool show_config_name) :
+            wxFrame(
+                    nullptr,
+                    wxID_ANY,
+                    show_config_name ? "IRC Client - " + wxFileName(wxString::FromUTF8(config_path)).GetName() :
+                                       "IRC Client"),
+            config_(config), config_path_(std::move(config_path)) {
+    this->CreateMenus();
+    this->CreateContent();
+    this->ApplyIcon();
+    this->SetMinSize(wxSize(720, 480));
+    this->SetSize(wxSize(1000, 650));
+    this->Centre();
+    this->CreateStatusBar();
+
+    this->Bind(wxEVT_SOCKET, &IrcClientFrame::OnSocket, this, ID_ServerSocket);
+    this->Bind(wxEVT_ACTIVATE, &IrcClientFrame::OnActivate, this);
+    this->tls_poll_timer_.Bind(wxEVT_TIMER, &IrcClientFrame::OnTlsPoll, this);
+    this->tls_poll_timer_.Start(50);
+    this->health_timer_.Bind(wxEVT_TIMER, &IrcClientFrame::OnHealthTimer, this);
+    this->health_timer_.Start(1000);
+    this->LoadIgnoreRules();
+    this->LoadServers();
+    this->ShowWelcome();
+
+    this->CallAfter([this]() {
+        this->tree_->SetFocus();
+        for (auto &server : this->servers_) {
+            if (server->desired_connected) {
+                this->Connect(*server);
+            }
+        }
+    });
+}
+
+IrcClientFrame::~IrcClientFrame() {
+    this->tls_poll_timer_.Stop();
+    this->health_timer_.Stop();
+    bool has_saved_server = false;
+    for (auto &server : this->servers_) {
+        if (!server->saved) {
+            continue;
+        }
+        has_saved_server = true;
+        if (server->state == ConnectionState::Connected) {
+            server->history_since = CurrentTimestamp();
+        }
+    }
+    if (has_saved_server) {
+        this->SaveServers();
+    }
+    for (auto &server : this->servers_) {
+        this->CleanupTls(*server);
+        if (server->socket != nullptr) {
+            server->socket->Notify(false);
+            server->socket->Destroy();
+            server->socket = nullptr;
+        }
+    }
+}
+
+void IrcClientFrame::CreateMenus() {
+    auto *menu_bar = new wxMenuBar;
+
+    auto *server_menu = new wxMenu;
+    server_menu->Append(ID_AddServer, "&Add Server...\tCtrl-N");
+    server_menu->Append(ID_EditServer, "&Edit Server...");
+    server_menu->Append(ID_ConnectServer, "&Connect");
+    server_menu->Append(ID_DisconnectServer, "Disconnec&t");
+    server_menu->Append(ID_DeleteServer, "&Delete Server...");
+    server_menu->Append(ID_ShowCertificate, "TLS &Certificate...");
+    server_menu->AppendSeparator();
+    server_menu->Append(wxID_EXIT, "E&xit\tCtrl-Q");
+    menu_bar->Append(server_menu, "&Server");
+
+    auto *edit_menu = new wxMenu;
+    edit_menu->Append(ID_FindBuffer, "&Find in Buffer...\tCtrl-F");
+    edit_menu->Append(ID_FindAllBuffers, "Find in &All Buffers...\tCtrl-Shift-F");
+    edit_menu->AppendSeparator();
+    edit_menu->Append(ID_IgnoreRules, "&Ignore Rules...");
+    edit_menu->Append(wxID_PREFERENCES);
+    menu_bar->Append(edit_menu, "&Edit");
+
+    auto *help_menu = new wxMenu;
+    help_menu->Append(ID_ShowCommands, "&Commands...");
+    help_menu->Append(ID_ShowLicenses, "&Licenses");
+    help_menu->Append(wxID_ABOUT);
+    menu_bar->Append(help_menu, "&Help");
+
+    this->SetMenuBar(menu_bar);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnAddServer, this, ID_AddServer);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnEditServer, this, ID_EditServer);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnConnectServer, this, ID_ConnectServer);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnDisconnectServer, this, ID_DisconnectServer);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnDeleteServer, this, ID_DeleteServer);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnShowCertificate, this, ID_ShowCertificate);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnFindBuffer, this, ID_FindBuffer);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnFindAllBuffers, this, ID_FindAllBuffers);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnIgnoreRules, this, ID_IgnoreRules);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnSettings, this, wxID_PREFERENCES);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnExit, this, wxID_EXIT);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnShowLicenses, this, ID_ShowLicenses);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnShowCommands, this, ID_ShowCommands);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnAbout, this, wxID_ABOUT);
+}
+
+void IrcClientFrame::CreateContent() {
+    auto *panel = new wxPanel(this);
+    auto *window_sizer = new wxBoxSizer(wxVERTICAL);
+    auto *channel_splitter = new SubtleSplitterWindow(
+            panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE);
+    auto *people_splitter = new SubtleSplitterWindow(
+            channel_splitter, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE);
+    auto *channel_panel = new wxPanel(channel_splitter);
+    auto *chat_panel = new wxPanel(people_splitter);
+    auto *people_panel = new wxPanel(people_splitter);
+
+    // Show saved servers and their conversations on the left.
+    auto *tree_sizer = new wxBoxSizer(wxVERTICAL);
+    this->buffer_filter_ = new wxSearchCtrl(channel_panel, wxID_ANY);
+    this->buffer_filter_->SetHint("Filter buffers");
+    this->buffer_filter_->ShowCancelButton(true);
+    this->buffer_filter_->Bind(wxEVT_TEXT, [this](wxCommandEvent &event) {
+        this->RebuildTree();
+    });
+    tree_sizer->Add(this->buffer_filter_, 0, wxEXPAND | wxBOTTOM, 4);
+    this->tree_ = new wxTreeCtrl(
+            channel_panel,
+            wxID_ANY,
+            wxDefaultPosition,
+            wxSize(200, -1),
+            wxTR_HIDE_ROOT | wxTR_HAS_BUTTONS | wxTR_NO_LINES | wxTR_SINGLE);
+    this->tree_root_ = this->tree_->AddRoot("Servers");
+    this->tree_->Bind(wxEVT_TREE_SEL_CHANGED, &IrcClientFrame::OnTreeSelection, this);
+    this->tree_->Bind(wxEVT_TREE_ITEM_MENU, &IrcClientFrame::OnTreeMenu, this);
+    tree_sizer->Add(this->tree_, 1, wxEXPAND);
+    channel_panel->SetSizer(tree_sizer);
+
+    // Keep the conversation and message entry in the center.
+    auto *chat_sizer = new wxBoxSizer(wxVERTICAL);
+    this->chat_output_ = new wxTextCtrl(
+            chat_panel,
+            wxID_ANY,
+            wxEmptyString,
+            wxDefaultPosition,
+            wxDefaultSize,
+            wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2 | wxTE_AUTO_URL);
+    this->chat_output_->Bind(wxEVT_MOUSEWHEEL, &IrcClientFrame::OnChatMouseWheel, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_THUMBRELEASE, &IrcClientFrame::OnChatScroll, this);
+    this->chat_output_->Bind(wxEVT_TEXT_URL, &IrcClientFrame::OnTextUrl, this);
+    chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 4);
+    this->input_ = new wxTextCtrl(
+            chat_panel,
+            wxID_ANY,
+            wxEmptyString,
+            wxDefaultPosition,
+            wxSize(-1, 70),
+            wxTE_MULTILINE | wxTE_PROCESS_ENTER);
+    this->input_->SetHint("Type a message, /join #channel, or /query nickname");
+    this->input_->Bind(wxEVT_KEY_DOWN, &IrcClientFrame::OnInputKeyDown, this);
+    this->input_->Bind(wxEVT_TEXT, &IrcClientFrame::OnInputChanged, this);
+    chat_sizer->Add(this->input_, 0, wxEXPAND);
+    chat_panel->SetSizer(chat_sizer);
+
+    // Use a fixed-width font for conversation text and message composition.
+    wxFont chat_font(wxFontInfo(this->GetFont().GetPointSize()).Family(wxFONTFAMILY_TELETYPE));
+    this->chat_output_->SetFont(chat_font);
+    this->input_->SetFont(chat_font);
+
+    // Show the people in the active channel on the right.
+    auto *people_sizer = new wxBoxSizer(wxVERTICAL);
+    this->people_ = new wxListBox(people_panel, wxID_ANY);
+    this->people_->Bind(wxEVT_CONTEXT_MENU, &IrcClientFrame::OnPeopleMenu, this);
+    this->people_->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent &event) {
+        auto server = this->SelectedServer();
+        if (server != nullptr && event.GetSelection() != wxNOT_FOUND) {
+            auto nick = this->people_->GetString(event.GetSelection()).ToStdString(wxMBConvUTF8());
+            while (!nick.empty() && server->prefix_symbols.find(nick[0]) != std::string::npos) {
+                nick.erase(0, 1);
+            }
+            nick = nick.substr(0, nick.find(' '));
+            this->Query(*server, nick);
+        }
+    });
+    people_sizer->Add(this->people_, 1, wxEXPAND);
+    people_panel->SetSizer(people_sizer);
+
+    // Let both sidebars be resized while the chat area absorbs window resizing.
+    people_splitter->SetMinimumPaneSize(80);
+    people_splitter->SetSashGravity(1.0);
+    people_splitter->SplitVertically(chat_panel, people_panel, -180);
+    channel_splitter->SetMinimumPaneSize(80);
+    channel_splitter->SetSashGravity(0.0);
+    channel_splitter->SplitVertically(channel_panel, people_splitter, 200);
+    window_sizer->Add(channel_splitter, 1, wxEXPAND | wxALL, 4);
+    panel->SetSizer(window_sizer);
+}
+
+void IrcClientFrame::LoadIgnoreRules() {
+    auto count = this->config_->ReadLong("/ignore_rules/count", 0);
+    for (long i = 0; i < count; ++i) {
+        auto path = "/ignore_rules/" + std::to_string(i);
+        IgnoreRule rule;
+        rule.network = this->config_->Read(path + "/network", "").ToStdString(wxMBConvUTF8());
+        rule.target = this->config_->Read(path + "/target", "").ToStdString(wxMBConvUTF8());
+        rule.nick = this->config_->Read(path + "/nick", "").ToStdString(wxMBConvUTF8());
+        rule.account = this->config_->Read(path + "/account", "").ToStdString(wxMBConvUTF8());
+        rule.hostmask = this->config_->Read(path + "/hostmask", "").ToStdString(wxMBConvUTF8());
+        rule.type = this->config_->Read(path + "/type", "all").ToStdString(wxMBConvUTF8());
+        rule.text = this->config_->Read(path + "/text", "").ToStdString(wxMBConvUTF8());
+        rule.regular_expression = this->config_->ReadBool(path + "/regular_expression", false);
+        rule.expires = this->config_->ReadLong(path + "/expires", 0);
+        if (rule.expires == 0 || rule.expires > std::time(nullptr)) {
+            this->ignore_rules_.push_back(std::move(rule));
+        }
+    }
+}
+
+void IrcClientFrame::SaveIgnoreRules() {
+    this->config_->SetPath("/");
+    this->config_->DeleteGroup("ignore_rules");
+    this->config_->Write("/ignore_rules/count", static_cast<long>(this->ignore_rules_.size()));
+    for (size_t i = 0; i < this->ignore_rules_.size(); ++i) {
+        auto path = "/ignore_rules/" + std::to_string(i);
+        auto &rule = this->ignore_rules_[i];
+        this->config_->Write(path + "/network", wxString::FromUTF8(rule.network));
+        this->config_->Write(path + "/target", wxString::FromUTF8(rule.target));
+        this->config_->Write(path + "/nick", wxString::FromUTF8(rule.nick));
+        this->config_->Write(path + "/account", wxString::FromUTF8(rule.account));
+        this->config_->Write(path + "/hostmask", wxString::FromUTF8(rule.hostmask));
+        this->config_->Write(path + "/type", wxString::FromUTF8(rule.type));
+        this->config_->Write(path + "/text", wxString::FromUTF8(rule.text));
+        this->config_->Write(path + "/regular_expression", rule.regular_expression);
+        this->config_->Write(path + "/expires", rule.expires);
+    }
+    this->config_->Flush();
+}
+
+bool IrcClientFrame::ShouldIgnore(const Server &server, const BufferMessage &message) const {
+    auto matches = [](const std::string &pattern, const std::string &value) {
+        return pattern.empty() || wxMatchWild(
+                wxString::FromUTF8(Lowercase(pattern)), wxString::FromUTF8(Lowercase(value)), false);
+    };
+    auto type = message.type == MessageType::Chat ? "chat" :
+            message.type == MessageType::Notice ? "notice" :
+            message.type == MessageType::Action ? "action" :
+            message.type == MessageType::Join ? "join" :
+            message.type == MessageType::Part ? "part" :
+            message.type == MessageType::Error ? "error" : "status";
+    for (auto &rule : this->ignore_rules_) {
+        if (rule.expires != 0 && rule.expires <= std::time(nullptr)) {
+            continue;
+        }
+        if (!matches(rule.network, server.config.name) || !matches(rule.target, message.target) ||
+                !matches(rule.nick, message.sender) || !matches(rule.account, message.account) ||
+                !matches(rule.hostmask, message.source) || (rule.type != "all" && rule.type != type)) {
+            continue;
+        }
+        if (rule.text.empty()) {
+            return true;
+        }
+        auto text = StripIrcFormatting(message.text);
+        if (rule.regular_expression) {
+            try {
+                if (std::regex_search(text, std::regex(rule.text, std::regex::icase))) {
+                    return true;
+                }
+            } catch (const std::regex_error &) {
+                continue;
+            }
+        } else if (Lowercase(text).find(Lowercase(rule.text)) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool IrcClientFrame::ShouldHideMessage(const Server &server, const BufferMessage &message) const {
+    return this->config_->ReadBool("/hide_histserv_events", false) &&
+            IrcEquals(message.sender, "HistServ", server.case_mapping) &&
+            IsNoisyHistServText(message.text);
+}
+
+void IrcClientFrame::LoadServers() {
+    long count = this->config_->ReadLong("/servers/count", 0);
+    for (long i = 0; i < count; ++i) {
+        std::string path = "/servers/" + std::to_string(i);
+        ServerConfig server;
+        server.name = this->config_->Read(path + "/name", "").ToStdString(wxMBConvUTF8());
+        server.host = this->config_->Read(path + "/host", "").ToStdString(wxMBConvUTF8());
+        server.port = this->config_->ReadLong(path + "/port", 6697);
+        server.nickname = this->config_->Read(path + "/nickname", "").ToStdString(wxMBConvUTF8());
+        server.account = this->config_->Read(path + "/account", "").ToStdString(wxMBConvUTF8());
+        server.tls = this->config_->ReadBool(path + "/tls", server.port != 6667);
+        server.verify_tls = this->config_->ReadBool(path + "/verify_tls", true);
+        server.tls_fingerprint = this->config_->Read(path + "/tls_fingerprint", "").ToStdString(wxMBConvUTF8());
+        server.client_certificate = this->config_->Read(path + "/client_certificate", "").ToStdString(wxMBConvUTF8());
+        server.client_key = this->config_->Read(path + "/client_key", "").ToStdString(wxMBConvUTF8());
+        if (server.name.empty() || server.host.empty() || server.nickname.empty()) {
+            continue;
+        }
+
+        auto saved_server = this->AddServer(server, true);
+        saved_server->desired_connected = this->config_->ReadBool(path + "/desired_connected", false);
+        saved_server->history_since = this->config_->Read(
+                path + "/history_since", "").ToStdString(wxMBConvUTF8());
+        long channel_count = this->config_->ReadLong(path + "/channels/count", 0);
+        for (long channel = 0; channel < channel_count; ++channel) {
+            auto name = this->config_->Read(
+                    path + "/channels/" + std::to_string(channel), "").ToStdString(wxMBConvUTF8());
+            if (!name.empty()) {
+                saved_server->config.channels.push_back(name);
+                auto &buffer = this->EnsureBuffer(*saved_server, name, BufferKind::Channel);
+                buffer.desired_joined = this->config_->ReadBool(
+                        path + "/channels/" + std::to_string(channel) + "/joined", true);
+                buffer.last_read_message_id = this->config_->Read(
+                        path + "/channel_reads/" + std::to_string(channel) + "/message_id", "")
+                                                      .ToStdString(wxMBConvUTF8());
+                buffer.last_read_timestamp = this->config_->Read(
+                        path + "/channel_reads/" + std::to_string(channel) + "/timestamp", "")
+                                                     .ToStdString(wxMBConvUTF8());
+            }
+        }
+        long query_count = this->config_->ReadLong(path + "/queries/count", 0);
+        for (long query = 0; query < query_count; ++query) {
+            auto name = this->config_->Read(
+                    path + "/queries/" + std::to_string(query), "").ToStdString(wxMBConvUTF8());
+            if (!name.empty()) {
+                saved_server->config.queries.push_back(name);
+                auto &buffer = this->EnsureBuffer(*saved_server, name, BufferKind::Query);
+                buffer.last_read_message_id = this->config_->Read(
+                        path + "/query_reads/" + std::to_string(query) + "/message_id", "")
+                                                      .ToStdString(wxMBConvUTF8());
+                buffer.last_read_timestamp = this->config_->Read(
+                        path + "/query_reads/" + std::to_string(query) + "/timestamp", "")
+                                                     .ToStdString(wxMBConvUTF8());
+            }
+        }
+    }
+}
+
+void IrcClientFrame::SaveServers() {
+    this->config_->SetPath("/");
+    this->config_->DeleteGroup("servers");
+
+    long saved_count = 0;
+    for (auto &server : this->servers_) {
+        if (!server->saved) {
+            continue;
+        }
+
+        std::string path = "/servers/" + std::to_string(saved_count);
+        this->config_->Write(path + "/name", wxString::FromUTF8(server->config.name));
+        this->config_->Write(path + "/host", wxString::FromUTF8(server->config.host));
+        this->config_->Write(path + "/port", server->config.port);
+        this->config_->Write(path + "/nickname", wxString::FromUTF8(server->config.nickname));
+        this->config_->Write(path + "/account", wxString::FromUTF8(server->config.account));
+        this->config_->Write(path + "/tls", server->config.tls);
+        this->config_->Write(path + "/verify_tls", server->config.verify_tls);
+        this->config_->Write(path + "/tls_fingerprint", wxString::FromUTF8(server->config.tls_fingerprint));
+        this->config_->Write(path + "/client_certificate", wxString::FromUTF8(server->config.client_certificate));
+        this->config_->Write(path + "/client_key", wxString::FromUTF8(server->config.client_key));
+        this->config_->Write(path + "/desired_connected", server->desired_connected);
+        this->config_->Write(path + "/history_since", wxString::FromUTF8(server->history_since));
+        this->config_->Write(path + "/channels/count", static_cast<long>(server->config.channels.size()));
+        for (size_t channel = 0; channel < server->config.channels.size(); ++channel) {
+            this->config_->Write(
+                    path + "/channels/" + std::to_string(channel),
+                    wxString::FromUTF8(server->config.channels[channel]));
+            auto buffer = this->FindBuffer(*server, server->config.channels[channel]);
+            if (buffer != nullptr) {
+                this->config_->Write(
+                        path + "/channels/" + std::to_string(channel) + "/joined",
+                        buffer->desired_joined);
+                this->config_->Write(
+                        path + "/channel_reads/" + std::to_string(channel) + "/message_id",
+                        wxString::FromUTF8(buffer->last_read_message_id));
+                this->config_->Write(
+                        path + "/channel_reads/" + std::to_string(channel) + "/timestamp",
+                        wxString::FromUTF8(buffer->last_read_timestamp));
+            }
+        }
+        this->config_->Write(path + "/queries/count", static_cast<long>(server->config.queries.size()));
+        for (size_t query = 0; query < server->config.queries.size(); ++query) {
+            this->config_->Write(
+                    path + "/queries/" + std::to_string(query),
+                    wxString::FromUTF8(server->config.queries[query]));
+            auto buffer = this->FindBuffer(*server, server->config.queries[query]);
+            if (buffer != nullptr) {
+                this->config_->Write(
+                        path + "/query_reads/" + std::to_string(query) + "/message_id",
+                        wxString::FromUTF8(buffer->last_read_message_id));
+                this->config_->Write(
+                        path + "/query_reads/" + std::to_string(query) + "/timestamp",
+                        wxString::FromUTF8(buffer->last_read_timestamp));
+            }
+        }
+        ++saved_count;
+    }
+    this->config_->Write("/servers/count", saved_count);
+    this->config_->Flush();
+}
+
+Server *IrcClientFrame::AddServer(const ServerConfig &config, bool saved) {
+    auto server = std::make_unique<Server>();
+    server->config = config;
+    server->saved = saved;
+    auto result = server.get();
+    result->reconnect_timer = std::make_unique<wxTimer>();
+    result->reconnect_timer->Bind(wxEVT_TIMER, [this, result](wxTimerEvent &event) {
+        this->StartConnection(*result);
+    });
+    result->tree_item = this->tree_->AppendItem(
+            this->tree_root_,
+            wxString::FromUTF8(config.name) + " (disconnected)",
+            -1,
+            -1,
+            new BufferTreeData(result, ""));
+    this->servers_.push_back(std::move(server));
+    return result;
+}
+
+void IrcClientFrame::ApplyIcon() {
+#if defined(__WXMSW__)
+    wxIcon icon("appicon", wxBITMAP_TYPE_ICO_RESOURCE, 32, 32);
+#else
+    wxIcon icon(appicon);
+#endif
+    if (icon.IsOk()) {
+        this->SetIcon(icon);
+    }
+}
+
+void IrcClientFrame::OnExit(wxCommandEvent &event) {
+    this->Close(true);
+}
+
+wxFrame *CreateIrcClientFrame(wxConfigBase *config, std::string config_path, bool show_config_name) {
+    return new IrcClientFrame(config, std::move(config_path), show_config_name);
+}

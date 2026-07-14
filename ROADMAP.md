@@ -106,7 +106,6 @@ and basic navigation.
 - Support `/me`.
 - Handle pasted multiline text safely.
 - Support draft multiline messages.
-- Provide configurable spell checking.
 
 ### 9. Essential commands
 

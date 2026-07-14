@@ -1,0 +1,711 @@
+#include "ircclientframe_internal.h"
+
+bool IrcClientFrame::IsChannel(const Server &server, const std::string &target) const {
+    return !target.empty() && server.channel_types.find(target[0]) != std::string::npos;
+}
+
+bool IrcClientFrame::BufferMatchesFilter(const std::string &target) const {
+    auto filter = Lowercase(this->buffer_filter_->GetValue().ToStdString(wxMBConvUTF8()));
+    return filter.empty() || Lowercase(target).find(filter) != std::string::npos;
+}
+
+void IrcClientFrame::AddBufferTreeItem(Server &server, const std::string &target, Buffer &buffer) {
+    if (!this->BufferMatchesFilter(target)) {
+        buffer.tree_item = wxTreeItemId();
+        return;
+    }
+    buffer.tree_item = this->tree_->AppendItem(
+            server.tree_item,
+            wxString::FromUTF8(target),
+            -1,
+            -1,
+            new BufferTreeData(&server, target));
+    this->UpdateBufferLabel(server, target, buffer);
+}
+
+void IrcClientFrame::RebuildTree() {
+    auto selected = this->SelectedItem();
+    auto *selected_server = selected == nullptr ? nullptr : selected->server;
+    auto selected_target = selected == nullptr ? std::string() : selected->target;
+
+    this->tree_->DeleteAllItems();
+    this->tree_root_ = this->tree_->AddRoot("Servers");
+    for (auto &server : this->servers_) {
+        server->tree_item = this->tree_->AppendItem(
+                this->tree_root_,
+                wxString::FromUTF8(server->config.name),
+                -1,
+                -1,
+                new BufferTreeData(server.get(), ""));
+        this->UpdateServerLabel(*server);
+        std::set<std::string> added;
+        for (auto &target : server->config.channels) {
+            auto buffer = this->FindBuffer(*server, target);
+            if (buffer != nullptr) {
+                this->AddBufferTreeItem(*server, target, *buffer);
+                added.insert(IrcCasefold(target, server->case_mapping));
+            }
+        }
+        for (auto &target : server->config.queries) {
+            auto buffer = this->FindBuffer(*server, target);
+            if (buffer != nullptr) {
+                this->AddBufferTreeItem(*server, target, *buffer);
+                added.insert(IrcCasefold(target, server->case_mapping));
+            }
+        }
+        for (auto &entry : server->buffers) {
+            if (added.count(IrcCasefold(entry.first, server->case_mapping)) == 0) {
+                this->AddBufferTreeItem(*server, entry.first, entry.second);
+            }
+        }
+        this->tree_->Expand(server->tree_item);
+    }
+
+    if (selected_server != nullptr) {
+        auto buffer = selected_target.empty() ? nullptr : this->FindBuffer(*selected_server, selected_target);
+        this->tree_->SelectItem(
+                buffer != nullptr && buffer->tree_item.IsOk() ? buffer->tree_item : selected_server->tree_item);
+    }
+}
+
+Buffer &IrcClientFrame::EnsureBuffer(Server &server, const std::string &target, BufferKind kind) {
+    auto found = std::find_if(server.buffers.begin(), server.buffers.end(), [&](const auto &entry) {
+        return IrcEquals(entry.first, target, server.case_mapping);
+    });
+    if (found != server.buffers.end()) {
+        return found->second;
+    }
+
+    Buffer buffer;
+    buffer.kind = kind;
+    auto inserted = server.buffers.emplace(target, std::move(buffer));
+    this->AddBufferTreeItem(server, target, inserted.first->second);
+    this->tree_->Expand(server.tree_item);
+    return inserted.first->second;
+}
+
+void IrcClientFrame::UpdateBufferLabel(Server &server, const std::string &target, Buffer &buffer) {
+    if (!buffer.tree_item.IsOk()) {
+        return;
+    }
+    wxString label = wxString::FromUTF8(target);
+    if (buffer.kind == BufferKind::Channel) {
+        if (buffer.channel_state == ChannelState::Offline) {
+            label += " (offline)";
+        } else if (buffer.channel_state == ChannelState::Joining) {
+            label += " (joining)";
+        } else if (buffer.channel_state == ChannelState::Parted) {
+            label += " (parted)";
+        } else if (buffer.channel_state == ChannelState::Kicked) {
+            label += " (kicked)";
+        } else if (buffer.channel_state == ChannelState::Failed) {
+            label += " (failed)";
+        }
+    }
+    if (buffer.unread_kind == UnreadKind::Highlight) {
+        label += " [! " + std::to_string(buffer.unread_count) + "]";
+    } else if (buffer.unread_kind == UnreadKind::DirectMessage) {
+        label += " [DM " + std::to_string(buffer.unread_count) + "]";
+    } else if (buffer.unread_kind == UnreadKind::Activity) {
+        label += " [" + std::to_string(buffer.unread_count) + "]";
+    }
+    this->tree_->SetItemText(buffer.tree_item, label);
+    this->tree_->SetItemBold(buffer.tree_item, buffer.unread_kind != UnreadKind::None);
+}
+
+void IrcClientFrame::ShowWelcome() {
+    if (this->servers_.empty()) {
+        this->chat_output_->ChangeValue(
+                "No servers have been added.\n\n"
+                "Use Server > Add Server... or type /connect localhost:6697 below.");
+    }
+}
+
+void IrcClientFrame::UpdateServerLabel(Server &server) {
+    wxString label = wxString::FromUTF8(server.config.name) + " (disconnected)";
+    if (server.state == ConnectionState::Connecting) {
+        label = wxString::FromUTF8(server.config.name) + " (connecting)";
+    } else if (server.state == ConnectionState::Connected) {
+        label = wxString::FromUTF8(server.config.name);
+        if (server.config.tls && !server.config.verify_tls && server.config.tls_fingerprint.empty()) {
+            label += " (insecure TLS)";
+        }
+    }
+    this->tree_->SetItemText(server.tree_item, label);
+}
+
+BufferTreeData *IrcClientFrame::SelectedItem() const {
+    auto selection = this->tree_->GetSelection();
+    if (!selection.IsOk()) {
+        return nullptr;
+    }
+    return static_cast<BufferTreeData *>(this->tree_->GetItemData(selection));
+}
+
+Server *IrcClientFrame::SelectedServer() const {
+    auto item = this->SelectedItem();
+    return item == nullptr ? nullptr : item->server;
+}
+
+void IrcClientFrame::DisplaySelection() {
+    auto item = this->SelectedItem();
+    this->people_->Clear();
+    if (item == nullptr) {
+        this->ShowWelcome();
+        return;
+    }
+
+    if (item->target.empty()) {
+        this->RenderMessages(*item->server, item->server->messages);
+        return;
+    }
+
+    auto &buffer = item->server->buffers[item->target];
+    this->RenderBuffer(*item->server, buffer);
+    for (auto &person : buffer.people) {
+        auto label = person.prefixes + person.nick;
+        if (!person.account.empty() && person.account != "0" && person.account != "*") {
+            label += " [" + person.account + "]";
+        }
+        if (!person.username.empty() && !person.hostname.empty()) {
+            label += " (" + person.username + "@" + person.hostname + ")";
+        }
+        if (person.away) {
+            label += " [away]";
+        }
+        this->people_->Append(wxString::FromUTF8(label));
+    }
+}
+
+void IrcClientFrame::ApplyMessagePreferences() {
+    for (auto &server : this->servers_) {
+        for (auto &entry : server->buffers) {
+            this->RecalculateUnread(*server, entry.first, entry.second);
+        }
+    }
+    this->DisplaySelection();
+}
+
+wxTextAttr IrcClientFrame::MessageStyle() const {
+    wxTextAttr style;
+    style.SetFont(this->chat_output_->GetFont());
+    style.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
+    style.SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
+    return style;
+}
+
+wxColour IrcClientFrame::IrcColour(const std::string &value, const wxColour &fallback) const {
+    if (value.empty()) {
+        return fallback;
+    }
+    if (value[0] == '#') {
+        wxColour colour(wxString::FromUTF8(value));
+        return colour.IsOk() ? colour : fallback;
+    }
+
+    long index;
+    if (!wxString::FromUTF8(value).ToLong(&index)) {
+        return fallback;
+    }
+    static const char *colours[] = {
+        "#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c", "#fc7f00",
+        "#ffff00", "#00fc00", "#009393", "#00ffff", "#0000fc", "#ff00ff", "#7f7f7f", "#d2d2d2"
+    };
+    if (index < 0 || index >= static_cast<long>(std::size(colours))) {
+        return fallback;
+    }
+    return wxColour(colours[index]);
+}
+
+wxColour IrcClientFrame::NickColour(const std::string &nick) const {
+    unsigned int hash = 5381;
+    for (unsigned char c : nick) {
+        hash = hash * 33 + c;
+    }
+    bool dark = wxSystemSettings::GetAppearance().IsDark();
+    static const char *dark_colours[] = {
+        "#65b7ff", "#72d572", "#ff9e80", "#ce93d8", "#ffd166", "#80cbc4"
+    };
+    static const char *light_colours[] = {
+        "#005bbb", "#287a28", "#b52b00", "#7b1fa2", "#986500", "#00796b"
+    };
+    return wxColour(dark ? dark_colours[hash % std::size(dark_colours)] :
+                           light_colours[hash % std::size(light_colours)]);
+}
+
+void IrcClientFrame::AppendStyledText(const std::string &text, const wxTextAttr &style) {
+    this->chat_output_->SetDefaultStyle(style);
+    this->chat_output_->AppendText(wxString::FromUTF8(text));
+}
+
+void IrcClientFrame::AppendFormattedText(const std::string &text, const wxTextAttr &base) {
+    for (auto &span : ParseIrcFormatting(text)) {
+        auto style = base;
+        auto font = style.GetFont();
+        font.SetWeight(span.bold ? wxFONTWEIGHT_BOLD : font.GetWeight());
+        font.SetStyle(span.italic ? wxFONTSTYLE_ITALIC : font.GetStyle());
+        font.SetUnderlined(span.underline || font.GetUnderlined());
+        font.SetStrikethrough(span.strikethrough || font.GetStrikethrough());
+        style.SetFont(font);
+        style.SetTextColour(this->IrcColour(span.foreground, style.GetTextColour()));
+        style.SetBackgroundColour(this->IrcColour(span.background, style.GetBackgroundColour()));
+        if (span.reverse) {
+            auto foreground = style.GetTextColour();
+            style.SetTextColour(style.GetBackgroundColour());
+            style.SetBackgroundColour(foreground);
+        }
+        this->AppendStyledText(span.text, style);
+    }
+}
+
+void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
+    auto normal = this->MessageStyle();
+    auto muted = normal;
+    muted.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+    if (message.timestamp.size() >= 16 && message.timestamp[10] == 'T') {
+        this->AppendStyledText("[" + message.timestamp.substr(11, 5) + "] ", muted);
+    }
+
+    auto body = normal;
+    if (message.type == MessageType::Chat) {
+        this->AppendStyledText("<", normal);
+        auto nick = normal;
+        nick.SetTextColour(this->NickColour(message.sender));
+        auto font = nick.GetFont();
+        font.SetWeight(wxFONTWEIGHT_BOLD);
+        nick.SetFont(font);
+        this->AppendStyledText(message.sender, nick);
+        this->AppendStyledText("> ", normal);
+    } else if (message.type == MessageType::Notice) {
+        this->AppendStyledText("-" + message.sender + "- ", muted);
+        body = muted;
+    } else if (message.type == MessageType::Action) {
+        this->AppendStyledText("* " + message.sender + " ", this->MessageStyle());
+        auto font = body.GetFont();
+        font.SetStyle(wxFONTSTYLE_ITALIC);
+        body.SetFont(font);
+    } else if (message.type == MessageType::Error) {
+        body.SetTextColour(wxColour("#d32f2f"));
+        auto font = body.GetFont();
+        font.SetWeight(wxFONTWEIGHT_BOLD);
+        body.SetFont(font);
+    } else if (message.type == MessageType::Status || message.type == MessageType::Join ||
+            message.type == MessageType::Part) {
+        body = muted;
+    }
+    this->AppendFormattedText(message.text, body);
+    if (!message.reply_to.empty()) {
+        this->AppendStyledText(" [reply to " + message.reply_to + "]", muted);
+    }
+    for (auto &reaction : message.reactions) {
+        std::string senders;
+        for (auto &sender : reaction.second) {
+            senders += (senders.empty() ? "" : ", ") + sender;
+        }
+        this->AppendStyledText(" [" + reaction.first + " " + senders + "]", muted);
+    }
+    this->AppendStyledText("\n", normal);
+}
+
+void IrcClientFrame::RenderMessages(const Server &server, const std::vector<BufferMessage> &messages) {
+    this->chat_output_->Clear();
+    for (auto &message : messages) {
+        if (!this->ShouldHideMessage(server, message)) {
+            this->AppendRenderedMessage(message);
+        }
+    }
+}
+
+void IrcClientFrame::RenderBuffer(const Server &server, const Buffer &buffer) {
+    this->chat_output_->Clear();
+    auto muted = this->MessageStyle();
+    muted.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+    if (buffer.history_loading) {
+        this->AppendStyledText("[Loading history...]\n", muted);
+    } else if (buffer.history_complete) {
+        this->AppendStyledText("[Beginning of available history]\n", muted);
+    }
+    for (size_t i = 0; i < buffer.messages.size(); ++i) {
+        if (this->ShouldHideMessage(server, buffer.messages[i])) {
+            continue;
+        }
+        if (buffer.first_unread.has_value() && *buffer.first_unread == i) {
+            this->AppendStyledText("[Unread messages]\n", muted);
+        }
+        this->AppendRenderedMessage(buffer.messages[i]);
+    }
+    if (!buffer.typing.empty()) {
+        std::string nicks;
+        for (auto &entry : buffer.typing) {
+            nicks += (nicks.empty() ? "" : ", ") + entry.first;
+        }
+        this->AppendStyledText("[" + nicks + (buffer.typing.size() == 1 ? " is" : " are") +
+                " typing...]\n", muted);
+    }
+}
+
+BufferMessage IrcClientFrame::MessageFromIrc(
+            Server &server,
+            const std::string &target,
+            MessageType type,
+            const IrcMessage &source,
+            const std::string &text) const {
+    BufferMessage message;
+    auto time = source.tags.find("time");
+    message.timestamp = time == source.tags.end() ? CurrentTimestamp() : time->second;
+    message.sender = source.Nick();
+    message.source = source.prefix;
+    auto account = source.tags.find("account");
+    if (account != source.tags.end()) {
+        message.account = account->second;
+    }
+    message.target = target;
+    message.type = type;
+    message.text = text;
+    message.tags = source.tags;
+    auto message_id = source.tags.find("msgid");
+    if (message_id == source.tags.end()) {
+        message_id = source.tags.find("draft/msgid");
+    }
+    if (message_id != source.tags.end()) {
+        message.message_id = message_id->second;
+    }
+    auto batch = source.tags.find("batch");
+    if (batch != source.tags.end()) {
+        message.batch = batch->second;
+        message.historical = server.history_batches.count(message.batch) != 0;
+    }
+    auto label = source.tags.find("label");
+    if (label != source.tags.end()) {
+        message.response_label = label->second;
+    } else if (!message.batch.empty()) {
+        auto response = server.response_batches.find(message.batch);
+        if (response != server.response_batches.end()) {
+            message.response_label = response->second;
+        }
+    }
+    auto reply = source.tags.find("+reply");
+    if (reply != source.tags.end()) {
+        message.reply_to = reply->second;
+    }
+    return message;
+}
+
+bool IrcClientFrame::HasMessage(const Server &server, const BufferMessage &candidate) const {
+    auto matches = [&](const BufferMessage &message) {
+        bool same_content = message.timestamp == candidate.timestamp && message.sender == candidate.sender &&
+                IrcEquals(message.target, candidate.target, server.case_mapping) &&
+                message.type == candidate.type && message.text == candidate.text;
+        if (!candidate.message_id.empty()) {
+            return message.message_id == candidate.message_id ||
+                    (message.message_id.empty() && same_content);
+        }
+        return message.message_id.empty() && same_content;
+    };
+    if (std::find_if(server.messages.begin(), server.messages.end(), matches) != server.messages.end()) {
+        return true;
+    }
+    for (auto &entry : server.buffers) {
+        if (std::find_if(entry.second.messages.begin(), entry.second.messages.end(), matches) !=
+                entry.second.messages.end()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void IrcClientFrame::Append(Server &server, BufferMessage message) {
+    if (this->ShouldIgnore(server, message)) {
+        return;
+    }
+    if (message.historical) {
+        auto batch = server.history_batches.find(message.batch);
+        if (batch != server.history_batches.end()) {
+            batch->second.messages.push_back(std::move(message));
+            return;
+        }
+    }
+    if (this->HasMessage(server, message)) {
+        return;
+    }
+    auto target = message.target;
+    Buffer *buffer = nullptr;
+    if (target.empty()) {
+        server.messages.push_back(std::move(message));
+    } else {
+        buffer = &this->EnsureBuffer(
+                server,
+                target,
+                this->IsChannel(server, target) ? BufferKind::Channel : BufferKind::Query);
+        buffer->messages.push_back(std::move(message));
+        this->RecalculateUnread(server, target, *buffer);
+        this->MaybeShowNotification(server, target, *buffer, buffer->messages.back());
+    }
+
+    auto selected = this->SelectedItem();
+    if (selected != nullptr && selected->server == &server &&
+            IrcEquals(selected->target, target, server.case_mapping) &&
+            !this->ShouldHideMessage(server, target.empty() ? server.messages.back() : buffer->messages.back())) {
+        this->AppendRenderedMessage(target.empty() ? server.messages.back() : buffer->messages.back());
+    }
+}
+
+void IrcClientFrame::Append(Server &server, const std::string &target, const wxString &text) {
+    BufferMessage message;
+    message.timestamp = CurrentTimestamp();
+    message.target = target;
+    message.text = text.ToStdString(wxMBConvUTF8());
+    this->Append(server, std::move(message));
+}
+
+void IrcClientFrame::SetChannelsOffline(Server &server) {
+    for (auto &entry : server.buffers) {
+        if (entry.second.kind != BufferKind::Channel) {
+            continue;
+        }
+        entry.second.channel_state = ChannelState::Offline;
+        entry.second.people.clear();
+        entry.second.history_loading = false;
+        entry.second.history_request_prepend = false;
+        entry.second.history_request_initial = false;
+        this->UpdateBufferLabel(server, entry.first, entry.second);
+    }
+    this->DisplaySelection();
+}
+
+bool IrcClientFrame::ContainsHighlight(const Server &server, const std::string &text) const {
+    auto folded_text = IrcCasefold(text, server.case_mapping);
+    auto folded_nick = IrcCasefold(server.config.nickname, server.case_mapping);
+    size_t position = 0;
+    while ((position = folded_text.find(folded_nick, position)) != std::string::npos) {
+        auto is_nick_character = [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) ||
+                    std::string("-[]\\`^{}_|~").find(c) != std::string::npos;
+        };
+        bool start = position == 0 || !is_nick_character(folded_text[position - 1]);
+        bool end = position + folded_nick.size() == folded_text.size() ||
+                !is_nick_character(folded_text[position + folded_nick.size()]);
+        if (start && end) {
+            return true;
+        }
+        position += folded_nick.size();
+    }
+    return false;
+}
+
+void IrcClientFrame::CloseNotification(Server &server, const std::string &target) {
+    if (this->notification_ == nullptr || this->notification_server_ != &server ||
+            !IrcEquals(this->notification_target_, target, server.case_mapping)) {
+        return;
+    }
+    this->notification_->Close();
+    this->notification_.reset();
+    this->notification_server_ = nullptr;
+    this->notification_target_.clear();
+}
+
+void IrcClientFrame::OnNotificationClick(wxCommandEvent &event) {
+    if (this->notification_server_ == nullptr) {
+        return;
+    }
+    auto *server = this->notification_server_;
+    auto target = this->notification_target_;
+    this->CallAfter([this, server, target]() {
+        auto buffer = this->FindBuffer(*server, target);
+        if (buffer != nullptr) {
+            this->Show();
+            this->Raise();
+            this->buffer_filter_->SetValue("");
+            this->tree_->SelectItem(buffer->tree_item);
+            this->input_->SetFocus();
+        }
+    });
+}
+
+void IrcClientFrame::MaybeShowNotification(
+            Server &server,
+            const std::string &target,
+            const Buffer &buffer,
+            const BufferMessage &message) {
+    bool relevant_type = message.type == MessageType::Chat || message.type == MessageType::Notice ||
+            message.type == MessageType::Action;
+    if (this->ShouldHideMessage(server, message) ||
+            !this->config_->ReadBool("/notifications", true) || message.historical || !relevant_type ||
+            this->IsActive() || IrcEquals(message.sender, server.config.nickname, server.case_mapping)) {
+        return;
+    }
+
+    bool direct_message = buffer.kind == BufferKind::Query;
+    bool highlight = !direct_message && this->ContainsHighlight(server, message.text);
+    if (!direct_message && !highlight &&
+            !this->config_->ReadBool("/notify_channel_messages", false)) {
+        return;
+    }
+
+    if (this->notification_ != nullptr) {
+        this->notification_->Close();
+        this->notification_.reset();
+    }
+    wxString title;
+    if (direct_message) {
+        title = "Direct message from " + wxString::FromUTF8(message.sender);
+    } else if (highlight) {
+        title = "Mention by " + wxString::FromUTF8(message.sender) + " in " +
+                wxString::FromUTF8(target);
+    } else {
+        title = wxString::FromUTF8(message.sender) + " in " + wxString::FromUTF8(target);
+    }
+    auto body = this->config_->ReadBool("/hide_notification_text", false) ?
+            wxString("New message") : wxString::FromUTF8(StripIrcFormatting(message.text));
+    this->notification_ = std::make_unique<wxNotificationMessage>(title, body, this);
+    this->notification_server_ = &server;
+    this->notification_target_ = target;
+    this->notification_->Bind(
+            wxEVT_NOTIFICATION_MESSAGE_CLICK, &IrcClientFrame::OnNotificationClick, this);
+    this->notification_->Bind(
+            wxEVT_NOTIFICATION_MESSAGE_ACTION, &IrcClientFrame::OnNotificationClick, this);
+    this->notification_->AddAction(wxID_OPEN, "Open");
+    auto *notification = this->notification_.get();
+    this->notification_->Bind(wxEVT_NOTIFICATION_MESSAGE_DISMISSED, [this, notification](wxCommandEvent &event) {
+        this->CallAfter([this, notification]() {
+            if (this->notification_.get() == notification) {
+                this->notification_.reset();
+                this->notification_server_ = nullptr;
+                this->notification_target_.clear();
+            }
+        });
+    });
+    if (!this->notification_->Show()) {
+        this->notification_.reset();
+        this->notification_server_ = nullptr;
+        this->notification_target_.clear();
+    }
+}
+
+void IrcClientFrame::MarkBufferRead(Server &server, const std::string &target, Buffer &buffer) {
+    auto latest = this->HistoryBoundary(buffer, false);
+    if (latest != nullptr) {
+        buffer.last_read_message_id = latest->message_id;
+        buffer.last_read_timestamp = latest->timestamp;
+    }
+    buffer.unread_count = 0;
+    buffer.unread_kind = UnreadKind::None;
+    this->UpdateBufferLabel(server, target, buffer);
+    this->CloseNotification(server, target);
+}
+
+void IrcClientFrame::RecalculateUnread(Server &server, const std::string &target, Buffer &buffer) {
+    std::optional<size_t> read_index;
+    if (!buffer.last_read_message_id.empty()) {
+        for (size_t i = 0; i < buffer.messages.size(); ++i) {
+            if (buffer.messages[i].message_id == buffer.last_read_message_id) {
+                read_index = i;
+                break;
+            }
+        }
+    }
+
+    buffer.unread_count = 0;
+    buffer.unread_kind = UnreadKind::None;
+    buffer.first_unread.reset();
+    for (size_t i = 0; i < buffer.messages.size(); ++i) {
+        auto &message = buffer.messages[i];
+        bool already_read = read_index.has_value() ? i <= *read_index :
+                (!buffer.last_read_timestamp.empty() && message.timestamp <= buffer.last_read_timestamp);
+        bool relevant_type = message.type == MessageType::Chat || message.type == MessageType::Notice ||
+                message.type == MessageType::Action;
+        if (already_read || !relevant_type || this->ShouldHideMessage(server, message) ||
+                IrcEquals(message.sender, server.config.nickname, server.case_mapping)) {
+            continue;
+        }
+
+        if (!buffer.first_unread.has_value()) {
+            buffer.first_unread = i;
+        }
+        ++buffer.unread_count;
+        UnreadKind kind = UnreadKind::Activity;
+        if (buffer.kind == BufferKind::Query) {
+            kind = UnreadKind::DirectMessage;
+        } else if (this->ContainsHighlight(server, message.text)) {
+            kind = UnreadKind::Highlight;
+        }
+        if (static_cast<int>(kind) > static_cast<int>(buffer.unread_kind)) {
+            buffer.unread_kind = kind;
+        }
+    }
+
+    auto selected = this->SelectedItem();
+    if (this->IsActive() && selected != nullptr && selected->server == &server &&
+            IrcEquals(selected->target, target, server.case_mapping)) {
+        this->MarkBufferRead(server, target, buffer);
+        buffer.first_unread.reset();
+    } else {
+        this->UpdateBufferLabel(server, target, buffer);
+    }
+}
+
+void IrcClientFrame::OnTreeSelection(wxTreeEvent &event) {
+    auto selected = this->SelectedItem();
+    if (selected != nullptr && !selected->target.empty()) {
+        auto buffer = this->FindBuffer(*selected->server, selected->target);
+        if (buffer != nullptr) {
+            this->MarkBufferRead(*selected->server, selected->target, *buffer);
+            if (selected->server->saved) {
+                this->SaveServers();
+            }
+        }
+    }
+    this->DisplaySelection();
+}
+
+void IrcClientFrame::OnActivate(wxActivateEvent &event) {
+    if (event.GetActive()) {
+        auto selected = this->SelectedItem();
+        if (selected != nullptr && !selected->target.empty()) {
+            auto buffer = this->FindBuffer(*selected->server, selected->target);
+            if (buffer != nullptr) {
+                this->MarkBufferRead(*selected->server, selected->target, *buffer);
+                this->DisplaySelection();
+                if (selected->server->saved) {
+                    this->SaveServers();
+                }
+            }
+        }
+    }
+    event.Skip();
+}
+
+void IrcClientFrame::MaybeRequestOlderHistory() {
+    if (this->chat_output_->GetScrollPos(wxVERTICAL) > 0) {
+        return;
+    }
+    auto selected = this->SelectedItem();
+    if (selected == nullptr || selected->target.empty() ||
+            selected->server->state != ConnectionState::Connected) {
+        return;
+    }
+    this->RequestOlderHistory(*selected->server, selected->target);
+}
+
+void IrcClientFrame::OnChatMouseWheel(wxMouseEvent &event) {
+    bool scrolling_up = event.GetWheelRotation() > 0;
+    event.Skip();
+    if (scrolling_up) {
+        this->CallAfter([this]() {
+            this->MaybeRequestOlderHistory();
+        });
+    }
+}
+
+void IrcClientFrame::OnChatScroll(wxScrollWinEvent &event) {
+    event.Skip();
+    this->CallAfter([this]() {
+        this->MaybeRequestOlderHistory();
+    });
+}
+
+void IrcClientFrame::OnTextUrl(wxTextUrlEvent &event) {
+    if (event.GetMouseEvent().LeftUp()) {
+        wxLaunchDefaultBrowser(this->chat_output_->GetRange(event.GetURLStart(), event.GetURLEnd()));
+    }
+}

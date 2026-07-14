@@ -1,0 +1,214 @@
+#ifndef IRCCLIENTFRAME_H
+#define IRCCLIENTFRAME_H
+
+#include <wx/config.h>
+#include <wx/notifmsg.h>
+#include <wx/srchctrl.h>
+#include <wx/wx.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "clientstate.h"
+
+class BufferTreeData;
+
+class IrcClientFrame : public wxFrame {
+public:
+    IrcClientFrame(wxConfigBase *config, std::string config_path, bool show_config_name);
+    ~IrcClientFrame() override;
+
+private:
+    wxConfigBase *config_;
+    std::string config_path_;
+    wxTreeCtrl *tree_;
+    wxSearchCtrl *buffer_filter_;
+    wxTextCtrl *chat_output_;
+    wxTextCtrl *input_;
+    wxListBox *people_;
+    wxTreeItemId tree_root_;
+    wxTimer tls_poll_timer_;
+    wxTimer health_timer_;
+    std::vector<std::unique_ptr<Server>> servers_;
+    InputHistory input_history_;
+    std::vector<std::string> completion_candidates_;
+    size_t completion_index_ = 0;
+    long completion_start_ = -1;
+    long completion_end_ = -1;
+    std::unique_ptr<wxNotificationMessage> notification_;
+    Server *notification_server_ = nullptr;
+    std::string notification_target_;
+    std::vector<IgnoreRule> ignore_rules_;
+
+    void CreateMenus();
+    void CreateContent();
+    void LoadIgnoreRules();
+    void SaveIgnoreRules();
+    bool ShouldIgnore(const Server &server, const BufferMessage &message) const;
+    bool ShouldHideMessage(const Server &server, const BufferMessage &message) const;
+    void LoadServers();
+    void SaveServers();
+    Server *AddServer(const ServerConfig &config, bool saved);
+    bool IsChannel(const Server &server, const std::string &target) const;
+    bool BufferMatchesFilter(const std::string &target) const;
+    void AddBufferTreeItem(Server &server, const std::string &target, Buffer &buffer);
+    void RebuildTree();
+    Buffer &EnsureBuffer(Server &server, const std::string &target, BufferKind kind);
+    void UpdateBufferLabel(Server &server, const std::string &target, Buffer &buffer);
+    void ShowWelcome();
+    void UpdateServerLabel(Server &server);
+    BufferTreeData *SelectedItem() const;
+    Server *SelectedServer() const;
+    void DisplaySelection();
+    void ApplyMessagePreferences();
+    wxTextAttr MessageStyle() const;
+    wxColour IrcColour(const std::string &value, const wxColour &fallback) const;
+    wxColour NickColour(const std::string &nick) const;
+    void AppendStyledText(const std::string &text, const wxTextAttr &style);
+    void AppendFormattedText(const std::string &text, const wxTextAttr &base);
+    void AppendRenderedMessage(const BufferMessage &message);
+    void RenderMessages(const Server &server, const std::vector<BufferMessage> &messages);
+    void RenderBuffer(const Server &server, const Buffer &buffer);
+    BufferMessage MessageFromIrc(
+            Server &server,
+            const std::string &target,
+            MessageType type,
+            const IrcMessage &source,
+            const std::string &text) const;
+    bool HasMessage(const Server &server, const BufferMessage &candidate) const;
+    void Append(Server &server, BufferMessage message);
+    void Append(Server &server, const std::string &target, const wxString &text);
+    void SetChannelsOffline(Server &server);
+    bool CanRequestHistory(const Server &server) const;
+    const BufferMessage *HistoryBoundary(const Buffer &buffer, bool oldest) const;
+    std::string HistoryReference(const Server &server, const BufferMessage *message) const;
+    void RequestLatestHistory(Server &server, const std::string &target);
+    void RequestHistorySince(Server &server, const std::string &target, const std::string &timestamp);
+    void RequestOlderHistory(Server &server, const std::string &target);
+    void RequestHistoryTargets(Server &server, const std::string &upper_timestamp);
+    void MergeHistory(Server &server, HistoryBatch batch);
+    void CleanupTls(Server &server);
+    void ConnectionFailed(Server &server, const wxString &message);
+    bool VerifyTlsPeer(Server &server);
+    void RegisterWithIrc(Server &server);
+    void ContinueTlsHandshake(Server &server);
+    void StartTls(Server &server);
+    wxString PasswordKey(const ServerConfig &server) const;
+    void SaveAuthenticationPassword(Server &server);
+    void DeleteAuthenticationPassword(const ServerConfig &server);
+    bool GetAuthenticationPassword(Server &server);
+    void Connect(Server &server);
+    void StartConnection(Server &server);
+    void Disconnect(Server &server, const wxString &reason);
+    void ScheduleReconnect(Server &server);
+    void FlushTlsOutput(Server &server);
+    void SendNow(Server &server, const std::string &line);
+    void DrainOutgoing(Server &server);
+    void Send(Server &server, const std::string &line);
+    void SendLabeled(Server &server, const std::string &line);
+    void AppendLocalMessage(
+            Server &server,
+            const std::string &target,
+            const std::string &text,
+            bool action);
+    void SendSingleMessage(
+            Server &server,
+            const std::string &target,
+            const std::string &text,
+            bool action);
+    bool SendMultilineMessage(
+            Server &server,
+            const std::string &target,
+            const std::string &text,
+            bool action);
+    bool SendComposedMessage(
+            Server &server,
+            const std::string &target,
+            std::string text,
+            bool action);
+    void EndCapabilityNegotiation(Server &server);
+    void SendSaslPlainResponse(Server &server);
+    bool ApplyStsPolicy(Server &server, const std::string &value);
+    void FinishCapabilityList(Server &server);
+    void HandleCapabilityMessage(Server &server, const IrcMessage &message);
+    void AddPerson(Server &server, Buffer &buffer, std::string nick);
+    void UpdatePerson(
+            Server &server,
+            const std::string &nick,
+            const std::string &account,
+            const std::string &username,
+            const std::string &hostname,
+            std::optional<bool> away);
+    void RemovePerson(Server &server, Buffer &buffer, const std::string &nick);
+    Buffer *FindBuffer(Server &server, const std::string &target);
+    bool ContainsHighlight(const Server &server, const std::string &text) const;
+    void CloseNotification(Server &server, const std::string &target);
+    void OnNotificationClick(wxCommandEvent &event);
+    void MaybeShowNotification(
+            Server &server,
+            const std::string &target,
+            const Buffer &buffer,
+            const BufferMessage &message);
+    void MarkBufferRead(Server &server, const std::string &target, Buffer &buffer);
+    void RecalculateUnread(Server &server, const std::string &target, Buffer &buffer);
+    void SetChannelState(Server &server, const std::string &channel, ChannelState state);
+    void HandleISupport(Server &server, const IrcMessage &message);
+    void HandleMode(Server &server, const IrcMessage &message);
+    void RenameNick(Server &server, const std::string &old_nick, const std::string &new_nick);
+    void HandleConnectionMessage(Server &server, const IrcMessage &message);
+    bool HandleBatchMessage(Server &server, const IrcMessage &message);
+    void HandleUserStateMessage(Server &server, const IrcMessage &message);
+    void HandleMembershipMessage(Server &server, const IrcMessage &message);
+    void HandleChannelStateMessage(Server &server, const IrcMessage &message);
+    void HandleStandardReplyMessage(Server &server, const IrcMessage &message);
+    void HandleModernMessage(Server &server, const IrcMessage &message);
+    bool HandleJoinErrorMessage(Server &server, const IrcMessage &message);
+    void HandleChatMessage(Server &server, const IrcMessage &message);
+    void HandleMessage(Server &server, const IrcMessage &message);
+    void ReadSocket(Server &server);
+    void Join(Server &server, const std::string &channel);
+    void Query(Server &server, const std::string &nick);
+    bool HandleCommand(const std::string &input);
+    void ApplyIcon();
+    void OnAddServer(wxCommandEvent &event);
+    void OnConnectServer(wxCommandEvent &event);
+    void OnEditServer(wxCommandEvent &event);
+    void OnDisconnectServer(wxCommandEvent &event);
+    void OnDeleteServer(wxCommandEvent &event);
+    void OnShowCertificate(wxCommandEvent &event);
+    void CloseBuffer(Server &server, const std::string &target);
+    void MoveBuffer(Server &server, const std::string &target, int direction);
+    void OnPeopleMenu(wxContextMenuEvent &event);
+    void OnTreeMenu(wxTreeEvent &event);
+    void OnTreeSelection(wxTreeEvent &event);
+    void OnActivate(wxActivateEvent &event);
+    void MaybeRequestOlderHistory();
+    void OnChatMouseWheel(wxMouseEvent &event);
+    void OnChatScroll(wxScrollWinEvent &event);
+    void OnTextUrl(wxTextUrlEvent &event);
+    InputHistory &SelectedInputHistory();
+    void RecordInput(InputHistory &history, const std::string &text);
+    void NavigateInputHistory(bool older);
+    bool CompleteInput();
+    void OnInput(wxCommandEvent &event);
+    void OnInputChanged(wxCommandEvent &event);
+    void OnInputKeyDown(wxKeyEvent &event);
+    void OnSocket(wxSocketEvent &event);
+    void OnTlsPoll(wxTimerEvent &event);
+    void OnHealthTimer(wxTimerEvent &event);
+    void OnSettings(wxCommandEvent &event);
+    void OnIgnoreRules(wxCommandEvent &event);
+    void SelectSearchMatch(const wxString &query);
+    void OnFindBuffer(wxCommandEvent &event);
+    void OnFindAllBuffers(wxCommandEvent &event);
+    void OnExit(wxCommandEvent &event);
+    void OnShowLicenses(wxCommandEvent &event);
+    void ShowCommands();
+    void OnShowCommands(wxCommandEvent &event);
+    void OnAbout(wxCommandEvent &event);
+};
+
+wxFrame *CreateIrcClientFrame(wxConfigBase *config, std::string config_path, bool show_config_name);
+
+#endif  // IRCCLIENTFRAME_H

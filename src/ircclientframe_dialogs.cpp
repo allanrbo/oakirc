@@ -1,0 +1,591 @@
+#include "ircclientframe_internal.h"
+
+void IrcClientFrame::OnAddServer(wxCommandEvent &event) {
+    ServerDialog dialog(this);
+    if (dialog.ShowModal() != wxID_OK) {
+        return;
+    }
+    auto server = this->AddServer(dialog.GetServer(), true);
+    server->password = dialog.GetPassword();
+    this->SaveAuthenticationPassword(*server);
+    this->SaveServers();
+    this->tree_->SelectItem(server->tree_item);
+    this->Connect(*server);
+}
+
+void IrcClientFrame::OnConnectServer(wxCommandEvent &event) {
+    auto server = this->SelectedServer();
+    if (server != nullptr) {
+        this->Connect(*server);
+    }
+}
+
+void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
+    auto server = this->SelectedServer();
+    if (server == nullptr || !server->saved) {
+        return;
+    }
+
+    ServerDialog dialog(this, server->config);
+    if (dialog.ShowModal() != wxID_OK) {
+        return;
+    }
+
+    bool reconnect = server->desired_connected;
+    auto old_config = server->config;
+    if (server->state != ConnectionState::Disconnected) {
+        this->Disconnect(*server, "Disconnected to apply server changes.");
+    }
+    auto old_account = server->config.account;
+    auto updated_config = dialog.GetServer();
+    updated_config.channels = server->config.channels;
+    updated_config.queries = server->config.queries;
+    server->config = std::move(updated_config);
+    auto password = dialog.GetPassword();
+    if (password.GetSize() != 0) {
+        server->password = password;
+    } else if (server->config.account != old_account) {
+        server->password = wxSecretValue();
+    }
+    if (this->PasswordKey(old_config) != this->PasswordKey(server->config)) {
+        this->DeleteAuthenticationPassword(old_config);
+    }
+    this->SaveAuthenticationPassword(*server);
+    server->desired_connected = reconnect;
+    this->UpdateServerLabel(*server);
+    this->SaveServers();
+    if (reconnect) {
+        this->Connect(*server);
+    }
+}
+
+void IrcClientFrame::OnDisconnectServer(wxCommandEvent &event) {
+    auto server = this->SelectedServer();
+    if (server != nullptr) {
+        this->Disconnect(*server, "Disconnected.");
+    }
+}
+
+void IrcClientFrame::OnDeleteServer(wxCommandEvent &event) {
+    auto server = this->SelectedServer();
+    if (server == nullptr) {
+        return;
+    }
+
+    wxMessageDialog dialog(
+            this,
+            "Delete server '" + wxString::FromUTF8(server->config.name) + "'?",
+            "Delete Server",
+            wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+    if (dialog.ShowModal() != wxID_YES) {
+        return;
+    }
+
+    // Disconnect and remove the complete server subtree.
+    this->Disconnect(*server, "Disconnected.");
+    this->DeleteAuthenticationPassword(server->config);
+    this->tree_->Delete(server->tree_item);
+    this->servers_.erase(
+            std::remove_if(this->servers_.begin(), this->servers_.end(), [&](const auto &candidate) {
+                return candidate.get() == server;
+            }),
+            this->servers_.end());
+    this->SaveServers();
+    this->ShowWelcome();
+}
+
+void IrcClientFrame::OnShowCertificate(wxCommandEvent &event) {
+    auto server = this->SelectedServer();
+    if (server == nullptr || !server->tls_ready) {
+        wxMessageBox("Select a connected TLS server first.", "TLS Certificate",
+                wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    X509 *certificate = SSL_get1_peer_certificate(server->ssl);
+    if (certificate == nullptr) {
+        wxMessageBox("The server did not provide a certificate.", "TLS Certificate",
+                wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    char subject[1024];
+    char issuer[1024];
+    X509_NAME_oneline(X509_get_subject_name(certificate), subject, sizeof(subject));
+    X509_NAME_oneline(X509_get_issuer_name(certificate), issuer, sizeof(issuer));
+    auto format_time = [](const ASN1_TIME *time) {
+        BIO *bio = BIO_new(BIO_s_mem());
+        ASN1_TIME_print(bio, time);
+        char *data;
+        auto size = BIO_get_mem_data(bio, &data);
+        std::string result(data, size);
+        BIO_free(bio);
+        return result;
+    };
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int length;
+    X509_digest(certificate, EVP_sha256(), digest, &length);
+    std::ostringstream fingerprint;
+    fingerprint << std::hex << std::setfill('0');
+    for (unsigned int i = 0; i < length; ++i) {
+        if (i != 0) {
+            fingerprint << ':';
+        }
+        fingerprint << std::setw(2) << static_cast<int>(digest[i]);
+    }
+    auto details = "Subject: " + std::string(subject) + "\nIssuer: " + issuer +
+            "\nValid from: " + format_time(X509_get0_notBefore(certificate)) +
+            "\nValid until: " + format_time(X509_get0_notAfter(certificate)) +
+            "\nSHA-256: " + fingerprint.str();
+    X509_free(certificate);
+    wxMessageBox(wxString::FromUTF8(details), "TLS Certificate", wxOK | wxICON_INFORMATION, this);
+}
+
+void IrcClientFrame::CloseBuffer(Server &server, const std::string &target) {
+    auto buffer = this->FindBuffer(server, target);
+    if (buffer == nullptr) {
+        return;
+    }
+    if (buffer->kind == BufferKind::Channel && buffer->channel_state == ChannelState::Joined) {
+        this->SendLabeled(server, "PART " + target + " :Closed");
+    }
+    auto remove_target = [&](std::vector<std::string> &targets) {
+        targets.erase(std::remove_if(targets.begin(), targets.end(), [&](const auto &saved) {
+            return IrcEquals(saved, target, server.case_mapping);
+        }), targets.end());
+    };
+    remove_target(server.config.channels);
+    remove_target(server.config.queries);
+    this->CloseNotification(server, target);
+    auto found = std::find_if(server.buffers.begin(), server.buffers.end(), [&](const auto &entry) {
+        return IrcEquals(entry.first, target, server.case_mapping);
+    });
+    server.buffers.erase(found);
+    this->SaveServers();
+    this->RebuildTree();
+    this->tree_->SelectItem(server.tree_item);
+}
+
+void IrcClientFrame::MoveBuffer(Server &server, const std::string &target, int direction) {
+    auto buffer = this->FindBuffer(server, target);
+    if (buffer == nullptr) {
+        return;
+    }
+    auto &targets = buffer->kind == BufferKind::Channel ? server.config.channels : server.config.queries;
+    auto found = std::find_if(targets.begin(), targets.end(), [&](const auto &saved) {
+        return IrcEquals(saved, target, server.case_mapping);
+    });
+    if (found == targets.end()) {
+        return;
+    }
+    auto position = std::distance(targets.begin(), found);
+    auto destination = position + direction;
+    if (destination < 0 || destination >= static_cast<long>(targets.size())) {
+        return;
+    }
+    std::iter_swap(found, targets.begin() + destination);
+    this->SaveServers();
+    this->RebuildTree();
+}
+
+void IrcClientFrame::OnPeopleMenu(wxContextMenuEvent &event) {
+    auto server = this->SelectedServer();
+    auto selection = this->people_->GetSelection();
+    if (server == nullptr || selection == wxNOT_FOUND) {
+        return;
+    }
+    auto nick = this->people_->GetString(selection).ToStdString(wxMBConvUTF8());
+    while (!nick.empty() && server->prefix_symbols.find(nick[0]) != std::string::npos) {
+        nick.erase(0, 1);
+    }
+    nick = nick.substr(0, nick.find(' '));
+
+    wxMenu menu;
+    auto message_id = menu.Append(wxID_ANY, "Message")->GetId();
+    auto whois_id = menu.Append(wxID_ANY, "Whois")->GetId();
+    menu.Bind(wxEVT_MENU, [this, server, nick](wxCommandEvent &event) {
+        this->Query(*server, nick);
+    }, message_id);
+    menu.Bind(wxEVT_MENU, [this, server, nick](wxCommandEvent &event) {
+        this->SendLabeled(*server, "WHOIS " + nick);
+    }, whois_id);
+    auto selected = this->SelectedItem();
+    if (selected != nullptr && this->IsChannel(*server, selected->target) &&
+            !IrcEquals(nick, server->config.nickname, server->case_mapping)) {
+        auto kick_id = menu.Append(wxID_ANY, "Kick")->GetId();
+        auto channel = selected->target;
+        menu.Bind(wxEVT_MENU, [this, server, channel, nick](wxCommandEvent &event) {
+            this->SendLabeled(*server, "KICK " + channel + " " + nick);
+        }, kick_id);
+    }
+    this->PopupMenu(&menu);
+}
+
+void IrcClientFrame::OnTreeMenu(wxTreeEvent &event) {
+    if (!event.GetItem().IsOk()) {
+        return;
+    }
+    this->tree_->SelectItem(event.GetItem());
+    auto server = this->SelectedServer();
+    if (server == nullptr) {
+        return;
+    }
+
+    auto selected = this->SelectedItem();
+    if (selected != nullptr && !selected->target.empty()) {
+        auto buffer = this->FindBuffer(*server, selected->target);
+        if (buffer == nullptr) {
+            return;
+        }
+        auto target = selected->target;
+        wxMenu menu;
+        if (buffer->kind == BufferKind::Channel) {
+            if (buffer->desired_joined) {
+                auto part_id = menu.Append(wxID_ANY, "Part")->GetId();
+                menu.Bind(wxEVT_MENU, [this, server, target](wxCommandEvent &event) {
+                    auto buffer = this->FindBuffer(*server, target);
+                    if (buffer != nullptr) {
+                        buffer->desired_joined = false;
+                        buffer->channel_state = ChannelState::Parted;
+                        buffer->people.clear();
+                        if (server->state == ConnectionState::Connected) {
+                            this->SendLabeled(*server, "PART " + target);
+                        }
+                        this->UpdateBufferLabel(*server, target, *buffer);
+                        this->SaveServers();
+                    }
+                }, part_id);
+            } else {
+                auto rejoin_id = menu.Append(wxID_ANY, "Rejoin")->GetId();
+                menu.Bind(wxEVT_MENU, [this, server, target](wxCommandEvent &event) {
+                    this->Join(*server, target);
+                }, rejoin_id);
+            }
+            menu.AppendSeparator();
+        }
+        auto close_id = menu.Append(wxID_ANY, "Close")->GetId();
+        menu.AppendSeparator();
+        auto up_id = menu.Append(wxID_ANY, "Move Up")->GetId();
+        auto down_id = menu.Append(wxID_ANY, "Move Down")->GetId();
+        menu.Bind(wxEVT_MENU, [this, server, target](wxCommandEvent &event) {
+            this->CloseBuffer(*server, target);
+        }, close_id);
+        menu.Bind(wxEVT_MENU, [this, server, target](wxCommandEvent &event) {
+            this->MoveBuffer(*server, target, -1);
+        }, up_id);
+        menu.Bind(wxEVT_MENU, [this, server, target](wxCommandEvent &event) {
+            this->MoveBuffer(*server, target, 1);
+        }, down_id);
+        this->PopupMenu(&menu);
+        return;
+    }
+
+    wxMenu menu;
+    menu.Append(ID_EditServer, "Edit Server...");
+    menu.AppendSeparator();
+    menu.Append(ID_ConnectServer, "Connect");
+    menu.Append(ID_DisconnectServer, "Disconnect");
+    menu.AppendSeparator();
+    menu.Append(ID_DeleteServer, "Delete Server...");
+    menu.Enable(ID_EditServer, server->saved);
+    menu.Enable(ID_ConnectServer, server->state == ConnectionState::Disconnected);
+    menu.Enable(ID_DisconnectServer, server->state != ConnectionState::Disconnected);
+    this->PopupMenu(&menu);
+}
+
+void IrcClientFrame::OnSettings(wxCommandEvent &event) {
+    auto *editor = new wxPreferencesEditor;
+    editor->AddPage(new SettingsPage(this->config_, [this]() {
+        this->ApplyMessagePreferences();
+    }));
+    editor->Show(this);
+}
+
+void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
+    wxDialog dialog(this, wxID_ANY, "Ignore Rules", wxDefaultPosition, wxSize(720, 400),
+            wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+    auto *sizer = new wxBoxSizer(wxVERTICAL);
+    auto *rules = new wxListBox(&dialog, wxID_ANY);
+    auto refresh = [&]() {
+        rules->Clear();
+        for (auto &rule : this->ignore_rules_) {
+            auto description = rule.type + ": " +
+                    (!rule.nick.empty() ? "nick=" + rule.nick + " " : "") +
+                    (!rule.account.empty() ? "account=" + rule.account + " " : "") +
+                    (!rule.hostmask.empty() ? "host=" + rule.hostmask + " " : "") +
+                    (!rule.target.empty() ? "target=" + rule.target + " " : "") +
+                    (!rule.network.empty() ? "network=" + rule.network + " " : "") +
+                    (!rule.text.empty() ? (rule.regular_expression ? "regex=" : "text=") + rule.text : "");
+            rules->Append(wxString::FromUTF8(description));
+        }
+    };
+    refresh();
+    sizer->Add(rules, 1, wxEXPAND | wxALL, 10);
+
+    auto *buttons = new wxBoxSizer(wxHORIZONTAL);
+    auto *add = new wxButton(&dialog, wxID_ADD);
+    auto *remove = new wxButton(&dialog, wxID_REMOVE);
+    buttons->Add(add, 0, wxRIGHT, 6);
+    buttons->Add(remove);
+    buttons->AddStretchSpacer();
+    buttons->Add(new wxButton(&dialog, wxID_CLOSE));
+    sizer->Add(buttons, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
+    dialog.SetSizer(sizer);
+
+    add->Bind(wxEVT_BUTTON, [this, &dialog, &refresh](wxCommandEvent &event) {
+        wxDialog rule_dialog(&dialog, wxID_ANY, "Add Ignore Rule");
+        auto *rule_sizer = new wxBoxSizer(wxVERTICAL);
+        auto *fields = new wxFlexGridSizer(2, 5, 8);
+        fields->AddGrowableCol(1);
+        auto add_field = [&](const wxString &label) {
+            fields->Add(new wxStaticText(&rule_dialog, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
+            auto *field = new wxTextCtrl(&rule_dialog, wxID_ANY);
+            fields->Add(field, 1, wxEXPAND);
+            return field;
+        };
+        auto *network = add_field("Network pattern");
+        auto *target = add_field("Channel or query pattern");
+        auto *nick = add_field("Nick pattern");
+        auto *account = add_field("Account pattern");
+        auto *hostmask = add_field("Hostmask pattern");
+        fields->Add(new wxStaticText(&rule_dialog, wxID_ANY, "Message type"), 0, wxALIGN_CENTER_VERTICAL);
+        auto *type = new wxChoice(&rule_dialog, wxID_ANY);
+        for (auto value : {"all", "chat", "notice", "action", "join", "part", "status", "error"}) {
+            type->Append(value);
+        }
+        type->SetSelection(0);
+        fields->Add(type, 1, wxEXPAND);
+        auto *text = add_field("Text or regular expression");
+        fields->Add(new wxStaticText(&rule_dialog, wxID_ANY, "Duration in minutes (0 = permanent)"),
+                0, wxALIGN_CENTER_VERTICAL);
+        auto *duration = new wxSpinCtrl(&rule_dialog, wxID_ANY);
+        duration->SetRange(0, 525600);
+        fields->Add(duration, 1, wxEXPAND);
+        rule_sizer->Add(fields, 0, wxEXPAND | wxALL, 10);
+        auto *regular_expression = new wxCheckBox(&rule_dialog, wxID_ANY, "Treat text as a regular expression");
+        rule_sizer->Add(regular_expression, 0, wxLEFT | wxRIGHT | wxBOTTOM, 10);
+        rule_sizer->Add(rule_dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 10);
+        rule_dialog.SetSizerAndFit(rule_sizer);
+        if (rule_dialog.ShowModal() != wxID_OK) {
+            return;
+        }
+        if (regular_expression->GetValue() && !text->GetValue().empty()) {
+            try {
+                std::regex expression(text->GetValue().ToStdString(wxMBConvUTF8()));
+            } catch (const std::regex_error &) {
+                wxMessageBox("The regular expression is invalid.", "Ignore Rule", wxOK | wxICON_ERROR,
+                        &rule_dialog);
+                return;
+            }
+        }
+        if (network->GetValue().empty() && target->GetValue().empty() && nick->GetValue().empty() &&
+                account->GetValue().empty() && hostmask->GetValue().empty() && text->GetValue().empty() &&
+                type->GetStringSelection() == "all") {
+            wxMessageBox("Enter at least one matching condition.", "Ignore Rule", wxOK | wxICON_ERROR,
+                    &rule_dialog);
+            return;
+        }
+        IgnoreRule rule;
+        rule.network = network->GetValue().ToStdString(wxMBConvUTF8());
+        rule.target = target->GetValue().ToStdString(wxMBConvUTF8());
+        rule.nick = nick->GetValue().ToStdString(wxMBConvUTF8());
+        rule.account = account->GetValue().ToStdString(wxMBConvUTF8());
+        rule.hostmask = hostmask->GetValue().ToStdString(wxMBConvUTF8());
+        rule.type = type->GetStringSelection().ToStdString(wxMBConvUTF8());
+        rule.text = text->GetValue().ToStdString(wxMBConvUTF8());
+        rule.regular_expression = regular_expression->GetValue();
+        rule.expires = duration->GetValue() == 0 ? 0 :
+                std::time(nullptr) + duration->GetValue() * 60;
+        this->ignore_rules_.push_back(std::move(rule));
+        refresh();
+    });
+    remove->Bind(wxEVT_BUTTON, [this, rules, &refresh](wxCommandEvent &event) {
+        auto selection = rules->GetSelection();
+        if (selection != wxNOT_FOUND) {
+            this->ignore_rules_.erase(this->ignore_rules_.begin() + selection);
+            refresh();
+        }
+    });
+    dialog.Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent &event) { dialog.EndModal(wxID_OK); }, wxID_CLOSE);
+    dialog.ShowModal();
+
+    this->SaveIgnoreRules();
+    for (auto &server : this->servers_) {
+        server->messages.erase(std::remove_if(server->messages.begin(), server->messages.end(),
+                [&](const auto &message) { return this->ShouldIgnore(*server, message); }), server->messages.end());
+        for (auto &entry : server->buffers) {
+            auto &messages = entry.second.messages;
+            messages.erase(std::remove_if(messages.begin(), messages.end(),
+                    [&](const auto &message) { return this->ShouldIgnore(*server, message); }), messages.end());
+            this->RecalculateUnread(*server, entry.first, entry.second);
+        }
+    }
+    this->DisplaySelection();
+}
+
+void IrcClientFrame::SelectSearchMatch(const wxString &query) {
+    auto transcript = this->chat_output_->GetValue().Lower();
+    auto needle = query.Lower();
+    long start;
+    long end;
+    this->chat_output_->GetSelection(&start, &end);
+    auto position = transcript.find(needle, end);
+    if (position == wxString::npos) {
+        position = transcript.find(needle);
+    }
+    if (position == wxString::npos) {
+        wxMessageBox("No matching message was found.", "Find", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    this->chat_output_->SetSelection(position, position + query.size());
+    this->chat_output_->ShowPosition(position);
+    this->chat_output_->SetFocus();
+}
+
+void IrcClientFrame::OnFindBuffer(wxCommandEvent &event) {
+    wxTextEntryDialog dialog(this, "Find text in the current buffer:", "Find in Buffer");
+    if (dialog.ShowModal() == wxID_OK && !dialog.GetValue().empty()) {
+        this->SelectSearchMatch(dialog.GetValue());
+    }
+}
+
+void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
+    wxTextEntryDialog query_dialog(this, "Find text in all buffers:", "Find All Buffers");
+    if (query_dialog.ShowModal() != wxID_OK || query_dialog.GetValue().empty()) {
+        return;
+    }
+    auto needle = query_dialog.GetValue().Lower();
+
+    struct SearchResult {
+        Server *server;
+        std::string target;
+        wxString line;
+    };
+    std::vector<SearchResult> results;
+    wxArrayString choices;
+    auto add_messages = [&](Server &server, const std::string &target,
+                                const std::vector<BufferMessage> &messages) {
+        for (auto &message : messages) {
+            if (this->ShouldHideMessage(server, message)) {
+                continue;
+            }
+            auto line = wxString::FromUTF8(FormatBufferMessage(message));
+            if (line.Lower().find(needle) == wxString::npos) {
+                continue;
+            }
+            auto location = target.empty() ? server.config.name : server.config.name + " / " + target;
+            choices.Add(wxString::FromUTF8(location) + ": " + line);
+            results.push_back({&server, target, line});
+        }
+    };
+    for (auto &server : this->servers_) {
+        add_messages(*server, "", server->messages);
+        for (auto &entry : server->buffers) {
+            add_messages(*server, entry.first, entry.second.messages);
+        }
+    }
+    if (results.empty()) {
+        wxMessageBox("No matching message was found.", "Find All Buffers", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
+    wxSingleChoiceDialog results_dialog(this, "Select a matching message:", "Find All Buffers", choices);
+    if (results_dialog.ShowModal() != wxID_OK) {
+        return;
+    }
+    auto &result = results[results_dialog.GetSelection()];
+    this->buffer_filter_->SetValue("");
+    if (result.target.empty()) {
+        this->tree_->SelectItem(result.server->tree_item);
+    } else {
+        auto buffer = this->FindBuffer(*result.server, result.target);
+        if (buffer != nullptr) {
+            this->tree_->SelectItem(buffer->tree_item);
+        }
+    }
+    auto position = this->chat_output_->GetValue().find(result.line);
+    if (position != wxString::npos) {
+        this->chat_output_->SetSelection(position, position + result.line.size());
+        this->chat_output_->ShowPosition(position);
+        this->chat_output_->SetFocus();
+    }
+}
+
+void IrcClientFrame::OnShowLicenses(wxCommandEvent &event) {
+    wxDialog dialog(
+            this,
+            wxID_ANY,
+            "Licenses",
+            wxDefaultPosition,
+            wxSize(640, 480),
+            wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+
+    auto *sizer = new wxBoxSizer(wxVERTICAL);
+    auto *text = new wxTextCtrl(
+            &dialog,
+            wxID_ANY,
+            wxString::FromUTF8(kLicensesText),
+            wxDefaultPosition,
+            wxDefaultSize,
+            wxTE_MULTILINE | wxTE_READONLY | wxBORDER_NONE);
+    text->SetMinSize(wxSize(600, 440));
+    sizer->Add(text, 1, wxEXPAND | wxALL, 10);
+    dialog.SetSizer(sizer);
+    dialog.CentreOnParent();
+    dialog.ShowModal();
+}
+
+void IrcClientFrame::ShowCommands() {
+    wxMessageDialog dialog(
+            this,
+            "/connect host[:port]  Connect to an unsaved server\n"
+            "/join #channel       Join a channel on the selected server\n"
+            "/query nickname      Open a direct message on the selected server\n"
+            "/part [channel] [reason]\n"
+            "/nick nickname\n"
+            "/msg target message\n"
+            "/reply message-id message\n"
+            "/react message-id reaction\n"
+            "/redact message-id [reason]\n"
+            "/rename #new-channel [reason]\n"
+            "/monitor nickname     Watch a nickname (/unmonitor removes it)\n"
+            "/me action           Send an action to the selected conversation\n"
+            "/notice target message\n"
+            "/topic [channel] [topic]\n"
+            "/kick nickname [reason]\n"
+            "/mode [target] [modes]\n"
+            "/whois nickname\n"
+            "/away [message]\n"
+            "/quit [reason]\n"
+            "/raw IRC command     Send an IRC command verbatim (/quote also works)\n"
+            "/disconnect          Disconnect the selected server\n"
+            "/help                Show this dialog",
+            "IRC Commands",
+            wxOK | wxICON_INFORMATION);
+    dialog.ShowModal();
+}
+
+void IrcClientFrame::OnShowCommands(wxCommandEvent &event) {
+    this->ShowCommands();
+}
+
+void IrcClientFrame::OnAbout(wxCommandEvent &event) {
+    wxAboutDialogInfo info;
+    info.SetName("IRC Client");
+    info.SetVersion("1.0.0");
+    info.SetDescription("IRCv3 desktop client.");
+    info.AddDeveloper("Allan Riordan Boll");
+
+    auto icon = this->GetIcon();
+    if (!icon.IsOk()) {
+#if defined(__WXMSW__)
+        icon.LoadFile("appicon", wxBITMAP_TYPE_ICO_RESOURCE);
+#else
+        icon.CopyFromBitmap(wxBitmap(appicon));
+#endif
+    }
+    if (icon.IsOk()) {
+        info.SetIcon(icon);
+    }
+
+    wxAboutBox(info, this);
+}

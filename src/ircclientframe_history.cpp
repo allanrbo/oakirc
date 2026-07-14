@@ -1,0 +1,141 @@
+#include "ircclientframe_internal.h"
+
+bool IrcClientFrame::CanRequestHistory(const Server &server) const {
+    return server.enabled_capabilities.count("draft/chathistory") != 0 &&
+            server.enabled_capabilities.count("batch") != 0;
+}
+
+const BufferMessage *IrcClientFrame::HistoryBoundary(const Buffer &buffer, bool oldest) const {
+    const BufferMessage *result = nullptr;
+    for (auto &message : buffer.messages) {
+        if (message.type != MessageType::Chat && message.type != MessageType::Notice &&
+                message.type != MessageType::Action) {
+            continue;
+        }
+        if (result == nullptr || (oldest && message.timestamp < result->timestamp) ||
+                (!oldest && message.timestamp > result->timestamp)) {
+            result = &message;
+        }
+    }
+    return result;
+}
+
+std::string IrcClientFrame::HistoryReference(const Server &server, const BufferMessage *message) const {
+    if (message == nullptr) {
+        return "";
+    }
+    for (auto &type : server.message_reference_types) {
+        if (type == "msgid" && !message->message_id.empty()) {
+            return "msgid=" + message->message_id;
+        }
+        if (type == "timestamp" && !message->timestamp.empty()) {
+            return "timestamp=" + message->timestamp;
+        }
+    }
+    return "";
+}
+
+void IrcClientFrame::RequestLatestHistory(Server &server, const std::string &target) {
+    auto &buffer = this->EnsureBuffer(
+            server,
+            target,
+            this->IsChannel(server, target) ? BufferKind::Channel : BufferKind::Query);
+    if (!this->CanRequestHistory(server) || buffer.history_loading) {
+        return;
+    }
+
+    auto reference = this->HistoryReference(server, this->HistoryBoundary(buffer, false));
+    buffer.history_loading = true;
+    buffer.request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    buffer.history_request_prepend = false;
+    buffer.history_request_initial = reference.empty();
+    this->DisplaySelection();
+    this->SendLabeled(
+            server,
+            "CHATHISTORY LATEST " + target + " " + (reference.empty() ? "*" : reference) + " " +
+                    std::to_string(server.history_limit));
+}
+
+void IrcClientFrame::RequestHistorySince(Server &server, const std::string &target, const std::string &timestamp) {
+    auto &buffer = this->EnsureBuffer(server, target, BufferKind::Query);
+    if (!this->CanRequestHistory(server) || buffer.history_loading) {
+        return;
+    }
+    buffer.history_loading = true;
+    buffer.request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    buffer.history_request_prepend = false;
+    buffer.history_request_initial = false;
+    this->DisplaySelection();
+    this->SendLabeled(
+            server,
+            "CHATHISTORY LATEST " + target + " timestamp=" + timestamp + " " +
+                    std::to_string(server.history_limit));
+}
+
+void IrcClientFrame::RequestOlderHistory(Server &server, const std::string &target) {
+    auto buffer = this->FindBuffer(server, target);
+    if (buffer == nullptr || !this->CanRequestHistory(server) || buffer->history_loading ||
+            buffer->history_complete) {
+        return;
+    }
+    auto reference = this->HistoryReference(server, this->HistoryBoundary(*buffer, true));
+    if (reference.empty()) {
+        buffer->history_complete = true;
+        this->DisplaySelection();
+        return;
+    }
+
+    buffer->history_loading = true;
+    buffer->request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    buffer->history_request_prepend = true;
+    buffer->history_request_initial = false;
+    this->DisplaySelection();
+    this->SendLabeled(
+            server,
+            "CHATHISTORY BEFORE " + target + " " + reference + " " +
+                    std::to_string(server.history_limit));
+}
+
+void IrcClientFrame::RequestHistoryTargets(Server &server, const std::string &upper_timestamp) {
+    if (!this->CanRequestHistory(server) || server.history_targets_lower.empty()) {
+        return;
+    }
+    this->SendLabeled(
+            server,
+            "CHATHISTORY TARGETS timestamp=" + upper_timestamp + " timestamp=" +
+                    server.history_targets_lower + " " + std::to_string(server.history_limit));
+}
+
+void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
+    auto &buffer = this->EnsureBuffer(
+            server,
+            batch.target,
+            this->IsChannel(server, batch.target) ? BufferKind::Channel : BufferKind::Query);
+    auto previous_visible_size = std::count_if(buffer.messages.begin(), buffer.messages.end(), [&](const auto &message) {
+        return !this->ShouldHideMessage(server, message);
+    });
+    for (auto &message : batch.messages) {
+        if (!this->HasMessage(server, message)) {
+            buffer.messages.push_back(std::move(message));
+        }
+    }
+    std::stable_sort(buffer.messages.begin(), buffer.messages.end(), [](const auto &left, const auto &right) {
+        return left.timestamp < right.timestamp;
+    });
+    buffer.history_loading = false;
+    buffer.request_deadline = std::chrono::steady_clock::time_point();
+    if (batch.can_mark_complete && (batch.end || batch.messages.empty())) {
+        buffer.history_complete = true;
+    }
+    this->RecalculateUnread(server, batch.target, buffer);
+
+    auto selected = this->SelectedItem();
+    this->DisplaySelection();
+    if (batch.prepend && selected != nullptr && selected->server == &server &&
+            IrcEquals(selected->target, batch.target, server.case_mapping)) {
+        auto visible_size = std::count_if(buffer.messages.begin(), buffer.messages.end(), [&](const auto &message) {
+            return !this->ShouldHideMessage(server, message);
+        });
+        this->chat_output_->ScrollLines(static_cast<int>(visible_size - previous_visible_size));
+    }
+}

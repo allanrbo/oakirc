@@ -57,7 +57,7 @@ if(SUPERBUILD)
             -DwxUSE_XML=OFF
             -DwxUSE_SOCKETS=ON
             -DwxUSE_SECRETSTORE=ON
-            -DwxUSE_SPELLCHECK=ON
+            -DwxUSE_SPELLCHECK=OFF
             -DwxUSE_URL=OFF
             -DwxUSE_PROTOCOL=OFF
             -DwxUSE_FS_INET=OFF
@@ -102,6 +102,16 @@ add_library(ircprotocol
 target_include_directories(ircprotocol PUBLIC src)
 
 add_executable(ircclient
+    src/clientstate.h
+    src/ircclientframe.cpp
+    src/ircclientframe.h
+    src/ircclientframe_connection.cpp
+    src/ircclientframe_dialogs.cpp
+    src/ircclientframe_history.cpp
+    src/ircclientframe_input.cpp
+    src/ircclientframe_internal.h
+    src/ircclientframe_protocol.cpp
+    src/ircclientframe_view.cpp
     src/main.cpp
     src/serverdialog.cpp
     src/settingspage.cpp
