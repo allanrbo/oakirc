@@ -1,6 +1,7 @@
 #include "ircclientframe_internal.h"
 
 void IrcClientFrame::OnAddServer(wxCommandEvent &event) {
+    // Save the accepted profile and password before connecting it.
     ServerDialog dialog(this);
     if (dialog.ShowModal() != wxID_OK) {
         return;
@@ -31,26 +32,35 @@ void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
         return;
     }
 
+    // Disconnect while retaining whether the user wanted this server online.
     bool reconnect = server->desired_connected;
     auto old_config = server->config;
     if (server->state != ConnectionState::Disconnected) {
         this->Disconnect(*server, "Disconnected to apply server changes.");
     }
+
+    // Replace editable fields while preserving saved conversations.
     auto old_account = server->config.account;
     auto updated_config = dialog.GetServer();
     updated_config.channels = server->config.channels;
     updated_config.queries = server->config.queries;
     server->config = std::move(updated_config);
+
+    // Retain the old password unless the dialog supplied one or changed accounts.
     auto password = dialog.GetPassword();
     if (password.GetSize() != 0) {
         server->password = password;
     } else if (server->config.account != old_account) {
         server->password = wxSecretValue();
     }
+
+    // Move the secret-store entry when its identity changed.
     if (this->PasswordKey(old_config) != this->PasswordKey(server->config)) {
         this->DeleteAuthenticationPassword(old_config);
     }
     this->SaveAuthenticationPassword(*server);
+
+    // Persist the profile and restore its previous connection intent.
     server->desired_connected = reconnect;
     this->UpdateServerLabel(*server);
     this->SaveServers();
@@ -95,6 +105,7 @@ void IrcClientFrame::OnDeleteServer(wxCommandEvent &event) {
 }
 
 void IrcClientFrame::OnShowCertificate(wxCommandEvent &event) {
+    // Require an active TLS session with a peer certificate.
     auto server = this->SelectedServer();
     if (server == nullptr || !server->tls_ready) {
         wxMessageBox("Select a connected TLS server first.", "TLS Certificate",
@@ -108,6 +119,7 @@ void IrcClientFrame::OnShowCertificate(wxCommandEvent &event) {
         return;
     }
 
+    // Format certificate identity and validity details.
     char subject[1024];
     char issuer[1024];
     X509_NAME_oneline(X509_get_subject_name(certificate), subject, sizeof(subject));
@@ -121,6 +133,8 @@ void IrcClientFrame::OnShowCertificate(wxCommandEvent &event) {
         BIO_free(bio);
         return result;
     };
+
+    // Calculate the SHA-256 fingerprint in conventional colon notation.
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned int length;
     X509_digest(certificate, EVP_sha256(), digest, &length);
@@ -132,6 +146,8 @@ void IrcClientFrame::OnShowCertificate(wxCommandEvent &event) {
         }
         fingerprint << std::setw(2) << static_cast<int>(digest[i]);
     }
+
+    // Release the certificate after composing the modal details.
     auto details = "Subject: " + std::string(subject) + "\nIssuer: " + issuer +
             "\nValid from: " + format_time(X509_get0_notBefore(certificate)) +
             "\nValid until: " + format_time(X509_get0_notAfter(certificate)) +
@@ -141,6 +157,7 @@ void IrcClientFrame::OnShowCertificate(wxCommandEvent &event) {
 }
 
 void IrcClientFrame::CloseBuffer(Server &server, const std::string &target) {
+    // Part an active channel before removing its local state.
     auto buffer = this->FindBuffer(server, target);
     if (buffer == nullptr) {
         return;
@@ -148,6 +165,8 @@ void IrcClientFrame::CloseBuffer(Server &server, const std::string &target) {
     if (buffer->kind == BufferKind::Channel && buffer->channel_state == ChannelState::Joined) {
         this->SendLabeled(server, "PART " + target + " :Closed");
     }
+
+    // Remove the target from both possible persistent lists.
     auto remove_target = [&](std::vector<std::string> &targets) {
         targets.erase(std::remove_if(targets.begin(), targets.end(), [&](const auto &saved) {
             return IrcEquals(saved, target, server.case_mapping);
@@ -155,6 +174,8 @@ void IrcClientFrame::CloseBuffer(Server &server, const std::string &target) {
     };
     remove_target(server.config.channels);
     remove_target(server.config.queries);
+
+    // Remove transient state, persist, and select the parent server.
     this->CloseNotification(server, target);
     auto found = std::find_if(server.buffers.begin(), server.buffers.end(), [&](const auto &entry) {
         return IrcEquals(entry.first, target, server.case_mapping);
@@ -166,6 +187,7 @@ void IrcClientFrame::CloseBuffer(Server &server, const std::string &target) {
 }
 
 void IrcClientFrame::MoveBuffer(Server &server, const std::string &target, int direction) {
+    // Locate the buffer in its corresponding persistent order.
     auto buffer = this->FindBuffer(server, target);
     if (buffer == nullptr) {
         return;
@@ -177,6 +199,8 @@ void IrcClientFrame::MoveBuffer(Server &server, const std::string &target, int d
     if (found == targets.end()) {
         return;
     }
+
+    // Swap only valid adjacent positions, then rebuild the tree.
     auto position = std::distance(targets.begin(), found);
     auto destination = position + direction;
     if (destination < 0 || destination >= static_cast<long>(targets.size())) {
@@ -188,6 +212,7 @@ void IrcClientFrame::MoveBuffer(Server &server, const std::string &target, int d
 }
 
 void IrcClientFrame::OnPeopleMenu(wxContextMenuEvent &event) {
+    // Resolve the selected display label back to its bare nickname.
     auto server = this->SelectedServer();
     auto selection = this->people_->GetSelection();
     if (server == nullptr || selection == wxNOT_FOUND) {
@@ -199,6 +224,7 @@ void IrcClientFrame::OnPeopleMenu(wxContextMenuEvent &event) {
     }
     nick = nick.substr(0, nick.find(' '));
 
+    // Offer direct-message and WHOIS actions for every person.
     wxMenu menu;
     auto message_id = menu.Append(wxID_ANY, "Message")->GetId();
     auto whois_id = menu.Append(wxID_ANY, "Whois")->GetId();
@@ -208,6 +234,8 @@ void IrcClientFrame::OnPeopleMenu(wxContextMenuEvent &event) {
     menu.Bind(wxEVT_MENU, [this, server, nick](wxCommandEvent &event) {
         this->SendLabeled(*server, "WHOIS " + nick);
     }, whois_id);
+
+    // Offer Kick only for another person in a selected channel.
     auto selected = this->SelectedItem();
     if (selected != nullptr && this->IsChannel(*server, selected->target) &&
             !IrcEquals(nick, server->config.nickname, server->case_mapping)) {
@@ -221,6 +249,7 @@ void IrcClientFrame::OnPeopleMenu(wxContextMenuEvent &event) {
 }
 
 void IrcClientFrame::OnTreeMenu(wxTreeEvent &event) {
+    // Select the clicked tree item before deriving its context.
     if (!event.GetItem().IsOk()) {
         return;
     }
@@ -230,6 +259,7 @@ void IrcClientFrame::OnTreeMenu(wxTreeEvent &event) {
         return;
     }
 
+    // Build channel or query actions for a child buffer.
     auto selected = this->SelectedItem();
     if (selected != nullptr && !selected->target.empty()) {
         auto buffer = this->FindBuffer(*server, selected->target);
@@ -279,6 +309,7 @@ void IrcClientFrame::OnTreeMenu(wxTreeEvent &event) {
         return;
     }
 
+    // Build connection and profile actions for a server root.
     wxMenu menu;
     menu.Append(ID_EditServer, "Edit Server...");
     menu.AppendSeparator();
@@ -301,6 +332,7 @@ void IrcClientFrame::OnSettings(wxCommandEvent &event) {
 }
 
 void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
+    // Build the rule list and a compact textual description for each entry.
     wxDialog dialog(this, wxID_ANY, "Ignore Rules", wxDefaultPosition, wxSize(720, 400),
             wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
     auto *sizer = new wxBoxSizer(wxVERTICAL);
@@ -321,6 +353,7 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
     refresh();
     sizer->Add(rules, 1, wxEXPAND | wxALL, 10);
 
+    // Add list-management and close controls.
     auto *buttons = new wxBoxSizer(wxHORIZONTAL);
     auto *add = new wxButton(&dialog, wxID_ADD);
     auto *remove = new wxButton(&dialog, wxID_REMOVE);
@@ -331,6 +364,7 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
     sizer->Add(buttons, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
     dialog.SetSizer(sizer);
 
+    // Collect all predicates for a new structured ignore rule.
     add->Bind(wxEVT_BUTTON, [this, &dialog, &refresh](wxCommandEvent &event) {
         wxDialog rule_dialog(&dialog, wxID_ANY, "Add Ignore Rule");
         auto *rule_sizer = new wxBoxSizer(wxVERTICAL);
@@ -365,6 +399,8 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
         rule_sizer->Add(regular_expression, 0, wxLEFT | wxRIGHT | wxBOTTOM, 10);
         rule_sizer->Add(rule_dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 10);
         rule_dialog.SetSizerAndFit(rule_sizer);
+
+        // Validate the optional expression and require one useful predicate.
         if (rule_dialog.ShowModal() != wxID_OK) {
             return;
         }
@@ -384,6 +420,8 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
                     &rule_dialog);
             return;
         }
+
+        // Store the accepted rule and refresh its description.
         IgnoreRule rule;
         rule.network = network->GetValue().ToStdString(wxMBConvUTF8());
         rule.target = target->GetValue().ToStdString(wxMBConvUTF8());
@@ -398,6 +436,8 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
         this->ignore_rules_.push_back(std::move(rule));
         refresh();
     });
+
+    // Remove only the currently selected rule.
     remove->Bind(wxEVT_BUTTON, [this, rules, &refresh](wxCommandEvent &event) {
         auto selection = rules->GetSelection();
         if (selection != wxNOT_FOUND) {
@@ -408,6 +448,7 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
     dialog.Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent &event) { dialog.EndModal(wxID_OK); }, wxID_CLOSE);
     dialog.ShowModal();
 
+    // Apply the saved rules to retained transcripts and unread state.
     this->SaveIgnoreRules();
     for (auto &server : this->servers_) {
         server->messages.erase(std::remove_if(server->messages.begin(), server->messages.end(),
@@ -423,6 +464,7 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
 }
 
 void IrcClientFrame::SelectSearchMatch(const wxString &query) {
+    // Search after the current selection, wrapping once to the start.
     auto transcript = this->chat_output_->GetValue().Lower();
     auto needle = query.Lower();
     long start;
@@ -436,6 +478,8 @@ void IrcClientFrame::SelectSearchMatch(const wxString &query) {
         wxMessageBox("No matching message was found.", "Find", wxOK | wxICON_INFORMATION, this);
         return;
     }
+
+    // Reveal and focus the matching range in the transcript.
     this->chat_output_->SetSelection(position, position + query.size());
     this->chat_output_->ShowPosition(position);
     this->chat_output_->SetFocus();
@@ -449,6 +493,7 @@ void IrcClientFrame::OnFindBuffer(wxCommandEvent &event) {
 }
 
 void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
+    // Collect the case-insensitive query before scanning stored messages.
     wxTextEntryDialog query_dialog(this, "Find text in all buffers:", "Find All Buffers");
     if (query_dialog.ShowModal() != wxID_OK || query_dialog.GetValue().empty()) {
         return;
@@ -462,6 +507,8 @@ void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
     };
     std::vector<SearchResult> results;
     wxArrayString choices;
+
+    // Add visible matching messages with their server and buffer context.
     auto add_messages = [&](Server &server, const std::string &target,
                                 const std::vector<BufferMessage> &messages) {
         for (auto &message : messages) {
@@ -477,6 +524,8 @@ void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
             results.push_back({&server, target, line});
         }
     };
+
+    // Search the server transcript and every conversation buffer.
     for (auto &server : this->servers_) {
         add_messages(*server, "", server->messages);
         for (auto &entry : server->buffers) {
@@ -488,6 +537,7 @@ void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
         return;
     }
 
+    // Let the user choose one match, then navigate to its buffer.
     wxSingleChoiceDialog results_dialog(this, "Select a matching message:", "Find All Buffers", choices);
     if (results_dialog.ShowModal() != wxID_OK) {
         return;
@@ -502,6 +552,8 @@ void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
             this->tree_->SelectItem(buffer->tree_item);
         }
     }
+
+    // Select the exact rendered line after tree navigation redraws the buffer.
     auto position = this->chat_output_->GetValue().find(result.line);
     if (position != wxString::npos) {
         this->chat_output_->SetSelection(position, position + result.line.size());
@@ -511,6 +563,7 @@ void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
 }
 
 void IrcClientFrame::OnShowLicenses(wxCommandEvent &event) {
+    // Show the bundled license text in a resizable read-only dialog.
     wxDialog dialog(
             this,
             wxID_ANY,
@@ -569,12 +622,14 @@ void IrcClientFrame::OnShowCommands(wxCommandEvent &event) {
 }
 
 void IrcClientFrame::OnAbout(wxCommandEvent &event) {
+    // Populate native application identity and authorship fields.
     wxAboutDialogInfo info;
     info.SetName("IRC Client");
     info.SetVersion("1.0.0");
     info.SetDescription("IRCv3 desktop client.");
     info.AddDeveloper("Allan Riordan Boll");
 
+    // Reuse the frame icon, with a platform resource fallback.
     auto icon = this->GetIcon();
     if (!icon.IsOk()) {
 #if defined(__WXMSW__)

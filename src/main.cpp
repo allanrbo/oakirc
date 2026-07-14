@@ -25,6 +25,8 @@ public:
         if (!wxApp::OnInit()) {
             return false;
         }
+
+        // Resolve either the requested config file or the XDG default.
         wxStandardPaths::Get().SetFileLayout(wxStandardPaths::FileLayout_XDG);
         wxFileName config_file;
         if (this->custom_config_) {
@@ -40,18 +42,21 @@ public:
             config_file.SetFullName("ircclient.conf");
         }
 
+        // Ensure the config directory exists before opening the file.
         if (!wxDirExists(config_file.GetPath()) &&
                 !wxFileName::Mkdir(config_file.GetPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
             wxLogError("Could not create config directory: " + config_file.GetPath());
             return false;
         }
 
+        // Install the file-backed config as wxWidgets' application config.
         auto empty = wxEmptyString;
         auto *config = new wxFileConfig(
                 "ircclient", empty, config_file.GetFullPath(), empty, wxCONFIG_USE_LOCAL_FILE);
         config->EnableAutoSave();
         wxConfigBase::Set(config);
 
+        // Create and show the application's main window.
         auto *frame = CreateIrcClientFrame(
                 config,
                 config_file.GetFullPath().ToStdString(wxMBConvUTF8()),

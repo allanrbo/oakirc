@@ -27,6 +27,7 @@ enum class MessageType {
 };
 
 struct BufferMessage {
+    // Preserve the normalized message identity and visible content.
     std::string timestamp;
     std::string sender;
     std::string source;
@@ -34,6 +35,8 @@ struct BufferMessage {
     std::string target;
     MessageType type = MessageType::Status;
     std::string text;
+
+    // Retain IRCv3 metadata used for deduplication and message features.
     std::map<std::string, std::string> tags;
     std::string message_id;
     std::string batch;

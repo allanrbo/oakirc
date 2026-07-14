@@ -24,10 +24,12 @@ void IrcClientFrame::AddBufferTreeItem(Server &server, const std::string &target
 }
 
 void IrcClientFrame::RebuildTree() {
+    // Retain the semantic selection while replacing filtered tree items.
     auto selected = this->SelectedItem();
     auto *selected_server = selected == nullptr ? nullptr : selected->server;
     auto selected_target = selected == nullptr ? std::string() : selected->target;
 
+    // Rebuild servers and saved conversations in configured order.
     this->tree_->DeleteAllItems();
     this->tree_root_ = this->tree_->AddRoot("Servers");
     for (auto &server : this->servers_) {
@@ -53,6 +55,8 @@ void IrcClientFrame::RebuildTree() {
                 added.insert(IrcCasefold(target, server->case_mapping));
             }
         }
+
+        // Append transient buffers not present in either saved list.
         for (auto &entry : server->buffers) {
             if (added.count(IrcCasefold(entry.first, server->case_mapping)) == 0) {
                 this->AddBufferTreeItem(*server, entry.first, entry.second);
@@ -61,6 +65,7 @@ void IrcClientFrame::RebuildTree() {
         this->tree_->Expand(server->tree_item);
     }
 
+    // Restore the selected buffer, falling back to its parent server.
     if (selected_server != nullptr) {
         auto buffer = selected_target.empty() ? nullptr : this->FindBuffer(*selected_server, selected_target);
         this->tree_->SelectItem(
@@ -69,6 +74,7 @@ void IrcClientFrame::RebuildTree() {
 }
 
 Buffer &IrcClientFrame::EnsureBuffer(Server &server, const std::string &target, BufferKind kind) {
+    // Reuse an existing buffer under the server's IRC case mapping.
     auto found = std::find_if(server.buffers.begin(), server.buffers.end(), [&](const auto &entry) {
         return IrcEquals(entry.first, target, server.case_mapping);
     });
@@ -76,6 +82,7 @@ Buffer &IrcClientFrame::EnsureBuffer(Server &server, const std::string &target, 
         return found->second;
     }
 
+    // Create and reveal a new conversation in the server tree.
     Buffer buffer;
     buffer.kind = kind;
     auto inserted = server.buffers.emplace(target, std::move(buffer));
@@ -88,6 +95,7 @@ void IrcClientFrame::UpdateBufferLabel(Server &server, const std::string &target
     if (!buffer.tree_item.IsOk()) {
         return;
     }
+    // Add channel connection state to the base target name.
     wxString label = wxString::FromUTF8(target);
     if (buffer.kind == BufferKind::Channel) {
         if (buffer.channel_state == ChannelState::Offline) {
@@ -102,6 +110,8 @@ void IrcClientFrame::UpdateBufferLabel(Server &server, const std::string &target
             label += " (failed)";
         }
     }
+
+    // Add the highest-priority unread marker and visual emphasis.
     if (buffer.unread_kind == UnreadKind::Highlight) {
         label += " [! " + std::to_string(buffer.unread_count) + "]";
     } else if (buffer.unread_kind == UnreadKind::DirectMessage) {
@@ -148,6 +158,7 @@ Server *IrcClientFrame::SelectedServer() const {
 }
 
 void IrcClientFrame::DisplaySelection() {
+    // Resolve the selection and clear people from the previous buffer.
     auto item = this->SelectedItem();
     this->people_->Clear();
     if (item == nullptr) {
@@ -155,11 +166,13 @@ void IrcClientFrame::DisplaySelection() {
         return;
     }
 
+    // Server selections display their status transcript without people.
     if (item->target.empty()) {
         this->RenderMessages(*item->server, item->server->messages);
         return;
     }
 
+    // Buffer selections display the transcript and enriched people list.
     auto &buffer = item->server->buffers[item->target];
     this->RenderBuffer(*item->server, buffer);
     for (auto &person : buffer.people) {
@@ -195,6 +208,7 @@ wxTextAttr IrcClientFrame::MessageStyle() const {
 }
 
 wxColour IrcClientFrame::IrcColour(const std::string &value, const wxColour &fallback) const {
+    // Accept explicit hexadecimal colours from IRC's extended colour code.
     if (value.empty()) {
         return fallback;
     }
@@ -203,6 +217,7 @@ wxColour IrcClientFrame::IrcColour(const std::string &value, const wxColour &fal
         return colour.IsOk() ? colour : fallback;
     }
 
+    // Map traditional numeric IRC colours through the standard palette.
     long index;
     if (!wxString::FromUTF8(value).ToLong(&index)) {
         return fallback;
@@ -218,6 +233,7 @@ wxColour IrcClientFrame::IrcColour(const std::string &value, const wxColour &fal
 }
 
 wxColour IrcClientFrame::NickColour(const std::string &nick) const {
+    // Hash each nickname into a palette selected for the system appearance.
     unsigned int hash = 5381;
     for (unsigned char c : nick) {
         hash = hash * 33 + c;
@@ -239,6 +255,7 @@ void IrcClientFrame::AppendStyledText(const std::string &text, const wxTextAttr 
 }
 
 void IrcClientFrame::AppendFormattedText(const std::string &text, const wxTextAttr &base) {
+    // Translate parsed IRC spans into wxWidgets text attributes.
     for (auto &span : ParseIrcFormatting(text)) {
         auto style = base;
         auto font = style.GetFont();
@@ -259,6 +276,7 @@ void IrcClientFrame::AppendFormattedText(const std::string &text, const wxTextAt
 }
 
 void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
+    // Establish normal and muted styles and render the timestamp.
     auto normal = this->MessageStyle();
     auto muted = normal;
     muted.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
@@ -266,6 +284,7 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
         this->AppendStyledText("[" + message.timestamp.substr(11, 5) + "] ", muted);
     }
 
+    // Render the sender prefix and choose a body style by message type.
     auto body = normal;
     if (message.type == MessageType::Chat) {
         this->AppendStyledText("<", normal);
@@ -293,6 +312,8 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
             message.type == MessageType::Part) {
         body = muted;
     }
+
+    // Append the formatted body and modern message annotations.
     this->AppendFormattedText(message.text, body);
     if (!message.reply_to.empty()) {
         this->AppendStyledText(" [reply to " + message.reply_to + "]", muted);
@@ -317,6 +338,7 @@ void IrcClientFrame::RenderMessages(const Server &server, const std::vector<Buff
 }
 
 void IrcClientFrame::RenderBuffer(const Server &server, const Buffer &buffer) {
+    // Render the history boundary or in-progress indicator first.
     this->chat_output_->Clear();
     auto muted = this->MessageStyle();
     muted.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
@@ -325,6 +347,8 @@ void IrcClientFrame::RenderBuffer(const Server &server, const Buffer &buffer) {
     } else if (buffer.history_complete) {
         this->AppendStyledText("[Beginning of available history]\n", muted);
     }
+
+    // Render visible messages with a separator at the first unread item.
     for (size_t i = 0; i < buffer.messages.size(); ++i) {
         if (this->ShouldHideMessage(server, buffer.messages[i])) {
             continue;
@@ -334,6 +358,8 @@ void IrcClientFrame::RenderBuffer(const Server &server, const Buffer &buffer) {
         }
         this->AppendRenderedMessage(buffer.messages[i]);
     }
+
+    // Add transient typing state below the stored transcript.
     if (!buffer.typing.empty()) {
         std::string nicks;
         for (auto &entry : buffer.typing) {
@@ -350,6 +376,7 @@ BufferMessage IrcClientFrame::MessageFromIrc(
             MessageType type,
             const IrcMessage &source,
             const std::string &text) const {
+    // Copy normalized identity, content, and all original IRCv3 tags.
     BufferMessage message;
     auto time = source.tags.find("time");
     message.timestamp = time == source.tags.end() ? CurrentTimestamp() : time->second;
@@ -363,6 +390,8 @@ BufferMessage IrcClientFrame::MessageFromIrc(
     message.type = type;
     message.text = text;
     message.tags = source.tags;
+
+    // Resolve the message ID under current and draft tag names.
     auto message_id = source.tags.find("msgid");
     if (message_id == source.tags.end()) {
         message_id = source.tags.find("draft/msgid");
@@ -370,6 +399,8 @@ BufferMessage IrcClientFrame::MessageFromIrc(
     if (message_id != source.tags.end()) {
         message.message_id = message_id->second;
     }
+
+    // Associate batch and labeled-response context with the message.
     auto batch = source.tags.find("batch");
     if (batch != source.tags.end()) {
         message.batch = batch->second;
@@ -384,6 +415,8 @@ BufferMessage IrcClientFrame::MessageFromIrc(
             message.response_label = response->second;
         }
     }
+
+    // Retain reply metadata used by the renderer and commands.
     auto reply = source.tags.find("+reply");
     if (reply != source.tags.end()) {
         message.reply_to = reply->second;
@@ -392,6 +425,7 @@ BufferMessage IrcClientFrame::MessageFromIrc(
 }
 
 bool IrcClientFrame::HasMessage(const Server &server, const BufferMessage &candidate) const {
+    // Prefer message IDs, with content matching for untagged overlap.
     auto matches = [&](const BufferMessage &message) {
         bool same_content = message.timestamp == candidate.timestamp && message.sender == candidate.sender &&
                 IrcEquals(message.target, candidate.target, server.case_mapping) &&
@@ -402,6 +436,8 @@ bool IrcClientFrame::HasMessage(const Server &server, const BufferMessage &candi
         }
         return message.message_id.empty() && same_content;
     };
+
+    // Search the server transcript and every child buffer.
     if (std::find_if(server.messages.begin(), server.messages.end(), matches) != server.messages.end()) {
         return true;
     }
@@ -415,6 +451,7 @@ bool IrcClientFrame::HasMessage(const Server &server, const BufferMessage &candi
 }
 
 void IrcClientFrame::Append(Server &server, BufferMessage message) {
+    // Drop ignored messages and divert active history batches before storage.
     if (this->ShouldIgnore(server, message)) {
         return;
     }
@@ -425,11 +462,15 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
             return;
         }
     }
+
+    // Suppress live/history overlap across every server buffer.
     if (this->HasMessage(server, message)) {
         return;
     }
     auto target = message.target;
     Buffer *buffer = nullptr;
+
+    // Store server messages directly and conversation messages in a buffer.
     if (target.empty()) {
         server.messages.push_back(std::move(message));
     } else {
@@ -442,6 +483,7 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
         this->MaybeShowNotification(server, target, *buffer, buffer->messages.back());
     }
 
+    // Append immediately when the destination is selected and visible.
     auto selected = this->SelectedItem();
     if (selected != nullptr && selected->server == &server &&
             IrcEquals(selected->target, target, server.case_mapping) &&
@@ -474,6 +516,7 @@ void IrcClientFrame::SetChannelsOffline(Server &server) {
 }
 
 bool IrcClientFrame::ContainsHighlight(const Server &server, const std::string &text) const {
+    // Match the nickname only at IRC nickname boundaries.
     auto folded_text = IrcCasefold(text, server.case_mapping);
     auto folded_nick = IrcCasefold(server.config.nickname, server.case_mapping);
     size_t position = 0;
@@ -508,6 +551,7 @@ void IrcClientFrame::OnNotificationClick(wxCommandEvent &event) {
     if (this->notification_server_ == nullptr) {
         return;
     }
+    // Defer UI changes until the native notification callback returns.
     auto *server = this->notification_server_;
     auto target = this->notification_target_;
     this->CallAfter([this, server, target]() {
@@ -527,6 +571,7 @@ void IrcClientFrame::MaybeShowNotification(
             const std::string &target,
             const Buffer &buffer,
             const BufferMessage &message) {
+    // Reject hidden, historical, focused, or self-authored messages.
     bool relevant_type = message.type == MessageType::Chat || message.type == MessageType::Notice ||
             message.type == MessageType::Action;
     if (this->ShouldHideMessage(server, message) ||
@@ -535,6 +580,7 @@ void IrcClientFrame::MaybeShowNotification(
         return;
     }
 
+    // Apply direct-message, highlight, and optional channel-message policy.
     bool direct_message = buffer.kind == BufferKind::Query;
     bool highlight = !direct_message && this->ContainsHighlight(server, message.text);
     if (!direct_message && !highlight &&
@@ -542,6 +588,7 @@ void IrcClientFrame::MaybeShowNotification(
         return;
     }
 
+    // Replace the current native notification with the new message.
     if (this->notification_ != nullptr) {
         this->notification_->Close();
         this->notification_.reset();
@@ -557,6 +604,8 @@ void IrcClientFrame::MaybeShowNotification(
     }
     auto body = this->config_->ReadBool("/hide_notification_text", false) ?
             wxString("New message") : wxString::FromUTF8(StripIrcFormatting(message.text));
+
+    // Bind open and dismissal events while retaining the destination.
     this->notification_ = std::make_unique<wxNotificationMessage>(title, body, this);
     this->notification_server_ = &server;
     this->notification_target_ = target;
@@ -583,6 +632,7 @@ void IrcClientFrame::MaybeShowNotification(
 }
 
 void IrcClientFrame::MarkBufferRead(Server &server, const std::string &target, Buffer &buffer) {
+    // Advance the durable marker to the latest chat-like message.
     auto latest = this->HistoryBoundary(buffer, false);
     if (latest != nullptr) {
         buffer.last_read_message_id = latest->message_id;
@@ -595,6 +645,7 @@ void IrcClientFrame::MarkBufferRead(Server &server, const std::string &target, B
 }
 
 void IrcClientFrame::RecalculateUnread(Server &server, const std::string &target, Buffer &buffer) {
+    // Resolve the durable message ID to its current vector position.
     std::optional<size_t> read_index;
     if (!buffer.last_read_message_id.empty()) {
         for (size_t i = 0; i < buffer.messages.size(); ++i) {
@@ -605,6 +656,7 @@ void IrcClientFrame::RecalculateUnread(Server &server, const std::string &target
         }
     }
 
+    // Count visible messages newer than the durable read marker.
     buffer.unread_count = 0;
     buffer.unread_kind = UnreadKind::None;
     buffer.first_unread.reset();
@@ -634,6 +686,7 @@ void IrcClientFrame::RecalculateUnread(Server &server, const std::string &target
         }
     }
 
+    // Immediately consume unread state when its buffer is active.
     auto selected = this->SelectedItem();
     if (this->IsActive() && selected != nullptr && selected->server == &server &&
             IrcEquals(selected->target, target, server.case_mapping)) {

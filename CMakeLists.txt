@@ -10,6 +10,7 @@ set(WX_PREFIX "${CMAKE_BINARY_DIR}/wx-install")
 if(SUPERBUILD)
     include(ExternalProject)
 
+    # Select the native wxWidgets toolkit for this platform.
     set(WX_TOOLKIT gtk3)
     if(APPLE)
         set(WX_TOOLKIT osx_cocoa)
@@ -22,6 +23,7 @@ if(SUPERBUILD)
         set(WX_BUILD_TYPE "${CMAKE_BUILD_TYPE}")
     endif()
 
+    # Build a small static wxWidgets tailored to the client.
     ExternalProject_Add(wx
         URL https://github.com/wxWidgets/wxWidgets/releases/download/v${WX_VERSION}/wxWidgets-${WX_VERSION}.tar.bz2
         URL_HASH SHA256=c74784904109d7229e6894c85cfa068f1106a4a07c144afd78af41f373ee0fe6
@@ -67,6 +69,7 @@ if(SUPERBUILD)
         INSTALL_DIR ${WX_PREFIX}
     )
 
+    # Configure the application against the superbuild's wxWidgets install.
     set(PROJECT_SELF_BINARY_DIR "${CMAKE_BINARY_DIR}/project-build")
     set(PROJECT_SELF_ARGS
         -DSUPERBUILD=OFF
@@ -88,6 +91,7 @@ if(SUPERBUILD)
     return()
 endif()
 
+# Configure the inner application build.
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -95,6 +99,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(wxWidgets CONFIG REQUIRED COMPONENTS core base net)
 find_package(OpenSSL REQUIRED)
 
+# Keep protocol parsing independently testable from the GUI executable.
 add_library(ircprotocol
     src/ircmessage.cpp
 )
@@ -120,6 +125,7 @@ add_executable(ircclient
 
 target_link_libraries(ircclient PRIVATE ircprotocol wx::core wx::base wx::net OpenSSL::SSL)
 
+# Add parser tests and the optional Linux GUI integration test.
 include(CTest)
 if(BUILD_TESTING)
     add_executable(ircmessage_test tests/ircmessage_test.cpp)
@@ -142,6 +148,7 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# Install native macOS bundle resources.
 if(APPLE)
     target_sources(ircclient PRIVATE graphics/appicon/icon.icns)
     set_source_files_properties(graphics/appicon/icon.icns PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
@@ -154,6 +161,7 @@ if(APPLE)
     install(TARGETS ircclient BUNDLE DESTINATION .)
 endif()
 
+# Configure the native Windows executable and static runtime linkage.
 if(WIN32)
     target_sources(ircclient PRIVATE graphics/appicon/app.rc)
     target_include_directories(ircclient PRIVATE
@@ -168,10 +176,12 @@ if(WIN32)
     set(CPACK_PACKAGE_FILE_NAME "${CMAKE_PROJECT_NAME}-${PROJECT_VERSION}-Windows-${CMAKE_SYSTEM_PROCESSOR}")
 endif()
 
+# Install Unix-like command-line executables outside macOS bundles.
 if(NOT APPLE)
     install(TARGETS ircclient RUNTIME DESTINATION bin)
 endif()
 
+# Install Linux desktop integration and Debian package metadata.
 if(UNIX AND NOT APPLE)
     set(CPACK_PACKAGE_FILE_NAME "${CMAKE_PROJECT_NAME}-${PROJECT_VERSION}-Linux-${CMAKE_SYSTEM_PROCESSOR}")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
@@ -183,6 +193,7 @@ if(UNIX AND NOT APPLE)
     )
 endif()
 
+# Define package metadata shared by all CPack generators.
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "IRCv3 desktop client")
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Allan Riordan Boll")
 set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}")

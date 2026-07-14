@@ -1,6 +1,7 @@
 #include "ircclientframe_internal.h"
 
 void IrcClientFrame::Join(Server &server, const std::string &channel) {
+    // Require a connected server and a server-advertised channel prefix.
     if (server.state != ConnectionState::Connected) {
         this->Append(server, "", "Connect before joining a channel.");
         return;
@@ -10,6 +11,7 @@ void IrcClientFrame::Join(Server &server, const std::string &channel) {
         return;
     }
 
+    // Persist the desired channel before issuing JOIN.
     auto found = std::find_if(server.config.channels.begin(), server.config.channels.end(), [&](const auto &saved) {
         return IrcEquals(saved, channel, server.case_mapping);
     });
@@ -21,12 +23,15 @@ void IrcClientFrame::Join(Server &server, const std::string &channel) {
     if (server.saved) {
         this->SaveServers();
     }
+
+    // Reveal the buffer and publish the pending join state.
     this->buffer_filter_->SetValue("");
     this->SetChannelState(server, channel, ChannelState::Joining);
     this->SendLabeled(server, "JOIN " + channel);
 }
 
 void IrcClientFrame::Query(Server &server, const std::string &nick) {
+    // Require a connected server and one nickname without spaces.
     if (server.state != ConnectionState::Connected) {
         this->Append(server, "", "Connect before opening a direct message.");
         return;
@@ -36,6 +41,7 @@ void IrcClientFrame::Query(Server &server, const std::string &nick) {
         return;
     }
 
+    // Persist and reveal the direct-message buffer.
     auto found = std::find_if(server.config.queries.begin(), server.config.queries.end(), [&](const auto &query) {
         return IrcEquals(query, nick, server.case_mapping);
     });
@@ -47,22 +53,27 @@ void IrcClientFrame::Query(Server &server, const std::string &nick) {
     auto &buffer = this->EnsureBuffer(server, nick, BufferKind::Query);
     this->buffer_filter_->SetValue("");
     this->tree_->SelectItem(buffer.tree_item);
+
+    // Fetch existing conversation history only for newly opened queries.
     if (new_query && this->CanRequestHistory(server)) {
         this->RequestLatestHistory(server, nick);
     }
 }
 
 bool IrcClientFrame::HandleCommand(const std::string &input) {
+    // Split the leading command name from its unmodified argument string.
     auto space = input.find(' ');
     auto command = Lowercase(input.substr(1, space == std::string::npos ? space : space - 1));
     auto argument = space == std::string::npos ? "" : input.substr(space + 1);
 
+    // Handle commands that do not require a selected server.
     if (command == "connect") {
         if (argument.empty()) {
             this->chat_output_->AppendText("Usage: /connect host[:port]\n");
             return true;
         }
 
+        // Build the minimal unsaved profile and parse an optional port.
         ServerConfig config;
         config.name = argument;
         config.host = argument;
@@ -77,6 +88,8 @@ bool IrcClientFrame::HandleCommand(const std::string &input) {
             config.host = argument.substr(0, colon);
             config.port = port;
         }
+
+        // Add and connect the transient server immediately.
         auto server = this->AddServer(config, false);
         this->tree_->SelectItem(server->tree_item);
         this->Connect(*server);
@@ -114,6 +127,7 @@ bool IrcClientFrame::HandleCommand(const std::string &input) {
             return this->SendComposedMessage(*server, selected->target, argument, true);
         }
     } else if (command == "part") {
+        // Interpret the first argument as a channel only when it has a channel prefix.
         auto part_space = argument.find(' ');
         auto first = argument.substr(0, part_space);
         auto channel = this->IsChannel(*server, first) ? first : selected_channel;
@@ -139,6 +153,7 @@ bool IrcClientFrame::HandleCommand(const std::string &input) {
             this->SendLabeled(*server, "NICK " + argument);
         }
     } else if (command == "msg") {
+        // Split the explicit target from the message body.
         auto target_end = argument.find(' ');
         auto target = argument.substr(0, target_end);
         auto text = target_end == std::string::npos ? "" : argument.substr(target_end + 1);
@@ -164,6 +179,7 @@ bool IrcClientFrame::HandleCommand(const std::string &input) {
             this->Send(*server, "@+reply=" + message_id + " PRIVMSG " + selected->target + " :" + text);
         }
     } else if (command == "react") {
+        // Escape the reaction for use as an IRCv3 client-only tag.
         auto id_end = argument.find(' ');
         auto message_id = argument.substr(0, id_end);
         auto reaction = id_end == std::string::npos ? "" : argument.substr(id_end + 1);
@@ -213,6 +229,7 @@ bool IrcClientFrame::HandleCommand(const std::string &input) {
                     argument);
         }
     } else if (command == "notice") {
+        // Send the notice and synthesize an echo only when the server will not.
         auto target_end = argument.find(' ');
         auto target = argument.substr(0, target_end);
         auto text = target_end == std::string::npos ? "" : argument.substr(target_end + 1);
@@ -231,6 +248,7 @@ bool IrcClientFrame::HandleCommand(const std::string &input) {
             }
         }
     } else if (command == "topic") {
+        // Accept an explicit channel or fall back to the selected channel.
         auto topic_space = argument.find(' ');
         auto first = argument.substr(0, topic_space);
         auto channel = this->IsChannel(*server, first) ? first : selected_channel;
@@ -255,6 +273,7 @@ bool IrcClientFrame::HandleCommand(const std::string &input) {
                             (reason.empty() ? "" : " :" + reason));
         }
     } else if (command == "mode") {
+        // Treat a leading mode sign as modes for the selected channel.
         auto target_end = argument.find(' ');
         auto first = argument.substr(0, target_end);
         auto target = !first.empty() && first[0] != '+' && first[0] != '-' ? first : selected_channel;
@@ -314,6 +333,7 @@ void IrcClientFrame::RecordInput(InputHistory &history, const std::string &text)
 }
 
 void IrcClientFrame::NavigateInputHistory(bool older) {
+    // Save the current draft when entering history and move within bounds.
     auto &history = this->SelectedInputHistory();
     if (history.entries.empty()) {
         return;
@@ -329,6 +349,7 @@ void IrcClientFrame::NavigateInputHistory(bool older) {
         ++history.position;
     }
 
+    // Restore either the selected entry or the draft after the newest entry.
     if (history.position == history.entries.size()) {
         this->input_->ChangeValue(wxString::FromUTF8(history.draft));
     } else {
@@ -338,12 +359,14 @@ void IrcClientFrame::NavigateInputHistory(bool older) {
 }
 
 bool IrcClientFrame::CompleteInput() {
+    // Cycle an active completion while its replacement remains unchanged.
     auto value = this->input_->GetValue();
     if (!this->completion_candidates_.empty() && this->completion_start_ >= 0 &&
             value.Mid(this->completion_start_, this->completion_end_ - this->completion_start_) ==
                     wxString::FromUTF8(this->completion_candidates_[this->completion_index_])) {
         this->completion_index_ = (this->completion_index_ + 1) % this->completion_candidates_.size();
     } else {
+        // Find the word under the insertion point and begin a new completion.
         this->completion_candidates_.clear();
         this->completion_index_ = 0;
         this->completion_end_ = this->input_->GetInsertionPoint();
@@ -360,6 +383,8 @@ bool IrcClientFrame::CompleteInput() {
             this->completion_start_ = -1;
             return false;
         }
+
+        // Collect commands, channels, or people matching the current word.
         if (seed[0] == '/') {
             for (auto command : {
                     "/away", "/connect", "/disconnect", "/help", "/join", "/kick", "/me",
@@ -390,6 +415,8 @@ bool IrcClientFrame::CompleteInput() {
                 }
             }
         }
+
+        // Normalize candidates before choosing the first replacement.
         std::sort(this->completion_candidates_.begin(), this->completion_candidates_.end());
         this->completion_candidates_.erase(
                 std::unique(this->completion_candidates_.begin(), this->completion_candidates_.end()),
@@ -400,6 +427,7 @@ bool IrcClientFrame::CompleteInput() {
         }
     }
 
+    // Replace only the original word so repeated Tab presses can cycle.
     auto replacement = wxString::FromUTF8(this->completion_candidates_[this->completion_index_]);
     this->input_->Replace(this->completion_start_, this->completion_end_, replacement);
     this->completion_end_ = this->completion_start_ + replacement.size();
@@ -408,6 +436,7 @@ bool IrcClientFrame::CompleteInput() {
 }
 
 void IrcClientFrame::OnInput(wxCommandEvent &event) {
+    // Validate and dispatch either a slash command or a chat message.
     auto input = this->input_->GetValue().ToStdString(wxMBConvUTF8());
     if (input.empty()) {
         return;
@@ -435,6 +464,8 @@ void IrcClientFrame::OnInput(wxCommandEvent &event) {
             return;
         }
     }
+
+    // Commit successfully handled input to history and clear composition state.
     this->RecordInput(*history, input);
     this->input_->Clear();
     this->completion_candidates_.clear();
@@ -442,6 +473,7 @@ void IrcClientFrame::OnInput(wxCommandEvent &event) {
 }
 
 void IrcClientFrame::OnInputChanged(wxCommandEvent &event) {
+    // Send typing tags only for a connected conversation supporting tags.
     auto selected = this->SelectedItem();
     if (selected == nullptr || selected->target.empty() ||
             selected->server->state != ConnectionState::Connected ||
@@ -455,6 +487,7 @@ void IrcClientFrame::OnInputChanged(wxCommandEvent &event) {
         return;
     }
 
+    // Send done for empty or command input, otherwise refresh active at most every three seconds.
     auto now = std::chrono::steady_clock::now();
     auto value = this->input_->GetValue();
     if (value.empty() || value[0] == '/') {
@@ -471,6 +504,7 @@ void IrcClientFrame::OnInputChanged(wxCommandEvent &event) {
 }
 
 void IrcClientFrame::OnInputKeyDown(wxKeyEvent &event) {
+    // Reserve Enter and arrows for submission and per-buffer history.
     auto key = event.GetKeyCode();
     if ((key == WXK_RETURN || key == WXK_NUMPAD_ENTER) && !event.ShiftDown()) {
         wxCommandEvent submit;
@@ -485,6 +519,8 @@ void IrcClientFrame::OnInputKeyDown(wxKeyEvent &event) {
         this->NavigateInputHistory(false);
         return;
     }
+
+    // Complete on Tab, but preserve normal focus traversal when nothing matches.
     if (key == WXK_TAB) {
         if (event.ShiftDown()) {
             this->completion_candidates_.clear();
@@ -497,6 +533,8 @@ void IrcClientFrame::OnInputKeyDown(wxKeyEvent &event) {
         }
         return;
     }
+
+    // Any ordinary key invalidates the previous completion cycle.
     this->completion_candidates_.clear();
     this->completion_start_ = -1;
     event.Skip();

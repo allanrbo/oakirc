@@ -7,6 +7,7 @@ IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bo
                     show_config_name ? "IRC Client - " + wxFileName(wxString::FromUTF8(config_path)).GetName() :
                                        "IRC Client"),
             config_(config), config_path_(std::move(config_path)) {
+    // Build and size the native frame before loading application state.
     this->CreateMenus();
     this->CreateContent();
     this->ApplyIcon();
@@ -15,16 +16,20 @@ IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bo
     this->Centre();
     this->CreateStatusBar();
 
+    // Start the socket and health event loops.
     this->Bind(wxEVT_SOCKET, &IrcClientFrame::OnSocket, this, ID_ServerSocket);
     this->Bind(wxEVT_ACTIVATE, &IrcClientFrame::OnActivate, this);
     this->tls_poll_timer_.Bind(wxEVT_TIMER, &IrcClientFrame::OnTlsPoll, this);
     this->tls_poll_timer_.Start(50);
     this->health_timer_.Bind(wxEVT_TIMER, &IrcClientFrame::OnHealthTimer, this);
     this->health_timer_.Start(1000);
+
+    // Restore saved rules, servers, and the initial transcript.
     this->LoadIgnoreRules();
     this->LoadServers();
     this->ShowWelcome();
 
+    // Focus navigation and reconnect saved servers after the frame is ready.
     this->CallAfter([this]() {
         this->tree_->SetFocus();
         for (auto &server : this->servers_) {
@@ -36,8 +41,11 @@ IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bo
 }
 
 IrcClientFrame::~IrcClientFrame() {
+    // Stop callbacks before saving or releasing server resources.
     this->tls_poll_timer_.Stop();
     this->health_timer_.Stop();
+
+    // Record the disconnect boundary once for all saved servers.
     bool has_saved_server = false;
     for (auto &server : this->servers_) {
         if (!server->saved) {
@@ -51,6 +59,8 @@ IrcClientFrame::~IrcClientFrame() {
     if (has_saved_server) {
         this->SaveServers();
     }
+
+    // Release TLS and socket resources without further notifications.
     for (auto &server : this->servers_) {
         this->CleanupTls(*server);
         if (server->socket != nullptr) {
@@ -64,6 +74,7 @@ IrcClientFrame::~IrcClientFrame() {
 void IrcClientFrame::CreateMenus() {
     auto *menu_bar = new wxMenuBar;
 
+    // Build the server-management menu.
     auto *server_menu = new wxMenu;
     server_menu->Append(ID_AddServer, "&Add Server...\tCtrl-N");
     server_menu->Append(ID_EditServer, "&Edit Server...");
@@ -75,6 +86,7 @@ void IrcClientFrame::CreateMenus() {
     server_menu->Append(wxID_EXIT, "E&xit\tCtrl-Q");
     menu_bar->Append(server_menu, "&Server");
 
+    // Build the search and preferences menu.
     auto *edit_menu = new wxMenu;
     edit_menu->Append(ID_FindBuffer, "&Find in Buffer...\tCtrl-F");
     edit_menu->Append(ID_FindAllBuffers, "Find in &All Buffers...\tCtrl-Shift-F");
@@ -83,12 +95,14 @@ void IrcClientFrame::CreateMenus() {
     edit_menu->Append(wxID_PREFERENCES);
     menu_bar->Append(edit_menu, "&Edit");
 
+    // Build the help and application-information menu.
     auto *help_menu = new wxMenu;
     help_menu->Append(ID_ShowCommands, "&Commands...");
     help_menu->Append(ID_ShowLicenses, "&Licenses");
     help_menu->Append(wxID_ABOUT);
     menu_bar->Append(help_menu, "&Help");
 
+    // Route each menu action to the frame handler.
     this->SetMenuBar(menu_bar);
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnAddServer, this, ID_AddServer);
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnEditServer, this, ID_EditServer);
@@ -107,6 +121,7 @@ void IrcClientFrame::CreateMenus() {
 }
 
 void IrcClientFrame::CreateContent() {
+    // Create the three panes before populating their controls.
     auto *panel = new wxPanel(this);
     auto *window_sizer = new wxBoxSizer(wxVERTICAL);
     auto *channel_splitter = new SubtleSplitterWindow(
@@ -199,6 +214,7 @@ void IrcClientFrame::CreateContent() {
 }
 
 void IrcClientFrame::LoadIgnoreRules() {
+    // Load unexpired rules from their indexed config entries.
     auto count = this->config_->ReadLong("/ignore_rules/count", 0);
     for (long i = 0; i < count; ++i) {
         auto path = "/ignore_rules/" + std::to_string(i);
@@ -219,6 +235,7 @@ void IrcClientFrame::LoadIgnoreRules() {
 }
 
 void IrcClientFrame::SaveIgnoreRules() {
+    // Replace the indexed group with the current in-memory rules.
     this->config_->SetPath("/");
     this->config_->DeleteGroup("ignore_rules");
     this->config_->Write("/ignore_rules/count", static_cast<long>(this->ignore_rules_.size()));
@@ -239,6 +256,7 @@ void IrcClientFrame::SaveIgnoreRules() {
 }
 
 bool IrcClientFrame::ShouldIgnore(const Server &server, const BufferMessage &message) const {
+    // Match empty patterns universally and non-empty patterns as wildcards.
     auto matches = [](const std::string &pattern, const std::string &value) {
         return pattern.empty() || wxMatchWild(
                 wxString::FromUTF8(Lowercase(pattern)), wxString::FromUTF8(Lowercase(value)), false);
@@ -249,6 +267,8 @@ bool IrcClientFrame::ShouldIgnore(const Server &server, const BufferMessage &mes
             message.type == MessageType::Join ? "join" :
             message.type == MessageType::Part ? "part" :
             message.type == MessageType::Error ? "error" : "status";
+
+    // Apply the structured fields before the optional text predicate.
     for (auto &rule : this->ignore_rules_) {
         if (rule.expires != 0 && rule.expires <= std::time(nullptr)) {
             continue;
@@ -261,6 +281,8 @@ bool IrcClientFrame::ShouldIgnore(const Server &server, const BufferMessage &mes
         if (rule.text.empty()) {
             return true;
         }
+
+        // Match plain text case-insensitively or evaluate the saved expression.
         auto text = StripIrcFormatting(message.text);
         if (rule.regular_expression) {
             try {
@@ -284,6 +306,7 @@ bool IrcClientFrame::ShouldHideMessage(const Server &server, const BufferMessage
 }
 
 void IrcClientFrame::LoadServers() {
+    // Reconstruct each valid saved server profile.
     long count = this->config_->ReadLong("/servers/count", 0);
     for (long i = 0; i < count; ++i) {
         std::string path = "/servers/" + std::to_string(i);
@@ -306,6 +329,8 @@ void IrcClientFrame::LoadServers() {
         saved_server->desired_connected = this->config_->ReadBool(path + "/desired_connected", false);
         saved_server->history_since = this->config_->Read(
                 path + "/history_since", "").ToStdString(wxMBConvUTF8());
+
+        // Restore ordered channel buffers and their read markers.
         long channel_count = this->config_->ReadLong(path + "/channels/count", 0);
         for (long channel = 0; channel < channel_count; ++channel) {
             auto name = this->config_->Read(
@@ -323,6 +348,8 @@ void IrcClientFrame::LoadServers() {
                                                      .ToStdString(wxMBConvUTF8());
             }
         }
+
+        // Restore ordered direct-message buffers and their read markers.
         long query_count = this->config_->ReadLong(path + "/queries/count", 0);
         for (long query = 0; query < query_count; ++query) {
             auto name = this->config_->Read(
@@ -342,6 +369,7 @@ void IrcClientFrame::LoadServers() {
 }
 
 void IrcClientFrame::SaveServers() {
+    // Replace the saved server group with a coherent snapshot.
     this->config_->SetPath("/");
     this->config_->DeleteGroup("servers");
 
@@ -364,6 +392,8 @@ void IrcClientFrame::SaveServers() {
         this->config_->Write(path + "/client_key", wxString::FromUTF8(server->config.client_key));
         this->config_->Write(path + "/desired_connected", server->desired_connected);
         this->config_->Write(path + "/history_since", wxString::FromUTF8(server->history_since));
+
+        // Persist channels in tree order together with their read state.
         this->config_->Write(path + "/channels/count", static_cast<long>(server->config.channels.size()));
         for (size_t channel = 0; channel < server->config.channels.size(); ++channel) {
             this->config_->Write(
@@ -382,6 +412,8 @@ void IrcClientFrame::SaveServers() {
                         wxString::FromUTF8(buffer->last_read_timestamp));
             }
         }
+
+        // Persist direct-message buffers in their configured order.
         this->config_->Write(path + "/queries/count", static_cast<long>(server->config.queries.size()));
         for (size_t query = 0; query < server->config.queries.size(); ++query) {
             this->config_->Write(
@@ -399,11 +431,14 @@ void IrcClientFrame::SaveServers() {
         }
         ++saved_count;
     }
+
+    // Publish the completed snapshot only after all entries are written.
     this->config_->Write("/servers/count", saved_count);
     this->config_->Flush();
 }
 
 Server *IrcClientFrame::AddServer(const ServerConfig &config, bool saved) {
+    // Create the server state and bind its reconnect timer.
     auto server = std::make_unique<Server>();
     server->config = config;
     server->saved = saved;
@@ -412,6 +447,8 @@ Server *IrcClientFrame::AddServer(const ServerConfig &config, bool saved) {
     result->reconnect_timer->Bind(wxEVT_TIMER, [this, result](wxTimerEvent &event) {
         this->StartConnection(*result);
     });
+
+    // Add the disconnected server to the tree before transferring ownership.
     result->tree_item = this->tree_->AppendItem(
             this->tree_root_,
             wxString::FromUTF8(config.name) + " (disconnected)",

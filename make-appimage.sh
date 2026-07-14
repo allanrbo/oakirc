@@ -3,6 +3,7 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 
+# Locate the inner project build and its generated package metadata.
 build_dir="build-linux/project-build"
 if [ ! -d "${build_dir}" ]; then
     echo "Build directory not found: ${build_dir}" >&2
@@ -27,6 +28,7 @@ fi
 
 appimage_name="${cpack_name}.AppImage"
 
+# Select a supported AppImage tool architecture.
 linuxdeploy_cmd="linuxdeploy"
 tool_dir="${script_dir}/build-linux/tools"
 
@@ -50,6 +52,7 @@ esac
 tool_path="${tool_dir}/linuxdeploy-${arch}.AppImage"
 runtime_file="${tool_dir}/runtime-${arch}"
 
+# Require curl only when a missing packaging tool must be downloaded.
 need_curl=0
 if ! command -v linuxdeploy >/dev/null 2>&1 && [ ! -f "${tool_path}" ]; then
     need_curl=1
@@ -62,6 +65,7 @@ if [ "${need_curl}" -eq 1 ] && ! command -v curl >/dev/null 2>&1; then
     exit 1
 fi
 
+# Use linuxdeploy from PATH or unpack a pinned release into the build tree.
 if ! command -v linuxdeploy >/dev/null 2>&1; then
     mkdir -p "${tool_dir}"
     if [ ! -f "${tool_path}" ]; then
@@ -79,6 +83,7 @@ if ! command -v linuxdeploy >/dev/null 2>&1; then
     linuxdeploy_cmd="${extract_dir}/AppRun"
 fi
 
+# Download the matching type-2 runtime once per build tree.
 if [ ! -f "${runtime_file}" ]; then
     mkdir -p "${tool_dir}"
     echo "Downloading AppImage runtime to ${runtime_file}..."
@@ -86,6 +91,7 @@ if [ ! -f "${runtime_file}" ]; then
         "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-${arch}"
 fi
 
+# Install the project into a fresh AppDir staging tree.
 appdir="${build_dir}/appdir"
 rm -rf "${appdir}"
 DESTDIR="${appdir}" cmake --install "${build_dir}" --prefix /usr
@@ -93,6 +99,7 @@ DESTDIR="${appdir}" cmake --install "${build_dir}" --prefix /usr
 desktop_path="${appdir}/usr/share/applications/ircclient.desktop"
 icon_path="${appdir}/usr/share/icons/hicolor/256x256/apps/ircclient.png"
 
+# Verify the desktop integration files before invoking linuxdeploy.
 if [ ! -f "${desktop_path}" ]; then
     echo "Missing desktop file: ${desktop_path}" >&2
     exit 1
@@ -103,6 +110,7 @@ if [ ! -f "${icon_path}" ]; then
     exit 1
 fi
 
+# Bundle the executable and desktop resources into an AppImage.
 (
     cd "${script_dir}"
     LDAI_RUNTIME_FILE="${runtime_file}" \
@@ -120,5 +128,6 @@ if [ ! -f "${appimage_src}" ]; then
     exit 1
 fi
 
+# Rename the architecture-only output to the CPack package name.
 mv -f "${appimage_src}" "${script_dir}/${appimage_name}"
 echo "AppImage created: ${script_dir}/${appimage_name}"

@@ -13,6 +13,7 @@ void IrcClientFrame::CleanupTls(Server &server) {
 }
 
 void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
+    // Preserve the history boundary before tearing down the transport.
     if (server.state == ConnectionState::Connected) {
         server.history_since = CurrentTimestamp();
     }
@@ -22,6 +23,8 @@ void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
         server.socket->Destroy();
         server.socket = nullptr;
     }
+
+    // Publish the disconnected state and arrange another attempt.
     server.state = ConnectionState::Disconnected;
     server.outgoing.clear();
     this->UpdateServerLabel(server);
@@ -34,10 +37,13 @@ void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
 }
 
 bool IrcClientFrame::VerifyTlsPeer(Server &server) {
+    // Require a peer certificate for either verification mode.
     X509 *certificate = SSL_get1_peer_certificate(server.ssl);
     if (certificate == nullptr) {
         return false;
     }
+
+    // Prefer an explicitly pinned SHA-256 fingerprint when configured.
     if (!server.config.tls_fingerprint.empty()) {
         unsigned char digest[EVP_MAX_MD_SIZE];
         unsigned int length;
@@ -52,6 +58,8 @@ bool IrcClientFrame::VerifyTlsPeer(Server &server) {
         X509_free(certificate);
         return ok && fingerprint.str() == expected;
     }
+
+    // Otherwise require system trust and a matching host or IP address.
     if (SSL_get_verify_result(server.ssl) != X509_V_OK) {
         X509_free(certificate);
         return false;
@@ -81,6 +89,7 @@ void IrcClientFrame::RegisterWithIrc(Server &server) {
 }
 
 void IrcClientFrame::ContinueTlsHandshake(Server &server) {
+    // Complete verification and IRC registration after the handshake.
     int result = SSL_connect(server.ssl);
     if (result == 1) {
         if ((server.config.verify_tls || !server.config.tls_fingerprint.empty()) &&
@@ -99,6 +108,7 @@ void IrcClientFrame::ContinueTlsHandshake(Server &server) {
         return;
     }
 
+    // Leave nonblocking handshakes pending until the next socket event.
     int error = SSL_get_error(server.ssl, result);
     if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) {
         return;
@@ -107,6 +117,7 @@ void IrcClientFrame::ContinueTlsHandshake(Server &server) {
 }
 
 void IrcClientFrame::StartTls(Server &server) {
+    // Configure TLS 1.2 or newer and the selected trust policy.
     server.ssl_context = SSL_CTX_new(TLS_client_method());
     if (server.ssl_context == nullptr || SSL_CTX_set_min_proto_version(server.ssl_context, TLS1_2_VERSION) != 1) {
         this->ConnectionFailed(server, OpenSslError("Could not initialize TLS"));
@@ -118,6 +129,8 @@ void IrcClientFrame::StartTls(Server &server) {
         return;
     }
     SSL_CTX_set_verify(server.ssl_context, system_verification ? SSL_VERIFY_PEER : SSL_VERIFY_NONE, nullptr);
+
+    // Load the optional client certificate as a complete key pair.
     if (!server.config.client_certificate.empty() &&
             (SSL_CTX_use_certificate_chain_file(
                      server.ssl_context, server.config.client_certificate.c_str()) != 1 ||
@@ -128,6 +141,7 @@ void IrcClientFrame::StartTls(Server &server) {
         return;
     }
 
+    // Attach OpenSSL to the connected nonblocking socket and begin the handshake.
     server.ssl = SSL_new(server.ssl_context);
     if (server.ssl == nullptr || SSL_set_tlsext_host_name(server.ssl, server.active_host.c_str()) != 1 ||
             SSL_set_fd(server.ssl, static_cast<int>(server.socket->GetSocket())) != 1) {
@@ -167,6 +181,7 @@ void IrcClientFrame::DeleteAuthenticationPassword(const ServerConfig &server) {
 }
 
 bool IrcClientFrame::GetAuthenticationPassword(Server &server) {
+    // Servers without accounts need no secret-store interaction.
     if (server.config.account.empty()) {
         return true;
     }
@@ -178,12 +193,14 @@ bool IrcClientFrame::GetAuthenticationPassword(Server &server) {
         return true;
     }
 
+    // Reuse a stored password before asking the user.
     auto store = wxSecretStore::GetDefault();
     wxString username;
     if (store.IsOk() && store.Load(this->PasswordKey(server.config), username, server.password)) {
         return true;
     }
 
+    // Prompt only when the account password is unavailable.
     this->RequestUserAttention(wxUSER_ATTENTION_INFO);
     wxTextEntryDialog dialog(
             this,
@@ -200,6 +217,7 @@ bool IrcClientFrame::GetAuthenticationPassword(Server &server) {
 }
 
 void IrcClientFrame::Connect(Server &server) {
+    // Remember the user's intent before collecting credentials.
     server.desired_connected = true;
     server.reconnect_timer->Stop();
     if (!this->GetAuthenticationPassword(server)) {
@@ -211,6 +229,8 @@ void IrcClientFrame::Connect(Server &server) {
     if (!server.desired_connected) {
         return;
     }
+
+    // Begin the transport connection after credentials are ready.
     this->StartConnection(server);
 }
 
@@ -219,6 +239,7 @@ void IrcClientFrame::StartConnection(Server &server) {
         return;
     }
 
+    // Parse the failover host list and select one for this attempt.
     std::vector<std::string> hosts;
     std::istringstream configured_hosts(server.config.host);
     std::string host;
@@ -234,6 +255,8 @@ void IrcClientFrame::StartConnection(Server &server) {
     }
     server.active_host = hosts.empty() ? server.config.host :
             hosts[server.reconnect_attempt % hosts.size()];
+
+    // Enforce any unexpired strict-transport policy for the selected host.
     auto sts_path = "/sts/" + server.active_host;
     auto sts_expiry = this->config_->ReadLong(sts_path + "/expiry", 0);
     if (sts_expiry > std::time(nullptr) && !server.config.tls) {
@@ -244,6 +267,8 @@ void IrcClientFrame::StartConnection(Server &server) {
             this->SaveServers();
         }
     }
+
+    // Resolve the selected host to the appropriate socket address type.
     std::unique_ptr<wxSockAddress> address;
 #if wxUSE_IPV6
     if (server.active_host.find(':') != std::string::npos) {
@@ -279,6 +304,8 @@ void IrcClientFrame::StartConnection(Server &server) {
     server.state = ConnectionState::Connecting;
     server.connection_stage = "TCP connection";
     server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+
+    // Reset transport queues and capability negotiation state.
     server.tls_outgoing.clear();
     server.outgoing.clear();
     server.send_tokens = 4;
@@ -291,6 +318,8 @@ void IrcClientFrame::StartConnection(Server &server) {
     server.history_targets_batches.clear();
     server.response_batches.clear();
     server.pending_join_messages.clear();
+
+    // Reset server-advertised protocol behavior to IRC defaults.
     server.case_mapping = "rfc1459";
     server.channel_types = "#&";
     server.prefix_modes = "ov";
@@ -304,16 +333,22 @@ void IrcClientFrame::StartConnection(Server &server) {
     server.multiline_max_bytes = 0;
     server.multiline_max_lines = 0;
     server.multiline_batches.clear();
+
+    // Clear per-buffer request state left by the previous connection.
     for (auto &entry : server.buffers) {
         entry.second.history_loading = false;
         entry.second.history_request_prepend = false;
         entry.second.history_request_initial = false;
     }
+
+    // Reset registration and connection-health state before connecting.
     server.cap_ended = false;
     server.sasl_in_progress = false;
     server.last_received = std::chrono::steady_clock::now();
     server.ping_token.clear();
     server.ping_ms = -1;
+
+    // Publish the attempt and start the asynchronous TCP connection.
     this->CleanupTls(server);
     this->UpdateServerLabel(server);
     this->Append(
@@ -325,6 +360,7 @@ void IrcClientFrame::StartConnection(Server &server) {
 }
 
 void IrcClientFrame::Disconnect(Server &server, const wxString &reason) {
+    // Persist the user's intent and final history boundary.
     server.desired_connected = false;
     server.reconnect_timer->Stop();
     if (server.state == ConnectionState::Connected) {
@@ -333,6 +369,8 @@ void IrcClientFrame::Disconnect(Server &server, const wxString &reason) {
     if (server.saved) {
         this->SaveServers();
     }
+
+    // Shut down the active transport without scheduling a reconnect.
     if (server.socket != nullptr) {
         if (server.tls_ready) {
             SSL_shutdown(server.ssl);
@@ -343,6 +381,8 @@ void IrcClientFrame::Disconnect(Server &server, const wxString &reason) {
         server.socket->Destroy();
         server.socket = nullptr;
     }
+
+    // Publish the offline state and discard pending output.
     if (server.state != ConnectionState::Disconnected) {
         this->Append(server, "", reason);
     }
@@ -401,6 +441,7 @@ void IrcClientFrame::SendNow(Server &server, const std::string &line) {
 }
 
 void IrcClientFrame::DrainOutgoing(Server &server) {
+    // Refill two tokens per second up to a four-message burst.
     auto now = std::chrono::steady_clock::now();
     if (server.send_tokens_at.time_since_epoch().count() == 0) {
         server.send_tokens_at = now;
@@ -410,6 +451,8 @@ void IrcClientFrame::DrainOutgoing(Server &server) {
             server.send_tokens +
                     std::chrono::duration<double>(now - server.send_tokens_at).count() * 2.0);
     server.send_tokens_at = now;
+
+    // Send queued lines while tokens and the connection remain available.
     while (server.send_tokens >= 1 && !server.outgoing.empty()) {
         auto line = std::move(server.outgoing.front());
         server.outgoing.pop_front();
@@ -422,6 +465,7 @@ void IrcClientFrame::DrainOutgoing(Server &server) {
 }
 
 void IrcClientFrame::Send(Server &server, const std::string &line) {
+    // Reject protocol overflow and unbounded client-side queueing.
     if (line.size() > 510) {
         this->Append(server, "", "IRC command exceeds the 512-byte protocol limit.");
         return;
@@ -488,12 +532,14 @@ bool IrcClientFrame::SendMultilineMessage(
             const std::string &target,
             const std::string &text,
             bool action) {
+    // Validate the complete IRC payload against the advertised byte limit.
     auto payload = action ? "\x01" "ACTION " + text + "\x01" : text;
     if (payload.size() > server.multiline_max_bytes) {
         this->Append(server, target, "Message exceeds the server's multiline byte limit.");
         return false;
     }
 
+    // Split each logical line into UTF-8-safe IRC-sized components.
     std::vector<std::pair<std::string, bool>> components;
     size_t line_start = 0;
     while (line_start <= payload.size()) {
@@ -520,6 +566,8 @@ bool IrcClientFrame::SendMultilineMessage(
         }
         line_start = line_end + 1;
     }
+
+    // Reject blank input and batches larger than the server permits.
     bool has_text = std::any_of(components.begin(), components.end(), [](const auto &component) {
         return !component.first.empty();
     });
@@ -532,6 +580,7 @@ bool IrcClientFrame::SendMultilineMessage(
         return false;
     }
 
+    // Send the multiline batch and add a local echo when needed.
     auto batch = "multiline-" + std::to_string(++server.next_multiline_batch);
     this->SendLabeled(server, "BATCH +" + batch + " draft/multiline " + target);
     for (auto &component : components) {
@@ -551,6 +600,7 @@ bool IrcClientFrame::SendComposedMessage(
             const std::string &target,
             std::string text,
             bool action) {
+    // Use the simple path unless the composition contains line breaks.
     text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
     if (text.find('\n') == std::string::npos) {
         this->SendSingleMessage(server, target, text, action);
@@ -560,6 +610,7 @@ bool IrcClientFrame::SendComposedMessage(
         return this->SendMultilineMessage(server, target, text, action);
     }
 
+    // Confirm a paste flood when the server cannot accept multiline batches.
     size_t line_count = std::count(text.begin(), text.end(), '\n') + 1;
     wxMessageDialog dialog(
             this,
@@ -571,6 +622,7 @@ bool IrcClientFrame::SendComposedMessage(
         return false;
     }
 
+    // Send each accepted non-empty line as an independent message.
     std::istringstream lines(text);
     std::string line;
     while (std::getline(lines, line)) {
@@ -587,12 +639,14 @@ void IrcClientFrame::EndCapabilityNegotiation(Server &server) {
 }
 
 void IrcClientFrame::SendSaslPlainResponse(Server &server) {
+    // Build the SASL PLAIN payload from the account and secret.
     std::string response = server.config.account;
     response.push_back('\0');
     response += server.config.account;
     response.push_back('\0');
     response.append(static_cast<const char *>(server.password.GetData()), server.password.GetSize());
 
+    // Encode the payload and wipe the cleartext immediately.
     std::string encoded(4 * ((response.size() + 2) / 3), '\0');
     EVP_EncodeBlock(
             reinterpret_cast<unsigned char *>(encoded.data()),
@@ -600,6 +654,7 @@ void IrcClientFrame::SendSaslPlainResponse(Server &server) {
             response.size());
     wxSecretValue::Wipe(response.size(), response.data());
 
+    // Send 400-byte SASL chunks, then wipe the encoded secret.
     for (size_t offset = 0; offset < encoded.size(); offset += 400) {
         this->Send(server, "AUTHENTICATE " + encoded.substr(offset, 400));
     }
@@ -610,6 +665,7 @@ void IrcClientFrame::SendSaslPlainResponse(Server &server) {
 }
 
 bool IrcClientFrame::ApplyStsPolicy(Server &server, const std::string &value) {
+    // Parse the server's comma-separated STS parameters.
     long port = 0;
     long duration = -1;
     std::istringstream tokens(value);
@@ -627,6 +683,8 @@ bool IrcClientFrame::ApplyStsPolicy(Server &server, const std::string &value) {
             }
         }
     }
+
+    // Upgrade an insecure connection immediately when a TLS port is supplied.
     if (!server.config.tls && port >= 1 && port <= 65535) {
         server.config.tls = true;
         server.config.verify_tls = true;
@@ -637,6 +695,8 @@ bool IrcClientFrame::ApplyStsPolicy(Server &server, const std::string &value) {
         this->ConnectionFailed(server, "Server requested an STS upgrade to TLS.");
         return true;
     }
+
+    // Cache valid policies learned through verified TLS connections.
     if (server.config.tls && server.config.verify_tls && duration >= 0) {
         auto path = "/sts/" + server.active_host;
         this->config_->Write(path + "/expiry", static_cast<long>(std::time(nullptr) + duration));
@@ -647,10 +707,13 @@ bool IrcClientFrame::ApplyStsPolicy(Server &server, const std::string &value) {
 }
 
 void IrcClientFrame::FinishCapabilityList(Server &server) {
+    // Apply STS before requesting capabilities on the current connection.
     auto sts = server.offered_capability_values.find("sts");
     if (sts != server.offered_capability_values.end() && this->ApplyStsPolicy(server, sts->second)) {
         return;
     }
+
+    // Request independent IRCv3 features supported by the server.
     std::vector<std::string> requested;
     for (auto capability : {
             "message-tags", "server-time", "batch", "draft/chathistory", "echo-message",
@@ -667,6 +730,8 @@ void IrcClientFrame::FinishCapabilityList(Server &server) {
     if (server.offered_capabilities.count("standard-replies") != 0) {
         requested.push_back("standard-replies");
     }
+
+    // Enable multiline only when its required limits and batching are usable.
     if (server.offered_capabilities.count("draft/multiline") != 0 &&
             server.offered_capabilities.count("batch") != 0) {
         auto value = server.offered_capability_values["draft/multiline"];
@@ -689,6 +754,8 @@ void IrcClientFrame::FinishCapabilityList(Server &server) {
             requested.push_back("draft/multiline");
         }
     }
+
+    // Require SASL whenever the profile contains an account.
     if (!server.config.account.empty()) {
         if (server.offered_capabilities.count("sasl") == 0) {
             this->Disconnect(server, "Server does not support SASL authentication.");
@@ -697,11 +764,13 @@ void IrcClientFrame::FinishCapabilityList(Server &server) {
         requested.push_back("sasl");
     }
 
+    // Finish immediately when there is nothing to negotiate.
     if (requested.empty()) {
         this->EndCapabilityNegotiation(server);
         return;
     }
 
+    // Send all compatible requests in one CAP REQ command.
     std::string line = "CAP REQ :";
     for (size_t i = 0; i < requested.size(); ++i) {
         if (i != 0) {
@@ -717,6 +786,7 @@ void IrcClientFrame::HandleCapabilityMessage(Server &server, const IrcMessage &m
         return;
     }
 
+    // Accumulate a possibly multiline capability listing.
     auto subcommand = message.params[1];
     if (subcommand == "LS") {
         bool continued = message.params.size() >= 4 && message.params[2] == "*";
@@ -735,6 +805,7 @@ void IrcClientFrame::HandleCapabilityMessage(Server &server, const IrcMessage &m
         return;
     }
 
+    // Apply newly advertised STS policies during an established session.
     if (subcommand == "NEW") {
         std::istringstream capabilities(message.params.back());
         std::string capability;
@@ -747,6 +818,7 @@ void IrcClientFrame::HandleCapabilityMessage(Server &server, const IrcMessage &m
         return;
     }
 
+    // Record accepted capabilities and begin SASL when negotiated.
     if (subcommand == "ACK") {
         std::istringstream capabilities(message.params.back());
         std::string capability;
@@ -761,6 +833,8 @@ void IrcClientFrame::HandleCapabilityMessage(Server &server, const IrcMessage &m
             return;
         }
     }
+
+    // End negotiation after the final ACK or a nonfatal rejection.
     if ((subcommand == "ACK" || subcommand == "NAK") && !server.cap_ended) {
         if (subcommand == "NAK" && !server.config.account.empty()) {
             this->Disconnect(server, "Server rejected SASL authentication.");
@@ -771,6 +845,7 @@ void IrcClientFrame::HandleCapabilityMessage(Server &server, const IrcMessage &m
 }
 
 void IrcClientFrame::ReadSocket(Server &server) {
+    // Drain currently available TLS or plain socket bytes.
     char buffer[4096];
     bool received_data = false;
     if (server.config.tls) {
@@ -799,12 +874,14 @@ void IrcClientFrame::ReadSocket(Server &server) {
         server.last_received = std::chrono::steady_clock::now();
     }
 
+    // Parse and dispatch each complete IRC line from the receive buffer.
     for (auto &line : ExtractIrcLines(server.received)) {
         this->HandleMessage(server, IrcMessage::Parse(line));
     }
 }
 
 void IrcClientFrame::OnSocket(wxSocketEvent &event) {
+    // Route readiness notifications through the current transport stage.
     auto socket = event.GetSocket();
     auto server = static_cast<Server *>(socket->GetClientData());
     if (event.GetSocketEvent() == wxSOCKET_CONNECTION) {
@@ -826,6 +903,7 @@ void IrcClientFrame::OnSocket(wxSocketEvent &event) {
             this->ReadSocket(*server);
         }
     } else if (event.GetSocketEvent() == wxSOCKET_LOST) {
+        // Publish an unexpected close and schedule failover when requested.
         this->CleanupTls(*server);
         server->socket = nullptr;
         bool was_connected = server->state == ConnectionState::Connected;
@@ -848,6 +926,7 @@ void IrcClientFrame::OnSocket(wxSocketEvent &event) {
 }
 
 void IrcClientFrame::OnTlsPoll(wxTimerEvent &event) {
+    // Advance queued writes, TLS handshakes, and TLS reads without blocking.
     for (auto &server : this->servers_) {
         if (server->socket != nullptr && !server->outgoing.empty()) {
             this->DrainOutgoing(*server);
@@ -869,6 +948,8 @@ void IrcClientFrame::OnTlsPoll(wxTimerEvent &event) {
 
 void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
     auto now = std::chrono::steady_clock::now();
+
+    // Expire connection, join, history, and typing deadlines.
     for (auto &server : this->servers_) {
         if (server->state == ConnectionState::Connecting &&
                 server->connection_deadline.time_since_epoch().count() != 0 &&
@@ -905,6 +986,8 @@ void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
         if (typing_changed && server.get() == this->SelectedServer()) {
             this->DisplaySelection();
         }
+
+        // Send a periodic ping only when no reply is already pending.
         if (server->state != ConnectionState::Connected || !server->ping_token.empty()) {
             continue;
         }
@@ -917,6 +1000,7 @@ void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
         }
     }
 
+    // Summarize the selected server's connection health in the status bar.
     auto server = this->SelectedServer();
     if (server == nullptr) {
         this->SetStatusText("No server selected");

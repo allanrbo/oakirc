@@ -20,6 +20,7 @@ public:
     ~IrcClientFrame() override;
 
 private:
+    // Own the persistent config and primary widgets.
     wxConfigBase *config_;
     std::string config_path_;
     wxTreeCtrl *tree_;
@@ -28,6 +29,8 @@ private:
     wxTextCtrl *input_;
     wxListBox *people_;
     wxTreeItemId tree_root_;
+
+    // Retain connection timers, server state, and input state.
     wxTimer tls_poll_timer_;
     wxTimer health_timer_;
     std::vector<std::unique_ptr<Server>> servers_;
@@ -36,11 +39,14 @@ private:
     size_t completion_index_ = 0;
     long completion_start_ = -1;
     long completion_end_ = -1;
+
+    // Keep the one active desktop notification and ignore rules.
     std::unique_ptr<wxNotificationMessage> notification_;
     Server *notification_server_ = nullptr;
     std::string notification_target_;
     std::vector<IgnoreRule> ignore_rules_;
 
+    // Construct the frame and persist application settings.
     void CreateMenus();
     void CreateContent();
     void LoadIgnoreRules();
@@ -50,6 +56,10 @@ private:
     void LoadServers();
     void SaveServers();
     Server *AddServer(const ServerConfig &config, bool saved);
+    void ApplyIcon();
+    void OnExit(wxCommandEvent &event);
+
+    // Maintain the buffer tree and visible transcript.
     bool IsChannel(const Server &server, const std::string &target) const;
     bool BufferMatchesFilter(const std::string &target) const;
     void AddBufferTreeItem(Server &server, const std::string &target, Buffer &buffer);
@@ -62,6 +72,8 @@ private:
     Server *SelectedServer() const;
     void DisplaySelection();
     void ApplyMessagePreferences();
+
+    // Render structured messages with IRC formatting.
     wxTextAttr MessageStyle() const;
     wxColour IrcColour(const std::string &value, const wxColour &fallback) const;
     wxColour NickColour(const std::string &nick) const;
@@ -70,6 +82,8 @@ private:
     void AppendRenderedMessage(const BufferMessage &message);
     void RenderMessages(const Server &server, const std::vector<BufferMessage> &messages);
     void RenderBuffer(const Server &server, const Buffer &buffer);
+
+    // Normalize, deduplicate, and store incoming messages.
     BufferMessage MessageFromIrc(
             Server &server,
             const std::string &target,
@@ -80,6 +94,26 @@ private:
     void Append(Server &server, BufferMessage message);
     void Append(Server &server, const std::string &target, const wxString &text);
     void SetChannelsOffline(Server &server);
+
+    // Track highlights, notifications, and durable read state.
+    bool ContainsHighlight(const Server &server, const std::string &text) const;
+    void CloseNotification(Server &server, const std::string &target);
+    void OnNotificationClick(wxCommandEvent &event);
+    void MaybeShowNotification(
+            Server &server,
+            const std::string &target,
+            const Buffer &buffer,
+            const BufferMessage &message);
+    void MarkBufferRead(Server &server, const std::string &target, Buffer &buffer);
+    void RecalculateUnread(Server &server, const std::string &target, Buffer &buffer);
+    void OnTreeSelection(wxTreeEvent &event);
+    void OnActivate(wxActivateEvent &event);
+    void MaybeRequestOlderHistory();
+    void OnChatMouseWheel(wxMouseEvent &event);
+    void OnChatScroll(wxScrollWinEvent &event);
+    void OnTextUrl(wxTextUrlEvent &event);
+
+    // Request, merge, and paginate IRCv3 history.
     bool CanRequestHistory(const Server &server) const;
     const BufferMessage *HistoryBoundary(const Buffer &buffer, bool oldest) const;
     std::string HistoryReference(const Server &server, const BufferMessage *message) const;
@@ -88,6 +122,8 @@ private:
     void RequestOlderHistory(Server &server, const std::string &target);
     void RequestHistoryTargets(Server &server, const std::string &upper_timestamp);
     void MergeHistory(Server &server, HistoryBatch batch);
+
+    // Establish and maintain TCP, TLS, and IRC registration.
     void CleanupTls(Server &server);
     void ConnectionFailed(Server &server, const wxString &message);
     bool VerifyTlsPeer(Server &server);
@@ -102,6 +138,8 @@ private:
     void StartConnection(Server &server);
     void Disconnect(Server &server, const wxString &reason);
     void ScheduleReconnect(Server &server);
+
+    // Queue IRC output and compose single or multiline messages.
     void FlushTlsOutput(Server &server);
     void SendNow(Server &server, const std::string &line);
     void DrainOutgoing(Server &server);
@@ -127,11 +165,19 @@ private:
             const std::string &target,
             std::string text,
             bool action);
+
+    // Negotiate IRCv3 capabilities, SASL, and STS.
     void EndCapabilityNegotiation(Server &server);
     void SendSaslPlainResponse(Server &server);
     bool ApplyStsPolicy(Server &server, const std::string &value);
     void FinishCapabilityList(Server &server);
     void HandleCapabilityMessage(Server &server, const IrcMessage &message);
+    void ReadSocket(Server &server);
+    void OnSocket(wxSocketEvent &event);
+    void OnTlsPoll(wxTimerEvent &event);
+    void OnHealthTimer(wxTimerEvent &event);
+
+    // Maintain people and dispatch incoming IRC command families.
     void AddPerson(Server &server, Buffer &buffer, std::string nick);
     void UpdatePerson(
             Server &server,
@@ -142,17 +188,9 @@ private:
             std::optional<bool> away);
     void RemovePerson(Server &server, Buffer &buffer, const std::string &nick);
     Buffer *FindBuffer(Server &server, const std::string &target);
-    bool ContainsHighlight(const Server &server, const std::string &text) const;
-    void CloseNotification(Server &server, const std::string &target);
-    void OnNotificationClick(wxCommandEvent &event);
-    void MaybeShowNotification(
-            Server &server,
-            const std::string &target,
-            const Buffer &buffer,
-            const BufferMessage &message);
-    void MarkBufferRead(Server &server, const std::string &target, Buffer &buffer);
-    void RecalculateUnread(Server &server, const std::string &target, Buffer &buffer);
     void SetChannelState(Server &server, const std::string &channel, ChannelState state);
+
+    // Apply server state and dispatch incoming IRC command families.
     void HandleISupport(Server &server, const IrcMessage &message);
     void HandleMode(Server &server, const IrcMessage &message);
     void RenameNick(Server &server, const std::string &old_nick, const std::string &new_nick);
@@ -166,11 +204,20 @@ private:
     bool HandleJoinErrorMessage(Server &server, const IrcMessage &message);
     void HandleChatMessage(Server &server, const IrcMessage &message);
     void HandleMessage(Server &server, const IrcMessage &message);
-    void ReadSocket(Server &server);
+
+    // Interpret user input, commands, history, and completion.
     void Join(Server &server, const std::string &channel);
     void Query(Server &server, const std::string &nick);
     bool HandleCommand(const std::string &input);
-    void ApplyIcon();
+    InputHistory &SelectedInputHistory();
+    void RecordInput(InputHistory &history, const std::string &text);
+    void NavigateInputHistory(bool older);
+    bool CompleteInput();
+    void OnInput(wxCommandEvent &event);
+    void OnInputChanged(wxCommandEvent &event);
+    void OnInputKeyDown(wxKeyEvent &event);
+
+    // Handle server, buffer, settings, search, and help dialogs.
     void OnAddServer(wxCommandEvent &event);
     void OnConnectServer(wxCommandEvent &event);
     void OnEditServer(wxCommandEvent &event);
@@ -181,28 +228,15 @@ private:
     void MoveBuffer(Server &server, const std::string &target, int direction);
     void OnPeopleMenu(wxContextMenuEvent &event);
     void OnTreeMenu(wxTreeEvent &event);
-    void OnTreeSelection(wxTreeEvent &event);
-    void OnActivate(wxActivateEvent &event);
-    void MaybeRequestOlderHistory();
-    void OnChatMouseWheel(wxMouseEvent &event);
-    void OnChatScroll(wxScrollWinEvent &event);
-    void OnTextUrl(wxTextUrlEvent &event);
-    InputHistory &SelectedInputHistory();
-    void RecordInput(InputHistory &history, const std::string &text);
-    void NavigateInputHistory(bool older);
-    bool CompleteInput();
-    void OnInput(wxCommandEvent &event);
-    void OnInputChanged(wxCommandEvent &event);
-    void OnInputKeyDown(wxKeyEvent &event);
-    void OnSocket(wxSocketEvent &event);
-    void OnTlsPoll(wxTimerEvent &event);
-    void OnHealthTimer(wxTimerEvent &event);
+
+    // Handle settings, ignore rules, and transcript search.
     void OnSettings(wxCommandEvent &event);
     void OnIgnoreRules(wxCommandEvent &event);
     void SelectSearchMatch(const wxString &query);
     void OnFindBuffer(wxCommandEvent &event);
     void OnFindAllBuffers(wxCommandEvent &event);
-    void OnExit(wxCommandEvent &event);
+
+    // Show license, command, and application information.
     void OnShowLicenses(wxCommandEvent &event);
     void ShowCommands();
     void OnShowCommands(wxCommandEvent &event);

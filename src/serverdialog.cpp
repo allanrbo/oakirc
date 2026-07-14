@@ -19,7 +19,7 @@ ServerDialog::ServerDialog(wxWindow *parent, const ServerConfig &server, bool ed
     auto *fields = new wxFlexGridSizer(2, 5, 8);
     fields->AddGrowableCol(1);
 
-    // Collect the saved server details.
+    // Collect the connection and authentication details.
     fields->Add(new wxStaticText(this, wxID_ANY, "Name"), 0, wxALIGN_CENTER_VERTICAL);
     this->name_ = new wxTextCtrl(this, wxID_ANY, editing ? wxString::FromUTF8(server.name) : "Local Ergo");
     fields->Add(this->name_, 1, wxEXPAND);
@@ -41,6 +41,7 @@ ServerDialog::ServerDialog(wxWindow *parent, const ServerConfig &server, bool ed
     fields->Add(this->password_, 1, wxEXPAND);
     sizer->Add(fields, 0, wxEXPAND | wxALL, 12);
 
+    // Add certificate verification and client-certificate controls.
     auto *tls_options = new wxBoxSizer(wxVERTICAL);
     this->tls_ = new wxCheckBox(this, wxID_ANY, "Use TLS");
     this->tls_->SetValue(server.tls);
@@ -63,6 +64,7 @@ ServerDialog::ServerDialog(wxWindow *parent, const ServerConfig &server, bool ed
         this->verify_tls_->Enable(this->tls_->GetValue());
     });
 
+    // Finish the native dialog layout and choose the action label.
     auto *buttons = this->CreateSeparatedButtonSizer(wxOK | wxCANCEL);
     sizer->Add(buttons, 0, wxEXPAND | wxALL, 12);
     this->FindWindow(wxID_OK)->SetLabel(editing ? "&Save" : "&Connect");
@@ -73,6 +75,7 @@ ServerDialog::ServerDialog(wxWindow *parent, const ServerConfig &server, bool ed
 }
 
 ServerConfig ServerDialog::GetServer() const {
+    // Copy the editable connection fields into a fresh config.
     ServerConfig server;
     server.name = this->name_->GetValue().ToStdString(wxMBConvUTF8());
     server.host = this->host_->GetValue().ToStdString(wxMBConvUTF8());
@@ -94,6 +97,7 @@ wxSecretValue ServerDialog::GetPassword() const {
 }
 
 bool ServerDialog::TransferDataFromWindow() {
+    // Validate the required connection fields first.
     long port;
     if (this->name_->GetValue().empty() || this->host_->GetValue().empty() ||
             this->nickname_->GetValue().empty()) {
@@ -104,6 +108,8 @@ bool ServerDialog::TransferDataFromWindow() {
         wxMessageBox("Port must be between 1 and 65535.", "Invalid Server", wxOK | wxICON_ERROR, this);
         return false;
     }
+
+    // Require a complete, TLS-protected account login.
     if (this->account_->GetValue().empty() && !this->password_->GetValue().empty()) {
         wxMessageBox("Account and password must both be filled in for authentication.",
                 "Invalid Server", wxOK | wxICON_ERROR, this);
@@ -118,6 +124,8 @@ bool ServerDialog::TransferDataFromWindow() {
         wxMessageBox("Account authentication requires TLS.", "Invalid Server", wxOK | wxICON_ERROR, this);
         return false;
     }
+
+    // Validate optional certificate pinning and client credentials.
     auto fingerprint = this->tls_fingerprint_->GetValue();
     fingerprint.Replace(":", "");
     if (!fingerprint.empty() && (fingerprint.size() != 64 ||

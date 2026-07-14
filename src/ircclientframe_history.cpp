@@ -6,6 +6,7 @@ bool IrcClientFrame::CanRequestHistory(const Server &server) const {
 }
 
 const BufferMessage *IrcClientFrame::HistoryBoundary(const Buffer &buffer, bool oldest) const {
+    // Find the oldest or newest chat-like message usable as a boundary.
     const BufferMessage *result = nullptr;
     for (auto &message : buffer.messages) {
         if (message.type != MessageType::Chat && message.type != MessageType::Notice &&
@@ -24,6 +25,7 @@ std::string IrcClientFrame::HistoryReference(const Server &server, const BufferM
     if (message == nullptr) {
         return "";
     }
+    // Use the server's preferred supported reference type.
     for (auto &type : server.message_reference_types) {
         if (type == "msgid" && !message->message_id.empty()) {
             return "msgid=" + message->message_id;
@@ -36,6 +38,7 @@ std::string IrcClientFrame::HistoryReference(const Server &server, const BufferM
 }
 
 void IrcClientFrame::RequestLatestHistory(Server &server, const std::string &target) {
+    // Ensure the destination exists and prevent overlapping requests.
     auto &buffer = this->EnsureBuffer(
             server,
             target,
@@ -44,6 +47,7 @@ void IrcClientFrame::RequestLatestHistory(Server &server, const std::string &tar
         return;
     }
 
+    // Request messages after the latest local boundary, or the latest page.
     auto reference = this->HistoryReference(server, this->HistoryBoundary(buffer, false));
     buffer.history_loading = true;
     buffer.request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -57,6 +61,7 @@ void IrcClientFrame::RequestLatestHistory(Server &server, const std::string &tar
 }
 
 void IrcClientFrame::RequestHistorySince(Server &server, const std::string &target, const std::string &timestamp) {
+    // Request a newly discovered query from the reconnect boundary.
     auto &buffer = this->EnsureBuffer(server, target, BufferKind::Query);
     if (!this->CanRequestHistory(server) || buffer.history_loading) {
         return;
@@ -73,11 +78,14 @@ void IrcClientFrame::RequestHistorySince(Server &server, const std::string &targ
 }
 
 void IrcClientFrame::RequestOlderHistory(Server &server, const std::string &target) {
+    // Stop when the buffer is unavailable, busy, or already complete.
     auto buffer = this->FindBuffer(server, target);
     if (buffer == nullptr || !this->CanRequestHistory(server) || buffer->history_loading ||
             buffer->history_complete) {
         return;
     }
+
+    // Mark a buffer complete when no usable boundary remains.
     auto reference = this->HistoryReference(server, this->HistoryBoundary(*buffer, true));
     if (reference.empty()) {
         buffer->history_complete = true;
@@ -85,6 +93,7 @@ void IrcClientFrame::RequestOlderHistory(Server &server, const std::string &targ
         return;
     }
 
+    // Request one page before the oldest local message.
     buffer->history_loading = true;
     buffer->request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     buffer->history_request_prepend = true;
@@ -107,6 +116,7 @@ void IrcClientFrame::RequestHistoryTargets(Server &server, const std::string &up
 }
 
 void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
+    // Remember the visible size so prepending can preserve scroll position.
     auto &buffer = this->EnsureBuffer(
             server,
             batch.target,
@@ -114,6 +124,8 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
     auto previous_visible_size = std::count_if(buffer.messages.begin(), buffer.messages.end(), [&](const auto &message) {
         return !this->ShouldHideMessage(server, message);
     });
+
+    // Deduplicate, merge, and restore chronological order.
     for (auto &message : batch.messages) {
         if (!this->HasMessage(server, message)) {
             buffer.messages.push_back(std::move(message));
@@ -122,6 +134,8 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
     std::stable_sort(buffer.messages.begin(), buffer.messages.end(), [](const auto &left, const auto &right) {
         return left.timestamp < right.timestamp;
     });
+
+    // Complete the request and recalculate the buffer's read state.
     buffer.history_loading = false;
     buffer.request_deadline = std::chrono::steady_clock::time_point();
     if (batch.can_mark_complete && (batch.end || batch.messages.empty())) {
@@ -129,6 +143,7 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
     }
     this->RecalculateUnread(server, batch.target, buffer);
 
+    // Redraw and keep the previous viewport stable after a prepend.
     auto selected = this->SelectedItem();
     this->DisplaySelection();
     if (batch.prepend && selected != nullptr && selected->server == &server &&

@@ -45,6 +45,7 @@
 #error "wxWidgets must be built with secret store support"
 #endif
 
+// IDs shared by menu and socket events across frame implementation files.
 enum
 {
     ID_ShowLicenses = wxID_HIGHEST + 1,
@@ -74,6 +75,7 @@ public:
     using wxSplitterWindow::wxSplitterWindow;
 
     void DrawSash(wxDC &dc) override {
+        // Paint the draggable sash with the native panel colour.
         auto size = this->GetClientSize();
         auto sash_size = this->GetSashSize();
         auto sash_position = this->GetSashPosition();

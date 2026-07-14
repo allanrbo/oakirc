@@ -11,6 +11,8 @@ bool IsHexDigit(char c) {
 std::string UnescapeTag(const std::string &value) {
     std::string result;
     bool escaped = false;
+
+    // Decode IRCv3 tag escapes while copying ordinary bytes unchanged.
     for (char c : value) {
         if (!escaped && c == '\\') {
             escaped = true;
@@ -97,6 +99,7 @@ std::string IrcMessage::Nick() const {
 }
 
 std::string FormatBufferMessage(const BufferMessage &message) {
+    // Prefix searchable plain text with the compact display timestamp.
     std::string timestamp;
     if (message.timestamp.size() >= 16 && message.timestamp[10] == 'T') {
         timestamp = "[" + message.timestamp.substr(11, 5) + "] ";
@@ -115,6 +118,7 @@ std::string FormatBufferMessage(const BufferMessage &message) {
 }
 
 std::vector<IrcTextSpan> ParseIrcFormatting(const std::string &text) {
+    // Accumulate text under the current IRC formatting state.
     std::vector<IrcTextSpan> spans;
     IrcTextSpan current;
     auto flush = [&]() {
@@ -127,6 +131,8 @@ std::vector<IrcTextSpan> ParseIrcFormatting(const std::string &text) {
     size_t position = 0;
     while (position < text.size()) {
         unsigned char c = text[position++];
+
+        // Toggle text styles and reset them at IRC control codes.
         if (c == 0x02 || c == 0x1d || c == 0x1f || c == 0x1e || c == 0x16 || c == 0x0f) {
             flush();
             if (c == 0x02) {
@@ -144,6 +150,8 @@ std::vector<IrcTextSpan> ParseIrcFormatting(const std::string &text) {
             }
             continue;
         }
+
+        // Parse numeric or hexadecimal foreground and background colours.
         if (c == 0x03 || c == 0x04) {
             flush();
             size_t digits = c == 0x03 ? 2 : 6;
@@ -178,6 +186,8 @@ std::vector<IrcTextSpan> ParseIrcFormatting(const std::string &text) {
             }
             continue;
         }
+
+        // Preserve visible text and line breaks, dropping other controls.
         if (c == '\n') {
             current.text += '\n';
         } else if (c >= 0x20 && c != 0x7f) {
@@ -189,6 +199,7 @@ std::vector<IrcTextSpan> ParseIrcFormatting(const std::string &text) {
 }
 
 std::vector<std::string> ExtractIrcLines(std::string &received) {
+    // Consume complete IRC lines and leave the trailing fragment buffered.
     std::vector<std::string> lines;
     size_t line_end;
     while ((line_end = received.find("\r\n")) != std::string::npos) {
@@ -199,6 +210,7 @@ std::vector<std::string> ExtractIrcLines(std::string &received) {
 }
 
 std::string IrcCasefold(std::string value, const std::string &case_mapping) {
+    // Apply the server-advertised IRC case mapping in place.
     for (char &c : value) {
         if (c >= 'A' && c <= 'Z') {
             c = c - 'A' + 'a';
