@@ -7,7 +7,7 @@ import threading
 import time
 
 
-def run_server(listener, joined):
+def run_server(listener, joined, disconnected):
     connection, address = listener.accept()
     registered = False
     joined_channels = set()
@@ -16,6 +16,7 @@ def run_server(listener, joined):
         while True:
             data = connection.recv(4096)
             if not data:
+                disconnected.set()
                 return
             pending += data
             while b"\r\n" in pending:
@@ -71,7 +72,8 @@ def main():
     listener.bind(("127.0.0.1", 0))
     listener.listen(1)
     joined = threading.Event()
-    server = threading.Thread(target=run_server, args=(listener, joined))
+    disconnected = threading.Event()
+    server = threading.Thread(target=run_server, args=(listener, joined, disconnected))
     server.start()
 
     config = tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False)
@@ -85,7 +87,7 @@ nickname=selection
 account=
 tls=0
 verify_tls=1
-desired_connected=1
+desired_connected=0
 [servers/0/channels]
 count=2
 0=#first
@@ -109,6 +111,9 @@ count=0
     try:
         title = "IRC Client - " + os.path.basename(config.name).removesuffix(".conf")
         window = wait_for_window(title)
+        time.sleep(0.3)
+        subprocess.run(["xdotool", "windowfocus", window], check=True)
+        subprocess.run(["xdotool", "key", "Return"], check=True)
         assert joined.wait(5)
         time.sleep(0.3)
         subprocess.run(["import", "-window", window, screenshot.name], check=True)
@@ -118,6 +123,9 @@ count=0
             text=True,
             check=True,
         ).stdout
+        subprocess.run(["xdotool", "windowfocus", window], check=True)
+        subprocess.run(["xdotool", "key", "ctrl+d"], check=True)
+        assert disconnected.wait(5)
     finally:
         client.terminate()
         client.wait(timeout=5)

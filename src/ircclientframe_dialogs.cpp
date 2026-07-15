@@ -700,7 +700,10 @@ void IrcClientFrame::ShowCommands() {
             "/quit [reason]\n"
             "/raw IRC command     Send an IRC command verbatim (/quote also works)\n"
             "/disconnect          Disconnect the selected server\n"
-            "/help                Show this dialog",
+            "/help                Show this dialog\n"
+            "\n"
+            "Enter                Connect a selected disconnected server\n"
+            "Ctrl+D               Disconnect the selected server",
             "IRC Commands",
             wxOK | wxICON_INFORMATION);
     dialog.ShowModal();

@@ -80,7 +80,7 @@ void IrcClientFrame::CreateMenus() {
     server_menu->Append(ID_AddServer, "&Add Server...\tCtrl-N");
     server_menu->Append(ID_EditServer, "&Edit Server...");
     server_menu->Append(ID_ConnectServer, "&Connect");
-    server_menu->Append(ID_DisconnectServer, "Disconnec&t");
+    server_menu->Append(ID_DisconnectServer, "Disconnec&t\tCtrl-D");
     server_menu->Append(ID_JoinChannel, "&Join Channel...\tCtrl-J");
     server_menu->Append(ID_DeleteServer, "&Delete Server...");
     server_menu->Append(ID_ShowCertificate, "TLS &Certificate...");
@@ -153,6 +153,7 @@ void IrcClientFrame::CreateContent() {
     this->tree_root_ = this->tree_->AddRoot("Servers");
     this->tree_->Bind(wxEVT_TREE_SEL_CHANGED, &IrcClientFrame::OnTreeSelection, this);
     this->tree_->Bind(wxEVT_TREE_ITEM_MENU, &IrcClientFrame::OnTreeMenu, this);
+    this->tree_->Bind(wxEVT_KEY_DOWN, &IrcClientFrame::OnTreeKeyDown, this);
     tree_sizer->Add(this->tree_, 1, wxEXPAND);
     channel_panel->SetSizer(tree_sizer);
 

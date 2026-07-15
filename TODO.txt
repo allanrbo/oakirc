@@ -1,8 +1,6 @@
 TODO
 ====
 
-Pressing "Enter" on a disconnected server in the left tree view should connect it. And maybe let's let ctrl+d disconnect, does that make sense? And document this in the help commands dialog i guess.
-
 The "Last server message", maybe let's just update it every 10 seconds instead of every second.
 
 The "<user> is typing...", let's put it down in the status bar where it says "Connected | Ping 1ms | ..." etc. And so I guess we will need some mechanism for when multiple ppl in a chan are typing, and a mechanism to deal with when there are too many so it just says something like "and 8 others" so we don't overflow.
@@ -29,6 +27,8 @@ FOR DISCUSSION
 
 DONE
 ====
+Connect a selected disconnected server with Enter, disconnect with Ctrl+D, and document both shortcuts.
+
 Keep server-console scroll position stable when channel membership and people metadata change.
 
 Add a connected-server IRCv3 account registration dialog with key-store persistence, optional Ergo always-on, and protocol-trace password redaction.

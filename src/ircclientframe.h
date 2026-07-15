@@ -116,6 +116,7 @@ private:
     void MarkBufferRead(Server &server, const std::string &target, Buffer &buffer);
     void RecalculateUnread(Server &server, const std::string &target, Buffer &buffer);
     void OnTreeSelection(wxTreeEvent &event);
+    void OnTreeKeyDown(wxKeyEvent &event);
     void OnActivate(wxActivateEvent &event);
     void MaybeMoveBufferWindow(int direction);
     void OnChatMouseWheel(wxMouseEvent &event);

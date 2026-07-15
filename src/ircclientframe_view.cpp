@@ -908,6 +908,19 @@ void IrcClientFrame::OnTreeSelection(wxTreeEvent &event) {
     this->DisplaySelection();
 }
 
+void IrcClientFrame::OnTreeKeyDown(wxKeyEvent &event) {
+    // Connect a selected offline server with the tree's natural activation key.
+    if (event.GetKeyCode() == WXK_RETURN || event.GetKeyCode() == WXK_NUMPAD_ENTER) {
+        auto selected = this->SelectedItem();
+        if (selected != nullptr && selected->target.empty() &&
+                selected->server->state == ConnectionState::Disconnected) {
+            this->Connect(*selected->server);
+            return;
+        }
+    }
+    event.Skip();
+}
+
 void IrcClientFrame::OnActivate(wxActivateEvent &event) {
     if (event.GetActive()) {
         auto selected = this->SelectedItem();
