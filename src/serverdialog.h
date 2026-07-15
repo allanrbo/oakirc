@@ -8,8 +8,6 @@
 #include <string>
 #include <vector>
 
-#include "nickservsettingspanel.h"
-
 struct ServerConfig {
     // Connection and account identity.
     std::string name;
@@ -17,8 +15,6 @@ struct ServerConfig {
     int port = 6697;
     std::string nickname;
     std::string account;
-    bool nickserv_always_on = true;
-    bool nickserv_auto_away = true;
 
     // TLS trust and optional client credentials.
     bool tls = true;
@@ -72,7 +68,6 @@ private:
     wxTextCtrl *tls_fingerprint_;
     wxTextCtrl *client_certificate_;
     wxTextCtrl *client_key_;
-    NickServSettingsPanel *nickserv_settings_;
 
     bool Validate(bool registering);
     void UseRegisteredAccount(const ServerConfig &server, const wxSecretValue &password);

@@ -7,8 +7,6 @@ AccountRegistrationDialog::AccountRegistrationDialog(
             const std::string &nickname,
             const std::string &account,
             bool verify_tls,
-            bool always_on,
-            bool auto_away,
             Submit submit) :
         wxDialog(parent, wxID_ANY, "Register IRC Account"), submit_(std::move(submit)) {
     auto *sizer = new wxBoxSizer(wxVERTICAL);
@@ -56,9 +54,18 @@ AccountRegistrationDialog::AccountRegistrationDialog(
     fields->Add(this->confirmation_, 1, wxEXPAND);
     sizer->Add(fields, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
-    // Reuse the account-presence settings also shown by the server editor.
-    this->nickserv_settings_ = new NickServSettingsPanel(this, always_on, auto_away);
-    sizer->Add(this->nickserv_settings_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+    // Offer optional Ergo account settings only as part of this registration transaction.
+    auto *nickserv_settings = new wxStaticBoxSizer(
+            wxVERTICAL, this, "Optional Ergo NickServ settings");
+    this->always_on_ = new wxCheckBox(
+            this, wxID_ANY, "&Keep account online after disconnecting");
+    this->always_on_->SetValue(true);
+    nickserv_settings->Add(this->always_on_, 0, wxBOTTOM, 6);
+    this->auto_away_ = new wxCheckBox(
+            this, wxID_ANY, "Mark account &away when no clients are connected");
+    this->auto_away_->SetValue(true);
+    nickserv_settings->Add(this->auto_away_);
+    sizer->Add(nickserv_settings, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
     // Keep connection and protocol progress visible inside the registration flow.
     sizer->Add(new wxStaticText(this, wxID_ANY, "Connection log"), 0, wxLEFT | wxRIGHT, 12);
@@ -127,7 +134,8 @@ void AccountRegistrationDialog::OnRegister(wxCommandEvent &event) {
     this->verify_tls_->Enable(false);
     this->password_->Enable(false);
     this->confirmation_->Enable(false);
-    this->nickserv_settings_->Enable(false);
+    this->always_on_->Enable(false);
+    this->auto_away_->Enable(false);
     this->register_->Enable(false);
     this->status_->SetLabel("Connecting securely...");
     this->AppendConsole(
@@ -140,8 +148,8 @@ void AccountRegistrationDialog::OnRegister(wxCommandEvent &event) {
             this->email_->GetValue().ToStdString(wxMBConvUTF8()),
             this->verify_tls_->GetValue(),
             wxSecretValue(this->password_->GetValue()),
-            this->nickserv_settings_->AlwaysOn(),
-            this->nickserv_settings_->AutoAway());
+            this->always_on_->GetValue(),
+            this->auto_away_->GetValue());
 }
 
 void AccountRegistrationDialog::AppendConsole(const wxString &message) {
@@ -159,7 +167,8 @@ void AccountRegistrationDialog::RegistrationFailed(const wxString &message) {
     this->verify_tls_->Enable(true);
     this->password_->Enable(true);
     this->confirmation_->Enable(true);
-    this->nickserv_settings_->Enable(true);
+    this->always_on_->Enable(true);
+    this->auto_away_->Enable(true);
     this->register_->Enable(true);
     this->status_->SetLabel(message);
     this->AppendConsole("Error: " + message);

@@ -7,8 +7,6 @@
 #include <functional>
 #include <string>
 
-#include "nickservsettingspanel.h"
-
 class AccountRegistrationDialog : public wxDialog {
 public:
     using Submit = std::function<void(
@@ -29,8 +27,6 @@ public:
             const std::string &nickname,
             const std::string &account,
             bool verify_tls,
-            bool always_on,
-            bool auto_away,
             Submit submit);
 
     void AppendConsole(const wxString &message);
@@ -49,7 +45,8 @@ private:
     wxCheckBox *verify_tls_;
     wxTextCtrl *password_;
     wxTextCtrl *confirmation_;
-    NickServSettingsPanel *nickserv_settings_;
+    wxCheckBox *always_on_;
+    wxCheckBox *auto_away_;
     wxTextCtrl *console_;
     wxStaticText *status_;
     wxButton *register_;

@@ -15,13 +15,11 @@ def run_server(
     wire,
     registration_sent,
     always_on_sent,
-    auto_away_sent,
-    auto_away_disabled,
     connected_after_registration,
 ):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(certificate, key)
-    for connection_number in range(3):
+    for connection_number in range(2):
         raw_connection, address = listener.accept()
         pending = b""
         registered = False
@@ -61,10 +59,6 @@ def run_server(
                         )
                     elif "PRIVMSG NickServ :SET always-on true" in line:
                         always_on_sent.set()
-                    elif "PRIVMSG NickServ :SET auto-away true" in line:
-                        auto_away_sent.set()
-                    elif "PRIVMSG NickServ :SET auto-away false" in line:
-                        auto_away_disabled.set()
 
 
 def wait_for_window(title):
@@ -78,6 +72,18 @@ def wait_for_window(title):
             return result.stdout.splitlines()[-1]
         time.sleep(0.1)
     raise RuntimeError(f"window did not appear: {title}")
+
+
+def wait_for_window_to_close(title):
+    for attempt in range(100):
+        result = subprocess.run(
+            ["xdotool", "search", "--onlyvisible", "--name", title],
+            capture_output=True,
+        )
+        if result.returncode != 0:
+            return
+        time.sleep(0.1)
+    raise RuntimeError(f"window did not close: {title}")
 
 
 def main():
@@ -113,8 +119,6 @@ def main():
     wire = []
     registration_sent = threading.Event()
     always_on_sent = threading.Event()
-    auto_away_sent = threading.Event()
-    auto_away_disabled = threading.Event()
     connected_after_registration = threading.Event()
     server = threading.Thread(
         target=run_server,
@@ -125,8 +129,6 @@ def main():
             wire,
             registration_sent,
             always_on_sent,
-            auto_away_sent,
-            auto_away_disabled,
             connected_after_registration,
         ),
     )
@@ -137,8 +139,6 @@ def main():
 count=0
 """)
     config.close()
-    stored_password_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
-    stored_password_screenshot.close()
     helper_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     helper_screenshot.close()
 
@@ -191,35 +191,17 @@ count=0
         subprocess.run(["xdotool", "type", "--clearmodifiers", "testpass"], check=True)
         subprocess.run(["xdotool", "key", "Tab"], check=True)
         subprocess.run(["xdotool", "type", "--clearmodifiers", "testpass"], check=True)
-        subprocess.run(["xdotool", "key", "Return"], check=True)
+        subprocess.run(["xdotool", "key", "alt+a", "Return"], check=True)
 
         assert registration_sent.wait(5)
         assert always_on_sent.wait(5)
-        assert auto_away_sent.wait(5)
+        wait_for_window_to_close("Register IRC Account")
 
         # Registration returns to the still-open Add Server dialog with the secret retained.
         add_dialog = wait_for_window("Add IRC Server")
         subprocess.run(["xdotool", "windowfocus", add_dialog], check=True)
-        subprocess.run(
-            ["import", "-window", add_dialog, stored_password_screenshot.name],
-            check=True,
-        )
-        stored_password_transcript = subprocess.run(
-            ["tesseract", stored_password_screenshot.name, "stdout"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
         subprocess.run(["xdotool", "key", "Return"], check=True)
         assert connected_after_registration.wait(5)
-
-        subprocess.run(["xdotool", "windowfocus", window], check=True)
-        subprocess.run(["xdotool", "key", "alt+s", "e"], check=True)
-        reopened_editor = wait_for_window("Edit IRC Server")
-
-        # Change a shared setting in Edit Server and apply it after SASL reconnects.
-        subprocess.run(["xdotool", "key", "alt+a", "alt+s"], check=True)
-        assert auto_away_disabled.wait(5)
     finally:
         client.terminate()
         client.wait(timeout=5)
@@ -230,7 +212,6 @@ count=0
     with open(config.name) as saved_config:
         config_contents = saved_config.read()
     os.unlink(config.name)
-    os.unlink(stored_password_screenshot.name)
     os.unlink(helper_screenshot.name)
 
     #
@@ -238,16 +219,14 @@ count=0
     #
     assert any(line == "REGISTER * * testpass" for line in wire)
     assert any("PRIVMSG NickServ :SET always-on true testpass" in line for line in wire)
-    assert any("PRIVMSG NickServ :SET auto-away true testpass" in line for line in wire)
-    assert any("PRIVMSG NickServ :SET auto-away false testpass" in line for line in wire)
+    assert not any("PRIVMSG NickServ :SET auto-away" in line for line in wire)
+    assert "AUTHENTICATE aW50ZWdyYXRpb24AaW50ZWdyYXRpb24AdGVzdHBhc3M=" in wire
     assert "account=integration" in config_contents
-    assert "nickserv_always_on=1" in config_contents
-    assert "nickserv_auto_away=0" in config_contents
-    assert "password stored" in stored_password_transcript.lower(), stored_password_transcript
-    assert "mark account away" in stored_password_transcript.lower(), stored_password_transcript
+    assert "nickserv_" not in config_contents
     helper_text = " ".join(helper_transcript.lower().split())
     assert "optional helper" in helper_text, helper_transcript
     assert "not all servers support" in helper_text, helper_transcript
+    assert "mark account away" in helper_text, helper_transcript
 
 
 if __name__ == "__main__":

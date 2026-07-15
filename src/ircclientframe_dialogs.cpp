@@ -14,7 +14,6 @@ void IrcClientFrame::OnAddServer(wxCommandEvent &event) {
     auto config = dialog.GetServer();
     auto server = this->AddServer(config, true);
     server->password = dialog.GetPassword();
-    server->nickserv_settings_pending = !server->config.account.empty();
     this->SaveAuthenticationPassword(*server);
     this->SaveServers();
     this->tree_->SelectItem(server->tree_item);
@@ -68,16 +67,6 @@ void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
     updated_config.channels = server->config.channels;
     updated_config.queries = server->config.queries;
     server->config = std::move(updated_config);
-
-    // Apply changed account settings after the new connection authenticates.
-    if (!server->config.account.empty() &&
-            (server->config.account != old_account ||
-             server->config.nickserv_always_on != old_config.nickserv_always_on ||
-             server->config.nickserv_auto_away != old_config.nickserv_auto_away)) {
-        server->nickserv_settings_pending = true;
-    } else if (server->config.account.empty()) {
-        server->nickserv_settings_pending = false;
-    }
 
     // Retain the old password unless the dialog supplied one or changed accounts.
     auto password = dialog.GetPassword();
@@ -141,8 +130,6 @@ bool IrcClientFrame::ShowAccountRegistration(
             server.config.nickname,
             account,
             server.config.verify_tls,
-            server.config.nickserv_always_on,
-            server.config.nickserv_auto_away,
             [this, &server](
                     const std::string &host,
                     int port,

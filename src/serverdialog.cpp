@@ -81,11 +81,6 @@ ServerDialog::ServerDialog(
         this->verify_tls_->Enable(this->tls_->GetValue());
     });
 
-    // Share persistent Ergo account settings with the registration dialog.
-    this->nickserv_settings_ = new NickServSettingsPanel(
-            this, server.nickserv_always_on, server.nickserv_auto_away);
-    sizer->Add(this->nickserv_settings_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
-
     // Open account registration without ending the server editor modal.
     auto *register_button = new wxButton(this, wxID_ANY, "&Register New Account...");
     sizer->Add(register_button, 0, wxALIGN_RIGHT | wxLEFT | wxRIGHT | wxBOTTOM, 12);
@@ -121,8 +116,6 @@ ServerConfig ServerDialog::GetServer() const {
     server.port = port;
     server.nickname = this->nickname_->GetValue().ToStdString(wxMBConvUTF8());
     server.account = this->account_->GetValue().ToStdString(wxMBConvUTF8());
-    server.nickserv_always_on = this->nickserv_settings_->AlwaysOn();
-    server.nickserv_auto_away = this->nickserv_settings_->AutoAway();
     server.tls = this->tls_->GetValue();
     server.verify_tls = this->verify_tls_->GetValue();
     server.tls_fingerprint = this->tls_fingerprint_->GetValue().ToStdString(wxMBConvUTF8());
@@ -203,8 +196,6 @@ void ServerDialog::UseRegisteredAccount(
     this->tls_->SetValue(server.tls);
     this->verify_tls_->SetValue(server.verify_tls);
     this->verify_tls_->Enable(server.tls);
-    this->nickserv_settings_->SetValues(
-            server.nickserv_always_on, server.nickserv_auto_away);
 
     // Retain the new secret without displaying it in the ordinary text field.
     this->registered_password_ = password;

@@ -372,8 +372,6 @@ void IrcClientFrame::LoadServers() {
         server.port = this->config_->ReadLong(path + "/port", 6697);
         server.nickname = this->config_->Read(path + "/nickname", "").ToStdString(wxMBConvUTF8());
         server.account = this->config_->Read(path + "/account", "").ToStdString(wxMBConvUTF8());
-        server.nickserv_always_on = this->config_->ReadBool(path + "/nickserv_always_on", false);
-        server.nickserv_auto_away = this->config_->ReadBool(path + "/nickserv_auto_away", false);
         server.tls = this->config_->ReadBool(path + "/tls", server.port != 6667);
         server.verify_tls = this->config_->ReadBool(path + "/verify_tls", true);
         server.tls_fingerprint = this->config_->Read(path + "/tls_fingerprint", "").ToStdString(wxMBConvUTF8());
@@ -385,8 +383,6 @@ void IrcClientFrame::LoadServers() {
 
         auto saved_server = this->AddServer(server, true);
         saved_server->desired_connected = this->config_->ReadBool(path + "/desired_connected", false);
-        saved_server->nickserv_settings_pending = this->config_->ReadBool(
-                path + "/nickserv_settings_pending", false);
         saved_server->history_since = this->config_->Read(
                 path + "/history_since", "").ToStdString(wxMBConvUTF8());
 
@@ -445,9 +441,6 @@ void IrcClientFrame::SaveServers() {
         this->config_->Write(path + "/port", server->config.port);
         this->config_->Write(path + "/nickname", wxString::FromUTF8(server->config.nickname));
         this->config_->Write(path + "/account", wxString::FromUTF8(server->config.account));
-        this->config_->Write(path + "/nickserv_always_on", server->config.nickserv_always_on);
-        this->config_->Write(path + "/nickserv_auto_away", server->config.nickserv_auto_away);
-        this->config_->Write(path + "/nickserv_settings_pending", server->nickserv_settings_pending);
         this->config_->Write(path + "/tls", server->config.tls);
         this->config_->Write(path + "/verify_tls", server->config.verify_tls);
         this->config_->Write(path + "/tls_fingerprint", wxString::FromUTF8(server->config.tls_fingerprint));
