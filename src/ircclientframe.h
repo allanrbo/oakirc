@@ -141,6 +141,7 @@ private:
     // Establish and maintain TCP, TLS, and IRC registration.
     void ConnectionFailed(Server &server, const wxString &message);
     void RegisterWithIrc(Server &server);
+    void ApplyNickServSettings(Server &server);
     wxString PasswordKey(const ServerConfig &server) const;
     void SaveAuthenticationPassword(Server &server);
     void DeleteAuthenticationPassword(const ServerConfig &server);

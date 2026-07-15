@@ -124,6 +124,8 @@ add_executable(ircclient
     src/joinchanneldialog.cpp
     src/joinchanneldialog.h
     src/main.cpp
+    src/nickservsettingspanel.cpp
+    src/nickservsettingspanel.h
     src/serverdialog.cpp
     src/settingspage.cpp
     src/licenses.cpp

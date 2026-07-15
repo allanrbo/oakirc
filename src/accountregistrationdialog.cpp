@@ -7,6 +7,8 @@ AccountRegistrationDialog::AccountRegistrationDialog(
             const std::string &nickname,
             const std::string &account,
             bool verify_tls,
+            bool always_on,
+            bool auto_away,
             Submit submit) :
         wxDialog(parent, wxID_ANY, "Register IRC Account"), submit_(std::move(submit)) {
     auto *sizer = new wxBoxSizer(wxVERTICAL);
@@ -44,19 +46,9 @@ AccountRegistrationDialog::AccountRegistrationDialog(
     fields->Add(this->confirmation_, 1, wxEXPAND);
     sizer->Add(fields, 0, wxEXPAND | wxALL, 12);
 
-    // Offer the common NickServ command while stating its exact server-side effect.
-    this->always_on_ = new wxCheckBox(
-            this, wxID_ANY, "Ask NickServ to keep this account online after disconnecting");
-    this->always_on_->SetValue(true);
-    sizer->Add(this->always_on_, 0, wxLEFT | wxRIGHT, 12);
-    sizer->Add(
-            new wxStaticText(
-                    this,
-                    wxID_ANY,
-                    "Sends SET always-on true, allowing the server to buffer offline messages if supported."),
-            0,
-            wxLEFT | wxRIGHT | wxBOTTOM,
-            12);
+    // Reuse the account-presence settings also shown by the server editor.
+    this->nickserv_settings_ = new NickServSettingsPanel(this, always_on, auto_away);
+    sizer->Add(this->nickserv_settings_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
     // Keep connection and protocol progress visible inside the registration flow.
     sizer->Add(new wxStaticText(this, wxID_ANY, "Connection log"), 0, wxLEFT | wxRIGHT, 12);
@@ -125,7 +117,7 @@ void AccountRegistrationDialog::OnRegister(wxCommandEvent &event) {
     this->verify_tls_->Enable(false);
     this->password_->Enable(false);
     this->confirmation_->Enable(false);
-    this->always_on_->Enable(false);
+    this->nickserv_settings_->Enable(false);
     this->register_->Enable(false);
     this->status_->SetLabel("Connecting securely...");
     this->AppendConsole(
@@ -138,7 +130,8 @@ void AccountRegistrationDialog::OnRegister(wxCommandEvent &event) {
             this->email_->GetValue().ToStdString(wxMBConvUTF8()),
             this->verify_tls_->GetValue(),
             wxSecretValue(this->password_->GetValue()),
-            this->always_on_->GetValue());
+            this->nickserv_settings_->AlwaysOn(),
+            this->nickserv_settings_->AutoAway());
 }
 
 void AccountRegistrationDialog::AppendConsole(const wxString &message) {
@@ -156,7 +149,7 @@ void AccountRegistrationDialog::RegistrationFailed(const wxString &message) {
     this->verify_tls_->Enable(true);
     this->password_->Enable(true);
     this->confirmation_->Enable(true);
-    this->always_on_->Enable(true);
+    this->nickserv_settings_->Enable(true);
     this->register_->Enable(true);
     this->status_->SetLabel(message);
     this->AppendConsole("Error: " + message);

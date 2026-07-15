@@ -39,6 +39,23 @@ void IrcClientFrame::RegisterWithIrc(Server &server) {
     this->Send(server, "USER " + server.config.nickname + " 0 * :" + server.config.nickname);
 }
 
+void IrcClientFrame::ApplyNickServSettings(Server &server) {
+    // NickServ requires the account password when changing these Ergo settings.
+    auto send_setting = [this, &server](const std::string &name, bool enabled) {
+        auto command = "PRIVMSG NickServ :SET " + name + " " +
+                (enabled ? "true" : "false") + " ";
+        auto password_start = command.size();
+        command.append(
+                static_cast<const char *>(server.password.GetData()),
+                server.password.GetSize());
+        this->Send(server, command);
+        wxSecretValue::Wipe(command.size() - password_start, command.data() + password_start);
+    };
+
+    send_setting("always-on", server.config.nickserv_always_on);
+    send_setting("auto-away", server.config.nickserv_auto_away);
+}
+
 wxString IrcClientFrame::PasswordKey(const ServerConfig &server) const {
     wxString key = "ircclient/";
     key += wxString::FromUTF8(this->config_path_) + "/";
@@ -291,6 +308,19 @@ void IrcClientFrame::TraceProtocol(Server &server, bool incoming, const std::str
         if (nickserv_registration != std::string::npos) {
             auto password_start = nickserv_registration + 27;
             displayed.replace(password_start, std::string::npos, "[redacted]");
+        }
+
+        // Hide the password required by Ergo's account-setting commands.
+        for (auto setting : {"always-on", "auto-away"}) {
+            auto prefix = "privmsg nickserv :set " + std::string(setting) + " ";
+            auto setting_start = lowered.find(prefix);
+            if (setting_start == std::string::npos) {
+                continue;
+            }
+            auto password_start = displayed.find(' ', setting_start + prefix.size());
+            if (password_start != std::string::npos) {
+                displayed.replace(password_start + 1, std::string::npos, "[redacted]");
+            }
         }
     }
 

@@ -8,41 +8,60 @@ import threading
 import time
 
 
-def run_server(listener, certificate, key, wire, registration_sent, always_on_sent):
+def run_server(
+    listener,
+    certificate,
+    key,
+    wire,
+    registration_sent,
+    always_on_sent,
+    auto_away_sent,
+    auto_away_disabled,
+):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(certificate, key)
-    raw_connection, address = listener.accept()
-    pending = b""
-    registered = False
+    for connection_number in range(2):
+        raw_connection, address = listener.accept()
+        pending = b""
+        registered = False
 
-    with context.wrap_socket(raw_connection, server_side=True) as connection:
-        while True:
-            data = connection.recv(4096)
-            if not data:
-                return
-            pending += data
-            while b"\r\n" in pending:
-                raw, pending = pending.split(b"\r\n", 1)
-                line = raw.decode()
-                wire.append(line)
+        with context.wrap_socket(raw_connection, server_side=True) as connection:
+            while True:
+                data = connection.recv(4096)
+                if not data:
+                    break
+                pending += data
+                while b"\r\n" in pending:
+                    raw, pending = pending.split(b"\r\n", 1)
+                    line = raw.decode()
+                    wire.append(line)
 
-                if "CAP LS" in line:
-                    connection.sendall(
-                        b":test CAP * LS :draft/account-registration standard-replies\r\n"
-                    )
-                elif "CAP REQ" in line:
-                    capabilities = line.split(" :", 1)[1]
-                    connection.sendall(f":test CAP * ACK :{capabilities}\r\n".encode())
-                elif "CAP END" in line and not registered:
-                    registered = True
-                    connection.sendall(b":test 001 integration :Welcome\r\n")
-                elif line.startswith("REGISTER * * "):
-                    registration_sent.set()
-                    connection.sendall(
-                        b":test REGISTER SUCCESS integration :Account registered\r\n"
-                    )
-                elif "PRIVMSG NickServ :SET always-on true" in line:
-                    always_on_sent.set()
+                    if "CAP LS" in line:
+                        connection.sendall(
+                            b":test CAP * LS :draft/account-registration sasl=PLAIN "
+                            b"standard-replies\r\n"
+                        )
+                    elif "CAP REQ" in line:
+                        capabilities = line.split(" :", 1)[1]
+                        connection.sendall(f":test CAP * ACK :{capabilities}\r\n".encode())
+                    elif line == "AUTHENTICATE PLAIN":
+                        connection.sendall(b"AUTHENTICATE +\r\n")
+                    elif line.startswith("AUTHENTICATE "):
+                        connection.sendall(b":test 903 integration :SASL successful\r\n")
+                    elif "CAP END" in line and not registered:
+                        registered = True
+                        connection.sendall(b":test 001 integration :Welcome\r\n")
+                    elif line.startswith("REGISTER * * "):
+                        registration_sent.set()
+                        connection.sendall(
+                            b":test REGISTER SUCCESS integration :Account registered\r\n"
+                        )
+                    elif "PRIVMSG NickServ :SET always-on true" in line:
+                        always_on_sent.set()
+                    elif "PRIVMSG NickServ :SET auto-away true" in line:
+                        auto_away_sent.set()
+                    elif "PRIVMSG NickServ :SET auto-away false" in line:
+                        auto_away_disabled.set()
 
 
 def wait_for_window(title):
@@ -91,9 +110,20 @@ def main():
     wire = []
     registration_sent = threading.Event()
     always_on_sent = threading.Event()
+    auto_away_sent = threading.Event()
+    auto_away_disabled = threading.Event()
     server = threading.Thread(
         target=run_server,
-        args=(listener, certificate, key, wire, registration_sent, always_on_sent),
+        args=(
+            listener,
+            certificate,
+            key,
+            wire,
+            registration_sent,
+            always_on_sent,
+            auto_away_sent,
+            auto_away_disabled,
+        ),
     )
     server.start()
 
@@ -148,6 +178,7 @@ count=0
 
         assert registration_sent.wait(5)
         assert always_on_sent.wait(5)
+        assert auto_away_sent.wait(5)
         subprocess.run(["xdotool", "key", "Escape"], check=True)
         time.sleep(0.2)
 
@@ -164,7 +195,10 @@ count=0
             text=True,
             check=True,
         ).stdout
-        subprocess.run(["xdotool", "key", "Escape"], check=True)
+
+        # Change a shared setting in Edit Server and apply it after SASL reconnects.
+        subprocess.run(["xdotool", "key", "alt+a", "alt+s"], check=True)
+        assert auto_away_disabled.wait(5)
     finally:
         client.terminate()
         client.wait(timeout=5)
@@ -181,9 +215,14 @@ count=0
     # Assert
     #
     assert any(line == "REGISTER * * testpass" for line in wire)
-    assert any("PRIVMSG NickServ :SET always-on true" in line for line in wire)
+    assert any("PRIVMSG NickServ :SET always-on true testpass" in line for line in wire)
+    assert any("PRIVMSG NickServ :SET auto-away true testpass" in line for line in wire)
+    assert any("PRIVMSG NickServ :SET auto-away false testpass" in line for line in wire)
     assert "account=integration" in config_contents
+    assert "nickserv_always_on=1" in config_contents
+    assert "nickserv_auto_away=0" in config_contents
     assert "password stored" in stored_password_transcript.lower(), stored_password_transcript
+    assert "mark account away" in stored_password_transcript.lower(), stored_password_transcript
 
 
 if __name__ == "__main__":

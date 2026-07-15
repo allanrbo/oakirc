@@ -410,6 +410,16 @@ void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &m
                         message,
                         "Connected as " + server.config.nickname + "."));
 
+        // Apply account preferences once SASL has established the saved identity.
+        if (server.nickserv_settings_pending &&
+                !server.config.account.empty() && server.password.GetSize() != 0) {
+            this->ApplyNickServSettings(server);
+            server.nickserv_settings_pending = false;
+            if (server.saved) {
+                this->SaveServers();
+            }
+        }
+
         // Rejoin every channel still marked as desired.
         for (auto &channel : server.config.channels) {
             auto buffer = this->FindBuffer(server, channel);
@@ -1178,12 +1188,12 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
         if (Lowercase(message.params[0]) == "success" &&
                 server.registration_password.GetSize() != 0) {
             server.config.account = message.params[1];
+            server.config.nickserv_always_on = server.registration_always_on;
+            server.config.nickserv_auto_away = server.registration_auto_away;
             server.password = server.registration_password;
             this->SaveAuthenticationPassword(server);
             this->SaveServers();
-            if (server.registration_always_on) {
-                this->Send(server, "PRIVMSG NickServ :SET always-on true");
-            }
+            this->ApplyNickServSettings(server);
             this->Append(server, "", wxString::FromUTF8(message.params.back()));
             this->registration_dialog_->AppendConsole(wxString::FromUTF8(message.params.back()));
             this->registration_dialog_->RegistrationSucceeded();

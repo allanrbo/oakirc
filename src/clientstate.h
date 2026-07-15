@@ -180,6 +180,8 @@ struct Server {
     std::string registration_email;
     wxSecretValue registration_password;
     bool registration_always_on = false;
+    bool registration_auto_away = false;
+    bool nickserv_settings_pending = false;
 
     // Retain negotiated capabilities and active IRCv3 batches.
     std::set<std::string> offered_capabilities;
