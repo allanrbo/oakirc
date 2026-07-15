@@ -42,6 +42,9 @@ private:
     long completion_start_ = -1;
     long completion_end_ = -1;
     std::string rendered_date_;
+    std::chrono::steady_clock::time_point last_status_update_;
+    Server *status_server_ = nullptr;
+    ConnectionState status_connection_state_ = ConnectionState::Disconnected;
 
     // Keep the one active desktop notification and ignore rules.
     std::unique_ptr<wxNotificationMessage> notification_;

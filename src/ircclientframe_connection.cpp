@@ -778,6 +778,15 @@ void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
 
     // Summarize the selected server's connection health in the status bar.
     auto server = this->SelectedServer();
+    auto state = server == nullptr ? ConnectionState::Disconnected : server->state;
+    if (server == this->status_server_ && state == this->status_connection_state_ &&
+            this->last_status_update_.time_since_epoch().count() != 0 &&
+            now - this->last_status_update_ < std::chrono::seconds(10)) {
+        return;
+    }
+    this->status_server_ = server;
+    this->status_connection_state_ = state;
+    this->last_status_update_ = now;
     if (server == nullptr) {
         this->SetStatusText("No server selected");
     } else if (server->state == ConnectionState::Disconnected) {
