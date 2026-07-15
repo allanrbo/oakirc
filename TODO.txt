@@ -1,8 +1,6 @@
 TODO
 ====
 
-Let's also put the nickname and account name (or just one of them if they are the same) down in the status bar.
-
 Let's make the protocol trace scrollback much longer. Let's save 2000 lines by default and make it configurable in the preferences page.
 
 if i start typing while the cursor focus is on the output buffer, it should move the cursor down to the input field and type there instead
@@ -23,6 +21,8 @@ FOR DISCUSSION
 
 DONE
 ====
+Show the connected nickname and distinct account name in the status bar.
+
 Move typing activity into a bounded second status-bar field with multi-user summaries.
 
 Update the status bar's last-server-message age every ten seconds while retaining the one-second health loop.

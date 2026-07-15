@@ -794,9 +794,15 @@ void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
     } else if (server->state == ConnectionState::Connecting) {
         this->SetStatusText("Connecting");
     } else {
+        auto identity = server->config.nickname;
+        if (!server->config.account.empty() &&
+                !IrcEquals(server->config.nickname, server->config.account, server->case_mapping)) {
+            identity += " / " + server->config.account;
+        }
         auto age = std::chrono::duration_cast<std::chrono::seconds>(now - server->last_received).count();
         wxString ping = server->ping_token.empty() ? std::to_string(server->ping_ms) + " ms" : "waiting";
-        this->SetStatusText("Connected | Ping " + ping + " | Last server message " +
+        this->SetStatusText("Connected as " + wxString::FromUTF8(identity) + " | Ping " + ping +
+                " | Last server message " +
                 std::to_string(age) + " s ago");
     }
 }

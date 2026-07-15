@@ -138,6 +138,7 @@ count=0
     # Assert
     #
     assert "SERVER CONSOLE DEFAULT" in transcript, transcript
+    assert "Connected as selection" in transcript, transcript
 
 
 if __name__ == "__main__":
