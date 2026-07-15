@@ -34,6 +34,7 @@ public:
     ServerDialog(
             wxWindow *parent,
             const ServerConfig &server,
+            bool password_set,
             std::function<std::string()> register_account = {});
 
     ServerConfig GetServer() const;
@@ -45,6 +46,7 @@ private:
             wxWindow *parent,
             const ServerConfig &server,
             bool editing,
+            bool password_set,
             std::function<std::string()> register_account);
 
     bool editing_;

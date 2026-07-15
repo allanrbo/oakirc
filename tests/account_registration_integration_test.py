@@ -116,6 +116,8 @@ count=0
 count=0
 """)
     config.close()
+    stored_password_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    stored_password_screenshot.close()
 
     #
     # Act
@@ -149,6 +151,21 @@ count=0
         assert always_on_sent.wait(5)
         subprocess.run(["xdotool", "key", "Escape"], check=True)
         time.sleep(0.2)
+
+        subprocess.run(["xdotool", "windowfocus", window], check=True)
+        subprocess.run(["xdotool", "key", "alt+s", "e"], check=True)
+        reopened_editor = wait_for_window("Edit IRC Server")
+        subprocess.run(
+            ["import", "-window", reopened_editor, stored_password_screenshot.name],
+            check=True,
+        )
+        stored_password_transcript = subprocess.run(
+            ["tesseract", stored_password_screenshot.name, "stdout"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        subprocess.run(["xdotool", "key", "Escape"], check=True)
     finally:
         client.terminate()
         client.wait(timeout=5)
@@ -159,6 +176,7 @@ count=0
     with open(config.name) as saved_config:
         config_contents = saved_config.read()
     os.unlink(config.name)
+    os.unlink(stored_password_screenshot.name)
 
     #
     # Assert
@@ -166,6 +184,7 @@ count=0
     assert any(line == "REGISTER * * testpass" for line in wire)
     assert any("PRIVMSG NickServ :SET always-on true" in line for line in wire)
     assert "account=integration" in config_contents
+    assert "password stored" in stored_password_transcript.lower(), stored_password_transcript
 
 
 if __name__ == "__main__":

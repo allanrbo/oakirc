@@ -27,6 +27,17 @@ void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
         return;
     }
 
+    // Load an existing key-store secret only to represent its presence accurately.
+    bool password_set = server->password.GetSize() != 0;
+    if (!password_set && !server->config.account.empty()) {
+        auto store = wxSecretStore::GetDefault();
+        wxString username;
+        if (store.IsOk() && store.Load(
+                this->PasswordKey(server->config), username, server->password)) {
+            password_set = true;
+        }
+    }
+
     std::function<std::string()> register_account;
     if (server->state == ConnectionState::Connected && server->config.tls &&
             server->config.account.empty() &&
@@ -35,7 +46,7 @@ void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
             return this->ShowAccountRegistration(*server);
         };
     }
-    ServerDialog dialog(this, server->config, std::move(register_account));
+    ServerDialog dialog(this, server->config, password_set, std::move(register_account));
     if (dialog.ShowModal() != wxID_OK) {
         return;
     }

@@ -4,18 +4,20 @@
 
 #include <algorithm>
 
-ServerDialog::ServerDialog(wxWindow *parent) : ServerDialog(parent, ServerConfig(), false, {}) {}
+ServerDialog::ServerDialog(wxWindow *parent) : ServerDialog(parent, ServerConfig(), false, false, {}) {}
 
 ServerDialog::ServerDialog(
             wxWindow *parent,
             const ServerConfig &server,
+            bool password_set,
             std::function<std::string()> register_account) :
-        ServerDialog(parent, server, true, std::move(register_account)) {}
+        ServerDialog(parent, server, true, password_set, std::move(register_account)) {}
 
 ServerDialog::ServerDialog(
             wxWindow *parent,
             const ServerConfig &server,
             bool editing,
+            bool password_set,
             std::function<std::string()> register_account) : wxDialog(
         parent,
         wxID_ANY,
@@ -46,6 +48,9 @@ ServerDialog::ServerDialog(
     fields->Add(this->account_, 1, wxEXPAND);
     fields->Add(new wxStaticText(this, wxID_ANY, "Password"), 0, wxALIGN_CENTER_VERTICAL);
     this->password_ = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PASSWORD);
+    if (password_set) {
+        this->password_->SetHint("Password stored");
+    }
     fields->Add(this->password_, 1, wxEXPAND);
     if (editing) {
         fields->AddSpacer(1);
