@@ -48,6 +48,8 @@ void IrcClientFrame::UpdatePerson(
             const std::string &hostname,
             std::optional<bool> away) {
     // Apply newly learned metadata to this person in every shared channel.
+    auto selected = this->SelectedItem();
+    Buffer *selected_buffer = nullptr;
     for (auto &entry : server.buffers) {
         auto person = std::find_if(entry.second.people.begin(), entry.second.people.end(), [&](const auto &item) {
             return IrcEquals(item.nick, nick, server.case_mapping);
@@ -67,8 +69,14 @@ void IrcClientFrame::UpdatePerson(
         if (away.has_value()) {
             person->away = *away;
         }
+        if (selected != nullptr && selected->server == &server &&
+                IrcEquals(selected->target, entry.first, server.case_mapping)) {
+            selected_buffer = &entry.second;
+        }
     }
-    this->DisplaySelection();
+    if (selected_buffer != nullptr) {
+        this->UpdatePeople(selected_buffer);
+    }
 }
 
 void IrcClientFrame::RemovePerson(Server &server, Buffer &buffer, const std::string &nick) {
@@ -99,7 +107,11 @@ void IrcClientFrame::SetChannelState(Server &server, const std::string &channel,
         buffer.people.clear();
     }
     this->UpdateBufferLabel(server, channel, buffer);
-    this->DisplaySelection();
+    auto selected = this->SelectedItem();
+    if (selected != nullptr && selected->server == &server &&
+            IrcEquals(selected->target, channel, server.case_mapping)) {
+        this->UpdatePeople(&buffer);
+    }
 }
 
 void IrcClientFrame::HandleISupport(Server &server, const IrcMessage &message) {
@@ -246,7 +258,11 @@ void IrcClientFrame::HandleMode(Server &server, const IrcMessage &message) {
             buffer.modes.erase(mode);
         }
     }
-    this->DisplaySelection();
+    auto selected = this->SelectedItem();
+    if (selected != nullptr && selected->server == &server &&
+            IrcEquals(selected->target, message.params[0], server.case_mapping)) {
+        this->UpdatePeople(&buffer);
+    }
 }
 
 void IrcClientFrame::RenameNick(Server &server, const std::string &old_nick, const std::string &new_nick) {
@@ -290,7 +306,11 @@ void IrcClientFrame::RenameNick(Server &server, const std::string &old_nick, con
     if (server.saved) {
         this->SaveServers();
     }
-    this->DisplaySelection();
+    auto selected = this->SelectedItem();
+    if (selected != nullptr && selected->server == &server && !selected->target.empty()) {
+        auto buffer = this->FindBuffer(server, selected->target);
+        this->UpdatePeople(buffer);
+    }
 }
 
 void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &message) {
@@ -604,6 +624,11 @@ void IrcClientFrame::HandleMembershipMessage(Server &server, const IrcMessage &m
         } else {
             this->Append(server, std::move(join_message));
         }
+        auto selected = this->SelectedItem();
+        if (selected != nullptr && selected->server == &server &&
+                IrcEquals(selected->target, channel, server.case_mapping)) {
+            this->UpdatePeople(&buffer);
+        }
         return;
     }
 
@@ -615,7 +640,11 @@ void IrcClientFrame::HandleMembershipMessage(Server &server, const IrcMessage &m
         while (names >> nick) {
             this->AddPerson(server, buffer, nick);
         }
-        this->DisplaySelection();
+        auto selected = this->SelectedItem();
+        if (selected != nullptr && selected->server == &server &&
+                IrcEquals(selected->target, message.params[2], server.case_mapping)) {
+            this->UpdatePeople(&buffer);
+        }
         return;
     }
 
@@ -641,7 +670,11 @@ void IrcClientFrame::HandleMembershipMessage(Server &server, const IrcMessage &m
                             MessageType::Part,
                             message,
                             "* " + message.Nick() + " left"));
-            this->DisplaySelection();
+            auto selected = this->SelectedItem();
+            if (selected != nullptr && selected->server == &server &&
+                    IrcEquals(selected->target, message.params[0], server.case_mapping)) {
+                this->UpdatePeople(buffer);
+            }
         }
         return;
     }
@@ -665,17 +698,29 @@ void IrcClientFrame::HandleMembershipMessage(Server &server, const IrcMessage &m
                             MessageType::Part,
                             message,
                             "* " + victim + " was kicked by " + message.Nick()));
-            this->DisplaySelection();
+            auto selected = this->SelectedItem();
+            if (selected != nullptr && selected->server == &server &&
+                    IrcEquals(selected->target, message.params[0], server.case_mapping)) {
+                this->UpdatePeople(buffer);
+            }
         }
         return;
     }
 
     // Remove quitters from every shared buffer.
     if (message.command == "QUIT") {
+        auto selected = this->SelectedItem();
+        Buffer *selected_buffer = nullptr;
         for (auto &buffer : server.buffers) {
+            if (selected != nullptr && selected->server == &server &&
+                    IrcEquals(selected->target, buffer.first, server.case_mapping)) {
+                selected_buffer = &buffer.second;
+            }
             this->RemovePerson(server, buffer.second, message.Nick());
         }
-        this->DisplaySelection();
+        if (selected_buffer != nullptr) {
+            this->UpdatePeople(selected_buffer);
+        }
         return;
     }
 

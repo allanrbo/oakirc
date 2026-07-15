@@ -160,7 +160,7 @@ Server *IrcClientFrame::SelectedServer() const {
 void IrcClientFrame::DisplaySelection() {
     // Resolve the selection and clear people from the previous buffer.
     auto item = this->SelectedItem();
-    this->people_->Clear();
+    this->UpdatePeople(nullptr);
     this->UpdateTypingIndicator(nullptr);
     if (item == nullptr) {
         this->ShowWelcome();
@@ -177,7 +177,16 @@ void IrcClientFrame::DisplaySelection() {
     auto &buffer = item->server->buffers[item->target];
     this->RenderBuffer(*item->server, item->target, buffer);
     this->UpdateTypingIndicator(&buffer);
-    for (auto &person : buffer.people) {
+    this->UpdatePeople(&buffer);
+}
+
+void IrcClientFrame::UpdatePeople(const Buffer *buffer) {
+    // Replace the people list without rerendering or scrolling the transcript.
+    this->people_->Clear();
+    if (buffer == nullptr) {
+        return;
+    }
+    for (auto &person : buffer->people) {
         auto label = person.prefixes + person.nick;
         if (!person.account.empty() && person.account != "0" && person.account != "*") {
             label += " [" + person.account + "]";

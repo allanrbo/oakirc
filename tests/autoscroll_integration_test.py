@@ -49,6 +49,10 @@ def run_server(listener, connection_ready, history_sent, connection_holder):
                     connection.sendall(
                         b":test 005 scrolltest CHATHISTORY=1000 MSGREFTYPES=msgid,timestamp :supported\r\n"
                     )
+                    for number in range(200):
+                        connection.sendall(
+                            f":test 372 scrolltest :SERVER{number}\r\n".encode()
+                        )
                 elif "JOIN #autoscroll" in line:
                     connection.sendall(b":scrolltest!u@h JOIN #autoscroll\r\n")
                     connection.sendall(b":test 353 scrolltest = #autoscroll :scrolltest alice\r\n")
@@ -83,6 +87,10 @@ def capture(window, path):
 def first_message(transcript):
     matches = re.findall(r"[Aa](\d{2,3})", transcript)
     return int(matches[0]) if matches else None
+
+
+def visible_server_messages(transcript):
+    return {int(value) for value in re.findall(r"SERVER(\d{1,3})", transcript)}
 
 
 def main():
@@ -131,7 +139,7 @@ joined=1
 count=0
 """)
     config.close()
-    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(6)]
+    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(8)]
     for path in paths:
         path.close()
 
@@ -148,6 +156,19 @@ count=0
         time.sleep(1)
         subprocess.run(["xdotool", "windowsize", window, "1000", "700"], check=True)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
+
+        subprocess.run(["xdotool", "mousemove", "--window", window, "500", "300", "click", "1"], check=True)
+        subprocess.run(["xdotool", "click", "--repeat", "12", "--delay", "10", "4"], check=True)
+        time.sleep(0.3)
+        server_before_transcript, _ = capture(window, paths[6].name)
+        server_before = visible_server_messages(server_before_transcript)
+        connection_holder["connection"].sendall(
+            b":charlie!u@h JOIN #autoscroll\r\n:charlie!u@h PART #autoscroll\r\n"
+        )
+        time.sleep(0.3)
+        server_after_transcript, _ = capture(window, paths[7].name)
+        server_after = visible_server_messages(server_after_transcript)
+
         subprocess.run(["xdotool", "mousemove", "--window", window, "100", "106", "click", "1"], check=True)
         time.sleep(0.3)
         initial_transcript, initial = capture(window, paths[0].name)
@@ -196,6 +217,10 @@ count=0
     # Assert
     #
     assert initial and max(initial) > 580
+    assert server_before, server_before_transcript
+    assert server_after, server_after_transcript
+    assert server_before & server_after, server_after_transcript
+    assert abs(max(server_before) - max(server_after)) <= 3, server_after_transcript
     assert before and max(before) < max(initial) - 10
     assert "alice is typing" in typing_transcript.lower()
     assert before & during

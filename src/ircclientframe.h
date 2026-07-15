@@ -78,6 +78,7 @@ private:
     BufferTreeData *SelectedItem() const;
     Server *SelectedServer() const;
     void DisplaySelection();
+    void UpdatePeople(const Buffer *buffer);
     void UpdateTypingIndicator(const Buffer *buffer);
     void ApplyMessagePreferences();
 
