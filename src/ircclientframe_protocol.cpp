@@ -426,6 +426,29 @@ void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &m
                 this->SaveServers();
             }
         }
+
+        // Continue a registration action only after learning server support.
+        if (server.registration_requested) {
+            server.registration_requested = false;
+            if (server.enabled_capabilities.count("draft/account-registration") == 0) {
+                this->Append(server, "", "This server does not support IRCv3 account registration.");
+                this->CallAfter([this]() {
+                    wxMessageBox(
+                            "This server does not support IRCv3 account registration.",
+                            "Account Registration",
+                            wxOK | wxICON_INFORMATION,
+                            this);
+                });
+            } else {
+                auto *registration_server = &server;
+                this->CallAfter([this, registration_server]() {
+                    if (registration_server->state == ConnectionState::Connected &&
+                            registration_server->config.account.empty()) {
+                        this->ShowAccountRegistration(*registration_server);
+                    }
+                });
+            }
+        }
         return;
     }
 }

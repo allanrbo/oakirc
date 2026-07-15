@@ -98,21 +98,7 @@ def main():
     server.start()
 
     config = tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False)
-    config.write(f"""[servers]
-count=1
-[servers/0]
-name=Registration Test
-host=127.0.0.1
-port={listener.getsockname()[1]}
-nickname=integration
-account=
-tls=1
-verify_tls=0
-desired_connected=1
-[servers/0/channels]
-count=0
-[servers/0/channel_reads]
-[servers/0/queries]
+    config.write("""[servers]
 count=0
 """)
     config.close()
@@ -129,16 +115,26 @@ count=0
         window = wait_for_window(
             "IRC Client - " + os.path.basename(config.name).removesuffix(".conf")
         )
-        time.sleep(0.5)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
-        subprocess.run(["xdotool", "key", "alt+s", "e"], check=True)
+        subprocess.run(["xdotool", "key", "ctrl+n"], check=True)
 
-        edit_dialog = wait_for_window("Edit IRC Server")
-        subprocess.run(["xdotool", "windowfocus", edit_dialog], check=True)
+        # Fill the new profile, disable verification for the temporary certificate,
+        # and choose the combined connection and registration action.
+        add_dialog = wait_for_window("Add IRC Server")
+        subprocess.run(["xdotool", "windowfocus", add_dialog], check=True)
+        subprocess.run(["xdotool", "key", "ctrl+a"], check=True)
+        subprocess.run(["xdotool", "type", "--clearmodifiers", "Registration Test"], check=True)
+        subprocess.run(["xdotool", "key", "Tab"], check=True)
+        subprocess.run(["xdotool", "type", "--clearmodifiers", "127.0.0.1"], check=True)
+        subprocess.run(["xdotool", "key", "Tab", "ctrl+a"], check=True)
         subprocess.run(
-            ["xdotool", "mousemove", "--window", edit_dialog, "335", "263", "click", "1"],
+            ["xdotool", "type", "--clearmodifiers", str(listener.getsockname()[1])],
             check=True,
         )
+        subprocess.run(["xdotool", "key", "Tab", "ctrl+a"], check=True)
+        subprocess.run(["xdotool", "type", "--clearmodifiers", "integration"], check=True)
+        subprocess.run(["xdotool", "key", "alt+v"], check=True)
+        subprocess.run(["xdotool", "key", "alt+r"], check=True)
 
         registration_dialog = wait_for_window("Register IRC Account")
         subprocess.run(["xdotool", "windowfocus", registration_dialog], check=True)

@@ -212,6 +212,7 @@ void IrcClientFrame::StartConnection(Server &server) {
 void IrcClientFrame::Disconnect(Server &server, const wxString &reason) {
     // Persist the user's intent and final history boundary.
     server.desired_connected = false;
+    server.registration_requested = false;
     server.reconnect_timer->Stop();
     if (server.state == ConnectionState::Connected) {
         server.history_since = CurrentTimestamp();

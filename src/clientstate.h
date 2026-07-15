@@ -174,7 +174,8 @@ struct Server {
     wxWeakRef<wxFrame> protocol_trace_window;
     wxWeakRef<wxTextCtrl> protocol_trace_output;
 
-    // Retain a password only while an account-registration request is pending.
+    // Track an interactive account-registration request and its temporary secret.
+    bool registration_requested = false;
     wxSecretValue registration_password;
     bool registration_always_on = false;
 

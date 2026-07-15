@@ -8,6 +8,7 @@ void IrcClientFrame::OnAddServer(wxCommandEvent &event) {
     }
     auto server = this->AddServer(dialog.GetServer(), true);
     server->password = dialog.GetPassword();
+    server->registration_requested = dialog.RegisterRequested();
     this->SaveAuthenticationPassword(*server);
     this->SaveServers();
     this->tree_->SelectItem(server->tree_item);
@@ -38,21 +39,13 @@ void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
         }
     }
 
-    std::function<std::string()> register_account;
-    if (server->state == ConnectionState::Connected && server->config.tls &&
-            server->config.account.empty() &&
-            server->enabled_capabilities.count("draft/account-registration") != 0) {
-        register_account = [this, server]() {
-            return this->ShowAccountRegistration(*server);
-        };
-    }
-    ServerDialog dialog(this, server->config, password_set, std::move(register_account));
+    ServerDialog dialog(this, server->config, password_set);
     if (dialog.ShowModal() != wxID_OK) {
         return;
     }
 
     // Disconnect while retaining whether the user wanted this server online.
-    bool reconnect = server->desired_connected;
+    bool reconnect = server->desired_connected || dialog.RegisterRequested();
     auto old_config = server->config;
     if (server->state != ConnectionState::Disconnected) {
         this->Disconnect(*server, "Disconnected to apply server changes.");
@@ -81,6 +74,7 @@ void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
 
     // Persist the profile and restore its previous connection intent.
     server->desired_connected = reconnect;
+    server->registration_requested = dialog.RegisterRequested();
     this->UpdateServerLabel(*server);
     this->SaveServers();
     if (reconnect) {

@@ -4,21 +4,19 @@
 
 #include <algorithm>
 
-ServerDialog::ServerDialog(wxWindow *parent) : ServerDialog(parent, ServerConfig(), false, false, {}) {}
+ServerDialog::ServerDialog(wxWindow *parent) : ServerDialog(parent, ServerConfig(), false, false) {}
 
 ServerDialog::ServerDialog(
             wxWindow *parent,
             const ServerConfig &server,
-            bool password_set,
-            std::function<std::string()> register_account) :
-        ServerDialog(parent, server, true, password_set, std::move(register_account)) {}
+            bool password_set) :
+        ServerDialog(parent, server, true, password_set) {}
 
 ServerDialog::ServerDialog(
             wxWindow *parent,
             const ServerConfig &server,
             bool editing,
-            bool password_set,
-            std::function<std::string()> register_account) : wxDialog(
+            bool password_set) : wxDialog(
         parent,
         wxID_ANY,
         editing ? "Edit IRC Server" : "Add IRC Server",
@@ -52,31 +50,24 @@ ServerDialog::ServerDialog(
         this->password_->SetHint("Password stored");
     }
     fields->Add(this->password_, 1, wxEXPAND);
-    if (editing) {
-        fields->AddSpacer(1);
-        auto *register_button = new wxButton(this, wxID_ANY, "Register New Account...");
-        register_button->Enable(static_cast<bool>(register_account));
-        if (!register_account) {
-            register_button->SetToolTip(
-                    "Connect with TLS and without an account to enable registration.");
-        }
-        fields->Add(register_button, 0, wxALIGN_RIGHT);
-        register_button->Bind(wxEVT_BUTTON, [this, register_account](wxCommandEvent &event) {
-            auto account = register_account();
-            if (!account.empty()) {
-                this->account_->SetValue(wxString::FromUTF8(account));
-                this->password_->SetHint("Password stored");
-            }
-        });
-    }
+    fields->AddSpacer(1);
+    auto *registration = new wxBoxSizer(wxVERTICAL);
+    auto *register_button = new wxButton(
+            this,
+            wxID_ANY,
+            editing ? "Save, Connect and &Register..." : "Connect and &Register...");
+    auto *registration_status = new wxStaticText(this, wxID_ANY, wxEmptyString);
+    registration->Add(register_button, 0, wxALIGN_RIGHT);
+    registration->Add(registration_status, 0, wxALIGN_RIGHT | wxTOP, 3);
+    fields->Add(registration, 0, wxALIGN_RIGHT);
     sizer->Add(fields, 0, wxEXPAND | wxALL, 12);
 
     // Add certificate verification and client-certificate controls.
     auto *tls_options = new wxBoxSizer(wxVERTICAL);
-    this->tls_ = new wxCheckBox(this, wxID_ANY, "Use TLS");
+    this->tls_ = new wxCheckBox(this, wxID_ANY, "Use &TLS");
     this->tls_->SetValue(server.tls);
     tls_options->Add(this->tls_, 0, wxBOTTOM, 6);
-    this->verify_tls_ = new wxCheckBox(this, wxID_ANY, "Verify TLS certificate");
+    this->verify_tls_ = new wxCheckBox(this, wxID_ANY, "&Verify TLS certificate");
     this->verify_tls_->SetValue(server.verify_tls);
     this->verify_tls_->Enable(server.tls);
     tls_options->Add(this->verify_tls_);
@@ -94,6 +85,34 @@ ServerDialog::ServerDialog(
         this->verify_tls_->Enable(this->tls_->GetValue());
     });
 
+    // Keep registration actionable only for an anonymous TLS connection.
+    auto update_registration = [this, register_button, registration_status]() {
+        if (!this->account_->GetValue().empty()) {
+            register_button->Enable(false);
+            registration_status->SetLabel("Clear Account to register a new account.");
+        } else if (!this->tls_->GetValue()) {
+            register_button->Enable(false);
+            registration_status->SetLabel("Account registration requires TLS.");
+        } else {
+            register_button->Enable(true);
+            registration_status->SetLabel("Support will be checked after connecting.");
+        }
+        this->Layout();
+    };
+    this->account_->Bind(wxEVT_TEXT, [update_registration](wxCommandEvent &event) {
+        update_registration();
+    });
+    this->tls_->Bind(wxEVT_CHECKBOX, [update_registration](wxCommandEvent &event) {
+        update_registration();
+    });
+    register_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent &event) {
+        if (this->TransferDataFromWindow()) {
+            this->register_requested_ = true;
+            this->EndModal(wxID_OK);
+        }
+    });
+    update_registration();
+
     // Finish the native dialog layout and choose the action label.
     auto *buttons = this->CreateSeparatedButtonSizer(wxOK | wxCANCEL);
     sizer->Add(buttons, 0, wxEXPAND | wxALL, 12);
@@ -102,6 +121,7 @@ ServerDialog::ServerDialog(
     this->SetSizerAndFit(sizer);
     this->SetMinSize(wxSize(440, -1));
     this->CentreOnParent();
+    this->name_->SetFocus();
 }
 
 ServerConfig ServerDialog::GetServer() const {
@@ -124,6 +144,10 @@ ServerConfig ServerDialog::GetServer() const {
 
 wxSecretValue ServerDialog::GetPassword() const {
     return wxSecretValue(this->password_->GetValue());
+}
+
+bool ServerDialog::RegisterRequested() const {
+    return this->register_requested_;
 }
 
 bool ServerDialog::TransferDataFromWindow() {
