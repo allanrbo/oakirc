@@ -27,7 +27,7 @@ ServerDialog::ServerDialog(
         editing ? "Edit IRC Server" : "Add IRC Server",
         wxDefaultPosition,
         wxDefaultSize,
-        wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+        wxDEFAULT_DIALOG_STYLE),
         editing_(editing), register_account_(std::move(register_account)) {
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     auto *fields = new wxFlexGridSizer(2, 5, 8);
