@@ -1,10 +1,6 @@
 TODO
 ====
 
-after implementing the thing that only refreshes the "last server message x seconds ago" every 10 seconds, it seems that the ping doesnt get populated immediately on the ping response. That looks a little weird. Also, let's make it every 5 seconds instead of 10.
-
-
-
 FOR DISCUSSION
 ==============
 
@@ -12,6 +8,8 @@ FOR DISCUSSION
 
 DONE
 ====
+Refresh ping latency immediately on PONG while updating status age every five seconds.
+
 Expose every server context-menu action in the Server menu.
 
 Show a "Password stored" hint when reopening a server editor with a saved account secret.

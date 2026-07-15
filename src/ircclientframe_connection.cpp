@@ -718,6 +718,33 @@ void IrcClientFrame::OnTransportEvent(wxThreadEvent &event) {
     this->ConnectionFailed(server, wxString::FromUTF8(result.message));
 }
 
+void IrcClientFrame::UpdateConnectionStatus(std::chrono::steady_clock::time_point now) {
+    // Summarize the selected server's connection health in the status bar.
+    auto server = this->SelectedServer();
+    this->status_server_ = server;
+    this->status_connection_state_ = server == nullptr ?
+            ConnectionState::Disconnected : server->state;
+    this->last_status_update_ = now;
+    if (server == nullptr) {
+        this->SetStatusText("No server selected");
+    } else if (server->state == ConnectionState::Disconnected) {
+        this->SetStatusText("Disconnected");
+    } else if (server->state == ConnectionState::Connecting) {
+        this->SetStatusText("Connecting");
+    } else {
+        auto identity = server->config.nickname;
+        if (!server->config.account.empty() &&
+                !IrcEquals(server->config.nickname, server->config.account, server->case_mapping)) {
+            identity += " / " + server->config.account;
+        }
+        auto age = std::chrono::duration_cast<std::chrono::seconds>(now - server->last_received).count();
+        wxString ping = server->ping_token.empty() ? std::to_string(server->ping_ms) + " ms" : "waiting";
+        this->SetStatusText("Connected as " + wxString::FromUTF8(identity) + " | Ping " + ping +
+                " | Last server message " +
+                std::to_string(age) + " s ago");
+    }
+}
+
 void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
     auto now = std::chrono::steady_clock::now();
 
@@ -781,28 +808,8 @@ void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
     auto state = server == nullptr ? ConnectionState::Disconnected : server->state;
     if (server == this->status_server_ && state == this->status_connection_state_ &&
             this->last_status_update_.time_since_epoch().count() != 0 &&
-            now - this->last_status_update_ < std::chrono::seconds(10)) {
+            now - this->last_status_update_ < std::chrono::seconds(5)) {
         return;
     }
-    this->status_server_ = server;
-    this->status_connection_state_ = state;
-    this->last_status_update_ = now;
-    if (server == nullptr) {
-        this->SetStatusText("No server selected");
-    } else if (server->state == ConnectionState::Disconnected) {
-        this->SetStatusText("Disconnected");
-    } else if (server->state == ConnectionState::Connecting) {
-        this->SetStatusText("Connecting");
-    } else {
-        auto identity = server->config.nickname;
-        if (!server->config.account.empty() &&
-                !IrcEquals(server->config.nickname, server->config.account, server->case_mapping)) {
-            identity += " / " + server->config.account;
-        }
-        auto age = std::chrono::duration_cast<std::chrono::seconds>(now - server->last_received).count();
-        wxString ping = server->ping_token.empty() ? std::to_string(server->ping_ms) + " ms" : "waiting";
-        this->SetStatusText("Connected as " + wxString::FromUTF8(identity) + " | Ping " + ping +
-                " | Last server message " +
-                std::to_string(age) + " s ago");
-    }
+    this->UpdateConnectionStatus(now);
 }

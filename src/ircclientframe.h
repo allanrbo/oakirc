@@ -183,6 +183,7 @@ private:
     void FinishCapabilityList(Server &server);
     void HandleCapabilityMessage(Server &server, const IrcMessage &message);
     void OnTransportEvent(wxThreadEvent &event);
+    void UpdateConnectionStatus(std::chrono::steady_clock::time_point now);
     void OnHealthTimer(wxTimerEvent &event);
 
     // Maintain people and dispatch incoming IRC command families.

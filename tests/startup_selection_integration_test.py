@@ -7,7 +7,7 @@ import threading
 import time
 
 
-def run_server(listener, joined, disconnected):
+def run_server(listener, joined, pinged, disconnected):
     connection, address = listener.accept()
     registered = False
     joined_channels = set()
@@ -37,6 +37,9 @@ def run_server(listener, joined, disconnected):
                 elif "JOIN #scrollback" in line:
                     connection.sendall(b":selection!u@h JOIN #scrollback\r\n")
                     joined_channels.add("#scrollback")
+                elif line.startswith("PING "):
+                    connection.sendall(("PONG " + line[5:] + "\r\n").encode())
+                    pinged.set()
 
                 if joined_channels == {"#first", "#scrollback"}:
                     joined.set()
@@ -72,8 +75,9 @@ def main():
     listener.bind(("127.0.0.1", 0))
     listener.listen(1)
     joined = threading.Event()
+    pinged = threading.Event()
     disconnected = threading.Event()
-    server = threading.Thread(target=run_server, args=(listener, joined, disconnected))
+    server = threading.Thread(target=run_server, args=(listener, joined, pinged, disconnected))
     server.start()
 
     config = tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False)
@@ -115,6 +119,7 @@ count=0
         subprocess.run(["xdotool", "windowfocus", window], check=True)
         subprocess.run(["xdotool", "key", "Return"], check=True)
         assert joined.wait(5)
+        assert pinged.wait(5)
         time.sleep(0.3)
         subprocess.run(["import", "-window", window, screenshot.name], check=True)
         transcript = subprocess.run(
@@ -139,6 +144,7 @@ count=0
     #
     assert "SERVER CONSOLE DEFAULT" in transcript, transcript
     assert "Connected as selection" in transcript, transcript
+    assert " ms" in transcript, transcript
 
 
 if __name__ == "__main__":

@@ -324,6 +324,9 @@ void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &m
         server.ping_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - server.ping_sent).count();
         server.ping_token.clear();
+        if (this->SelectedServer() == &server) {
+            this->UpdateConnectionStatus(std::chrono::steady_clock::now());
+        }
         return;
     }
 
