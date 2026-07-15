@@ -1,9 +1,6 @@
 TODO
 ====
 
-have we implemented idle? We should if we haven't. And disconnecting should warrent an idle wouldn't you agree, or is that supposed to be left up to the server to decide?
-
-
 FOR DISCUSSION
 ==============
 
@@ -11,6 +8,8 @@ FOR DISCUSSION
 
 DONE
 ====
+Display server-reported WHOIS idle durations; do not send idle or AWAY on disconnect because the server owns idle time and the IRC session is ending.
+
 Use a dedicated account-registration dialog with complete connection fields, account and email, password confirmation, TLS verification, a redacted protocol log, and Enter as the default Register action.
 
 Explain that the optional NickServ SET always-on true command requests server-side offline message buffering when supported.

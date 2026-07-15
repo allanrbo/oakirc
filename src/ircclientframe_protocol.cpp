@@ -1261,6 +1261,40 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
         return;
     }
 
+    // Render the server-owned WHOIS idle duration instead of its generic suffix.
+    if (message.command == "317" && message.params.size() >= 3) {
+        long idle_seconds;
+        if (wxString::FromUTF8(message.params[2]).ToLong(&idle_seconds) && idle_seconds >= 0) {
+            auto remaining = idle_seconds;
+            auto days = remaining / 86400;
+            remaining %= 86400;
+            auto hours = remaining / 3600;
+            remaining %= 3600;
+            auto minutes = remaining / 60;
+            auto seconds = remaining % 60;
+            std::string duration;
+            if (days != 0) {
+                duration += std::to_string(days) + "d ";
+            }
+            if (hours != 0) {
+                duration += std::to_string(hours) + "h ";
+            }
+            if (minutes != 0) {
+                duration += std::to_string(minutes) + "m ";
+            }
+            duration += std::to_string(seconds) + "s";
+            this->Append(
+                    server,
+                    this->MessageFromIrc(
+                            server,
+                            "",
+                            MessageType::Status,
+                            message,
+                            message.params[1] + " has been idle for " + duration + "."));
+            return;
+        }
+    }
+
     // Route user-visible chat and notice content.
     if ((message.command == "PRIVMSG" || message.command == "NOTICE") && message.params.size() >= 2) {
         this->HandleChatMessage(server, message);

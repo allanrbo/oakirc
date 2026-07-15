@@ -31,6 +31,9 @@ def run_server(listener, joined, pinged, disconnected):
                     registered = True
                     connection.sendall(b":test 001 selection :Welcome\r\n")
                     connection.sendall(b":test NOTICE selection :SERVER CONSOLE DEFAULT\r\n")
+                    connection.sendall(
+                        b":test 317 selection alice 3661 0 :seconds idle, signon time\r\n"
+                    )
                 elif "JOIN #first" in line:
                     connection.sendall(b":selection!u@h JOIN #first\r\n")
                     joined_channels.add("#first")
@@ -145,6 +148,7 @@ count=0
     assert "SERVER CONSOLE DEFAULT" in transcript, transcript
     assert "Connected as selection" in transcript, transcript
     assert " ms" in transcript, transcript
+    assert "alice has been idle for 1h 1m 1s" in transcript, transcript
 
 
 if __name__ == "__main__":
