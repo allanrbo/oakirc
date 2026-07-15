@@ -4,25 +4,31 @@
 
 #include <algorithm>
 
-ServerDialog::ServerDialog(wxWindow *parent) : ServerDialog(parent, ServerConfig(), false, false) {}
+ServerDialog::ServerDialog(
+            wxWindow *parent,
+            RegisterAccount register_account) :
+        ServerDialog(parent, ServerConfig(), false, false, std::move(register_account)) {}
 
 ServerDialog::ServerDialog(
             wxWindow *parent,
             const ServerConfig &server,
-            bool password_set) :
-        ServerDialog(parent, server, true, password_set) {}
+            bool password_set,
+            RegisterAccount register_account) :
+        ServerDialog(parent, server, true, password_set, std::move(register_account)) {}
 
 ServerDialog::ServerDialog(
             wxWindow *parent,
             const ServerConfig &server,
             bool editing,
-            bool password_set) : wxDialog(
+            bool password_set,
+            RegisterAccount register_account) : wxDialog(
         parent,
         wxID_ANY,
         editing ? "Edit IRC Server" : "Add IRC Server",
         wxDefaultPosition,
         wxDefaultSize,
-        wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER), editing_(editing) {
+        wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+        editing_(editing), register_account_(std::move(register_account)) {
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     auto *fields = new wxFlexGridSizer(2, 5, 8);
     fields->AddGrowableCol(1);
@@ -80,15 +86,17 @@ ServerDialog::ServerDialog(
             this, server.nickserv_always_on, server.nickserv_auto_away);
     sizer->Add(this->nickserv_settings_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
-    // Open account registration only after the complete connection form.
+    // Open account registration without ending the server editor modal.
     auto *register_button = new wxButton(this, wxID_ANY, "&Register New Account...");
     sizer->Add(register_button, 0, wxALIGN_RIGHT | wxLEFT | wxRIGHT | wxBOTTOM, 12);
     register_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent &event) {
-        this->register_requested_ = true;
-        if (this->TransferDataFromWindow()) {
-            this->EndModal(wxID_OK);
-        } else {
-            this->register_requested_ = false;
+        if (!this->Validate(true)) {
+            return;
+        }
+        auto server = this->GetServer();
+        wxSecretValue password;
+        if (this->register_account_(this, server, password)) {
+            this->UseRegisteredAccount(server, password);
         }
     });
 
@@ -124,14 +132,17 @@ ServerConfig ServerDialog::GetServer() const {
 }
 
 wxSecretValue ServerDialog::GetPassword() const {
-    return wxSecretValue(this->password_->GetValue());
-}
-
-bool ServerDialog::RegisterRequested() const {
-    return this->register_requested_;
+    if (!this->password_->GetValue().empty()) {
+        return wxSecretValue(this->password_->GetValue());
+    }
+    return this->registered_password_;
 }
 
 bool ServerDialog::TransferDataFromWindow() {
+    return this->Validate(false);
+}
+
+bool ServerDialog::Validate(bool registering) {
     // Validate the required connection fields first.
     long port;
     if (this->name_->GetValue().empty() || this->host_->GetValue().empty() ||
@@ -145,19 +156,20 @@ bool ServerDialog::TransferDataFromWindow() {
     }
 
     // Require a complete, TLS-protected account login.
-    if (!this->register_requested_ &&
-            this->account_->GetValue().empty() && !this->password_->GetValue().empty()) {
+    bool password_set = !this->password_->GetValue().empty() ||
+            this->registered_password_.GetSize() != 0;
+    if (!registering && this->account_->GetValue().empty() && password_set) {
         wxMessageBox("Account and password must both be filled in for authentication.",
                 "Invalid Server", wxOK | wxICON_ERROR, this);
         return false;
     }
-    if (!this->register_requested_ && !this->editing_ &&
-            !this->account_->GetValue().empty() && this->password_->GetValue().empty()) {
+    if (!registering && !this->editing_ &&
+            !this->account_->GetValue().empty() && !password_set) {
         wxMessageBox("Account and password must both be filled in for authentication.",
                 "Invalid Server", wxOK | wxICON_ERROR, this);
         return false;
     }
-    if (!this->register_requested_ &&
+    if (!registering &&
             !this->account_->GetValue().empty() && !this->tls_->GetValue()) {
         wxMessageBox("Account authentication requires TLS.", "Invalid Server", wxOK | wxICON_ERROR, this);
         return false;
@@ -178,4 +190,25 @@ bool ServerDialog::TransferDataFromWindow() {
         return false;
     }
     return true;
+}
+
+void ServerDialog::UseRegisteredAccount(
+            const ServerConfig &server,
+            const wxSecretValue &password) {
+    // Bring connection and account values changed by registration back into this form.
+    this->host_->SetValue(wxString::FromUTF8(server.host));
+    this->port_->SetValue(std::to_string(server.port));
+    this->nickname_->SetValue(wxString::FromUTF8(server.nickname));
+    this->account_->SetValue(wxString::FromUTF8(server.account));
+    this->tls_->SetValue(server.tls);
+    this->verify_tls_->SetValue(server.verify_tls);
+    this->verify_tls_->Enable(server.tls);
+    this->nickserv_settings_->SetValues(
+            server.nickserv_always_on, server.nickserv_auto_away);
+
+    // Retain the new secret without displaying it in the ordinary text field.
+    this->registered_password_ = password;
+    this->password_->Clear();
+    this->password_->SetHint("Password stored");
+    this->Layout();
 }

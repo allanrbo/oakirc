@@ -4,6 +4,7 @@
 #include <wx/wx.h>
 #include <wx/secretstore.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -33,15 +34,20 @@ struct ServerConfig {
 
 class ServerDialog : public wxDialog {
 public:
-    explicit ServerDialog(wxWindow *parent);
+    using RegisterAccount = std::function<bool(
+            wxWindow *,
+            ServerConfig &,
+            wxSecretValue &)>;
+
+    ServerDialog(wxWindow *parent, RegisterAccount register_account);
     ServerDialog(
             wxWindow *parent,
             const ServerConfig &server,
-            bool password_set);
+            bool password_set,
+            RegisterAccount register_account);
 
     ServerConfig GetServer() const;
     wxSecretValue GetPassword() const;
-    bool RegisterRequested() const;
     bool TransferDataFromWindow() override;
 
 private:
@@ -49,10 +55,12 @@ private:
             wxWindow *parent,
             const ServerConfig &server,
             bool editing,
-            bool password_set);
+            bool password_set,
+            RegisterAccount register_account);
 
     bool editing_;
-    bool register_requested_ = false;
+    RegisterAccount register_account_;
+    wxSecretValue registered_password_;
     wxTextCtrl *name_;
     wxTextCtrl *host_;
     wxTextCtrl *port_;
@@ -65,6 +73,9 @@ private:
     wxTextCtrl *client_certificate_;
     wxTextCtrl *client_key_;
     NickServSettingsPanel *nickserv_settings_;
+
+    bool Validate(bool registering);
+    void UseRegisteredAccount(const ServerConfig &server, const wxSecretValue &password);
 };
 
 #endif  // SERVERDIALOG_H

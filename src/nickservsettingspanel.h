@@ -9,6 +9,7 @@ public:
 
     bool AlwaysOn() const;
     bool AutoAway() const;
+    void SetValues(bool always_on, bool auto_away);
 
 private:
     wxCheckBox *always_on_;

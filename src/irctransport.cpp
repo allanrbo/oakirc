@@ -158,6 +158,24 @@ void IrcTransport::Disconnect(unsigned long generation) {
     this->Queue(std::move(command));
 }
 
+void IrcTransport::ShutdownAfterPendingWrites() {
+    // Place shutdown behind queued sends so a short-lived connection can finish cleanly.
+    {
+        std::lock_guard<std::mutex> lock(this->mutex_);
+        if (this->stopping_) {
+            return;
+        }
+        this->stopping_ = true;
+        Command command;
+        command.type = CommandType::Shutdown;
+        this->commands_.push_back(std::move(command));
+    }
+    this->condition_.notify_one();
+    if (this->thread_.joinable()) {
+        this->thread_.join();
+    }
+}
+
 void IrcTransport::Shutdown() {
     {
         std::lock_guard<std::mutex> lock(this->mutex_);

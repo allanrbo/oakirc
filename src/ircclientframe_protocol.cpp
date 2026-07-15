@@ -1191,8 +1191,10 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
             server.config.nickserv_always_on = server.registration_always_on;
             server.config.nickserv_auto_away = server.registration_auto_away;
             server.password = server.registration_password;
-            this->SaveAuthenticationPassword(server);
-            this->SaveServers();
+            if (server.saved) {
+                this->SaveAuthenticationPassword(server);
+                this->SaveServers();
+            }
             this->ApplyNickServSettings(server);
             this->Append(server, "", wxString::FromUTF8(message.params.back()));
             this->registration_dialog_->AppendConsole(wxString::FromUTF8(message.params.back()));

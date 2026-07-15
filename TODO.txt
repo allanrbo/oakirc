@@ -1,8 +1,6 @@
 TODO
 ====
 
-I find it baffling how pressing "register new account" results in closing the add server modal. It should simply open a new modal in front of it where we can do our account reg, and then afterwards after registering we should be sent back to the add server dialog with the password field already set (or blank but with the "Password stored" placeholder like for edit server dialog).
-
 the register new account dialog should make it clear that this is an optional helper dialog to register new accounts on servers that support it, and then describe what exactly that server feature is called. And that not all servers support this and some have other bespoke registration procedures.
 
 
@@ -13,6 +11,8 @@ FOR DISCUSSION
 
 DONE
 ====
+Keep Add/Edit Server open behind account registration, then return the registered account and retained password to that dialog.
+
 Persist the main window position and size together with the server-tree and nickname-pane widths.
 
 Display server-reported WHOIS idle durations; do not send idle or AWAY on disconnect because the server owns idle time and the IRC session is ending.

@@ -68,6 +68,7 @@ private:
     bool ShouldHideMessage(const Server &server, const BufferMessage &message) const;
     void LoadServers();
     void SaveServers();
+    Server *CreateServer(const ServerConfig &config, bool saved);
     Server *AddServer(const ServerConfig &config, bool saved);
     void ApplyIcon();
     void OnExit(wxCommandEvent &event);
@@ -236,10 +237,14 @@ private:
     void OnEditServer(wxCommandEvent &event);
     void OnDisconnectServer(wxCommandEvent &event);
     void OnDeleteServer(wxCommandEvent &event);
-    void ShowAccountRegistration(
+    bool RegisterAccount(
+            wxWindow *parent,
+            ServerConfig &config,
+            wxSecretValue &password);
+    bool ShowAccountRegistration(
+            wxWindow *parent,
             Server &server,
-            const std::string &account,
-            bool reconnect_on_cancel);
+            const std::string &account);
     void OnShowCertificate(wxCommandEvent &event);
     void OnJoinChannel(wxCommandEvent &event);
     void OnProtocolTrace(wxCommandEvent &event);

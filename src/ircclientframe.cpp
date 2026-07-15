@@ -500,8 +500,8 @@ void IrcClientFrame::SaveServers() {
     this->config_->Flush();
 }
 
-Server *IrcClientFrame::AddServer(const ServerConfig &config, bool saved) {
-    // Create the server state and bind its reconnect timer.
+Server *IrcClientFrame::CreateServer(const ServerConfig &config, bool saved) {
+    // Create owned connection state and bind its reconnect timer.
     auto server = std::make_unique<Server>();
     server->config = config;
     server->saved = saved;
@@ -511,15 +511,19 @@ Server *IrcClientFrame::AddServer(const ServerConfig &config, bool saved) {
     result->reconnect_timer->Bind(wxEVT_TIMER, [this, result](wxTimerEvent &event) {
         this->StartConnection(*result);
     });
+    this->servers_.push_back(std::move(server));
+    return result;
+}
 
-    // Add the disconnected server to the tree before transferring ownership.
+Server *IrcClientFrame::AddServer(const ServerConfig &config, bool saved) {
+    // Add ordinary server state to the visible buffer tree.
+    auto result = this->CreateServer(config, saved);
     result->tree_item = this->tree_->AppendItem(
             this->tree_root_,
             wxString::FromUTF8(config.name) + " (disconnected)",
             -1,
             -1,
             new BufferTreeData(result, ""));
-    this->servers_.push_back(std::move(server));
     return result;
 }
 

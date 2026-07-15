@@ -45,6 +45,7 @@ public:
     void Connect(IrcTransportConfig config, unsigned long generation);
     void Send(std::string line, unsigned long generation);
     void Disconnect(unsigned long generation);
+    void ShutdownAfterPendingWrites();
     void Shutdown();
 
 private:

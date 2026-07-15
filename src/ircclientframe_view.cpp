@@ -132,6 +132,9 @@ void IrcClientFrame::ShowWelcome() {
 }
 
 void IrcClientFrame::UpdateServerLabel(Server &server) {
+    if (!server.tree_item.IsOk()) {
+        return;
+    }
     wxString label = wxString::FromUTF8(server.config.name) + " (disconnected)";
     if (server.state == ConnectionState::Connecting) {
         label = wxString::FromUTF8(server.config.name) + " (connecting)";

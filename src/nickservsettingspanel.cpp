@@ -27,3 +27,8 @@ bool NickServSettingsPanel::AlwaysOn() const {
 bool NickServSettingsPanel::AutoAway() const {
     return this->auto_away_->GetValue();
 }
+
+void NickServSettingsPanel::SetValues(bool always_on, bool auto_away) {
+    this->always_on_->SetValue(always_on);
+    this->auto_away_->SetValue(auto_away);
+}

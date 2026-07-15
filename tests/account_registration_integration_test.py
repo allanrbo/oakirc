@@ -17,10 +17,11 @@ def run_server(
     always_on_sent,
     auto_away_sent,
     auto_away_disabled,
+    connected_after_registration,
 ):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(certificate, key)
-    for connection_number in range(2):
+    for connection_number in range(3):
         raw_connection, address = listener.accept()
         pending = b""
         registered = False
@@ -51,6 +52,8 @@ def run_server(
                     elif "CAP END" in line and not registered:
                         registered = True
                         connection.sendall(b":test 001 integration :Welcome\r\n")
+                        if connection_number == 1:
+                            connected_after_registration.set()
                     elif line.startswith("REGISTER * * "):
                         registration_sent.set()
                         connection.sendall(
@@ -112,6 +115,7 @@ def main():
     always_on_sent = threading.Event()
     auto_away_sent = threading.Event()
     auto_away_disabled = threading.Event()
+    connected_after_registration = threading.Event()
     server = threading.Thread(
         target=run_server,
         args=(
@@ -123,6 +127,7 @@ def main():
             always_on_sent,
             auto_away_sent,
             auto_away_disabled,
+            connected_after_registration,
         ),
     )
     server.start()
@@ -179,14 +184,12 @@ count=0
         assert registration_sent.wait(5)
         assert always_on_sent.wait(5)
         assert auto_away_sent.wait(5)
-        subprocess.run(["xdotool", "key", "Escape"], check=True)
-        time.sleep(0.2)
 
-        subprocess.run(["xdotool", "windowfocus", window], check=True)
-        subprocess.run(["xdotool", "key", "alt+s", "e"], check=True)
-        reopened_editor = wait_for_window("Edit IRC Server")
+        # Registration returns to the still-open Add Server dialog with the secret retained.
+        add_dialog = wait_for_window("Add IRC Server")
+        subprocess.run(["xdotool", "windowfocus", add_dialog], check=True)
         subprocess.run(
-            ["import", "-window", reopened_editor, stored_password_screenshot.name],
+            ["import", "-window", add_dialog, stored_password_screenshot.name],
             check=True,
         )
         stored_password_transcript = subprocess.run(
@@ -195,6 +198,12 @@ count=0
             text=True,
             check=True,
         ).stdout
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+        assert connected_after_registration.wait(5)
+
+        subprocess.run(["xdotool", "windowfocus", window], check=True)
+        subprocess.run(["xdotool", "key", "alt+s", "e"], check=True)
+        reopened_editor = wait_for_window("Edit IRC Server")
 
         # Change a shared setting in Edit Server and apply it after SASL reconnects.
         subprocess.run(["xdotool", "key", "alt+a", "alt+s"], check=True)
