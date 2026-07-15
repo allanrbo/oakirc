@@ -176,6 +176,8 @@ struct Server {
 
     // Track an interactive account-registration request and its temporary secret.
     bool registration_requested = false;
+    std::string registration_account;
+    std::string registration_email;
     wxSecretValue registration_password;
     bool registration_always_on = false;
 

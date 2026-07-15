@@ -6,13 +6,23 @@ void IrcClientFrame::OnAddServer(wxCommandEvent &event) {
     if (dialog.ShowModal() != wxID_OK) {
         return;
     }
-    auto server = this->AddServer(dialog.GetServer(), true);
-    server->password = dialog.GetPassword();
-    server->registration_requested = dialog.RegisterRequested();
+    auto config = dialog.GetServer();
+    auto registration_account = config.account.empty() ? config.nickname : config.account;
+    if (dialog.RegisterRequested()) {
+        config.account.clear();
+    }
+    auto server = this->AddServer(config, true);
+    if (!dialog.RegisterRequested()) {
+        server->password = dialog.GetPassword();
+    }
     this->SaveAuthenticationPassword(*server);
     this->SaveServers();
     this->tree_->SelectItem(server->tree_item);
-    this->Connect(*server);
+    if (dialog.RegisterRequested()) {
+        this->ShowAccountRegistration(*server, registration_account, false);
+    } else {
+        this->Connect(*server);
+    }
 }
 
 void IrcClientFrame::OnConnectServer(wxCommandEvent &event) {
@@ -45,7 +55,8 @@ void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
     }
 
     // Disconnect while retaining whether the user wanted this server online.
-    bool reconnect = server->desired_connected || dialog.RegisterRequested();
+    bool reconnect = server->desired_connected;
+    bool register_account = dialog.RegisterRequested();
     auto old_config = server->config;
     if (server->state != ConnectionState::Disconnected) {
         this->Disconnect(*server, "Disconnected to apply server changes.");
@@ -54,16 +65,23 @@ void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
     // Replace editable fields while preserving saved conversations.
     auto old_account = server->config.account;
     auto updated_config = dialog.GetServer();
+    auto registration_account = updated_config.account.empty() ?
+            updated_config.nickname : updated_config.account;
+    if (register_account) {
+        updated_config.account = old_account;
+    }
     updated_config.channels = server->config.channels;
     updated_config.queries = server->config.queries;
     server->config = std::move(updated_config);
 
     // Retain the old password unless the dialog supplied one or changed accounts.
-    auto password = dialog.GetPassword();
-    if (password.GetSize() != 0) {
-        server->password = password;
-    } else if (server->config.account != old_account) {
-        server->password = wxSecretValue();
+    if (!register_account) {
+        auto password = dialog.GetPassword();
+        if (password.GetSize() != 0) {
+            server->password = password;
+        } else if (server->config.account != old_account) {
+            server->password = wxSecretValue();
+        }
     }
 
     // Move the secret-store entry when its identity changed.
@@ -74,39 +92,87 @@ void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
 
     // Persist the profile and restore its previous connection intent.
     server->desired_connected = reconnect;
-    server->registration_requested = dialog.RegisterRequested();
     this->UpdateServerLabel(*server);
     this->SaveServers();
-    if (reconnect) {
+    if (register_account) {
+        this->ShowAccountRegistration(*server, registration_account, reconnect);
+    } else if (reconnect) {
         this->Connect(*server);
     }
 }
 
-std::string IrcClientFrame::ShowAccountRegistration(Server &server) {
-    // Keep one registration transaction associated with its connected server.
+void IrcClientFrame::ShowAccountRegistration(
+            Server &server,
+            const std::string &account,
+            bool reconnect_on_cancel) {
+    // Preserve the working profile until account registration actually succeeds.
+    auto old_config = server.config;
+    auto old_password = server.password;
     AccountRegistrationDialog dialog(
             this,
+            server.config.host,
+            server.config.port,
             server.config.nickname,
-            [this, &server](const wxSecretValue &password, bool always_on) {
+            account,
+            server.config.verify_tls,
+            [this, &server](
+                    const std::string &host,
+                    int port,
+                    const std::string &nickname,
+                    const std::string &account,
+                    const std::string &email,
+                    bool verify_tls,
+                    const wxSecretValue &password,
+                    bool always_on) {
+                if (server.state != ConnectionState::Disconnected) {
+                    this->Disconnect(server, "Restarting connection for account registration.");
+                }
+
+                // Connect anonymously over TLS using the dedicated dialog's values.
+                server.config.host = host;
+                server.config.port = port;
+                server.config.nickname = nickname;
+                server.config.account.clear();
+                server.config.tls = true;
+                server.config.verify_tls = verify_tls;
+                server.password = wxSecretValue();
+                server.registration_requested = true;
+                server.registration_account = account;
+                server.registration_email = email;
                 server.registration_password = password;
                 server.registration_always_on = always_on;
-                this->registration_server_ = &server;
-
-                std::string command = "REGISTER * * ";
-                auto password_start = command.size();
-                command.append(
-                        static_cast<const char *>(password.GetData()), password.GetSize());
-                this->Send(server, command);
-                wxSecretValue::Wipe(
-                        command.size() - password_start, command.data() + password_start);
+                this->UpdateServerLabel(server);
+                this->SaveServers();
+                this->Connect(server);
             });
     this->registration_dialog_ = &dialog;
+    this->registration_server_ = &server;
     auto result = dialog.ShowModal();
     this->registration_dialog_ = nullptr;
     this->registration_server_ = nullptr;
+    server.registration_requested = false;
+    server.registration_account.clear();
+    server.registration_email.clear();
     server.registration_password = wxSecretValue();
     server.registration_always_on = false;
-    return result == wxID_OK ? server.config.account : "";
+
+    // Keep the successful account, otherwise restore the profile that opened the dialog.
+    if (result == wxID_OK) {
+        if (this->PasswordKey(old_config) != this->PasswordKey(server.config)) {
+            this->DeleteAuthenticationPassword(old_config);
+        }
+        return;
+    }
+    if (server.state != ConnectionState::Disconnected) {
+        this->Disconnect(server, "Account registration cancelled.");
+    }
+    server.config = std::move(old_config);
+    server.password = old_password;
+    this->UpdateServerLabel(server);
+    this->SaveServers();
+    if (reconnect_on_cancel) {
+        this->Connect(server);
+    }
 }
 
 void IrcClientFrame::OnDisconnectServer(wxCommandEvent &event) {

@@ -1,6 +1,8 @@
 #include "ircclientframe_internal.h"
 
 void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
+    bool registering = this->registration_dialog_ != nullptr && this->registration_server_ == &server;
+
     // Preserve the history boundary before tearing down the transport.
     if (server.state == ConnectionState::Connected) {
         server.history_since = CurrentTimestamp();
@@ -11,11 +13,19 @@ void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
     server.state = ConnectionState::Disconnected;
     server.transport_connected = false;
     server.certificate_details.clear();
+    if (registering) {
+        server.desired_connected = false;
+        server.registration_requested = false;
+    }
     this->UpdateServerLabel(server);
     this->SetChannelsOffline(server);
     this->Append(server, "", message);
     if (server.saved) {
         this->SaveServers();
+    }
+    if (registering) {
+        this->registration_dialog_->RegistrationFailed(message);
+        return;
     }
     this->ScheduleReconnect(server);
 }
@@ -308,6 +318,10 @@ void IrcClientFrame::TraceProtocol(Server &server, bool incoming, const std::str
     }
 
     // Update an open trace window without requiring it to be reopened.
+    if (this->registration_dialog_ != nullptr && this->registration_server_ == &server) {
+        this->registration_dialog_->AppendConsole(
+                wxString::FromUTF8((incoming ? "S -> C  " : "C -> S  ") + entry.line));
+    }
     if (server.protocol_trace_output != nullptr) {
         this->AppendProtocolTraceLine(*server.protocol_trace_output, entry);
     }
@@ -695,6 +709,9 @@ void IrcClientFrame::OnTransportEvent(wxThreadEvent &event) {
     if (result.type == IrcTransportEventType::Connected) {
         server.transport_connected = true;
         server.certificate_details = std::move(result.certificate_details);
+        if (this->registration_dialog_ != nullptr && this->registration_server_ == &server) {
+            this->registration_dialog_->AppendConsole("TLS connection established.");
+        }
         if (server.config.tls) {
             this->Append(server, "", "TLS connection established.");
             if (!server.config.verify_tls && server.config.tls_fingerprint.empty()) {

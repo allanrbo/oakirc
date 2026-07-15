@@ -332,6 +332,12 @@ void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &m
 
     // Resolve nickname collisions interactively during registration.
     if (message.command == "433" && server.state == ConnectionState::Connecting) {
+        if (this->registration_dialog_ != nullptr && this->registration_server_ == &server) {
+            auto error = wxString("That nickname is already in use. Choose another nickname.");
+            this->Disconnect(server, error);
+            this->registration_dialog_->RegistrationFailed(error);
+            return;
+        }
         this->RequestUserAttention(wxUSER_ATTENTION_INFO);
         wxTextEntryDialog dialog(
                 this,
@@ -427,26 +433,60 @@ void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &m
             }
         }
 
-        // Continue a registration action only after learning server support.
+        // Continue the dedicated registration flow after learning server support.
         if (server.registration_requested) {
-            server.registration_requested = false;
             if (server.enabled_capabilities.count("draft/account-registration") == 0) {
-                this->Append(server, "", "This server does not support IRCv3 account registration.");
-                this->CallAfter([this]() {
-                    wxMessageBox(
-                            "This server does not support IRCv3 account registration.",
-                            "Account Registration",
-                            wxOK | wxICON_INFORMATION,
-                            this);
-                });
+                auto error = wxString("This server does not support IRCv3 account registration.");
+                this->Disconnect(server, error);
+                if (this->registration_dialog_ != nullptr && this->registration_server_ == &server) {
+                    this->registration_dialog_->RegistrationFailed(error);
+                }
             } else {
-                auto *registration_server = &server;
-                this->CallAfter([this, registration_server]() {
-                    if (registration_server->state == ConnectionState::Connected &&
-                            registration_server->config.account.empty()) {
-                        this->ShowAccountRegistration(*registration_server);
+                // Enforce capability options before putting credentials on the wire.
+                auto options = server.offered_capability_values["draft/account-registration"];
+                auto has_option = [&options](const std::string &wanted) {
+                    std::istringstream values(options);
+                    std::string value;
+                    while (std::getline(values, value, ',')) {
+                        if (value.substr(0, value.find('=')) == wanted) {
+                            return true;
+                        }
                     }
-                });
+                    return false;
+                };
+                wxString error;
+                if (!has_option("custom-account-name") &&
+                        !IrcEquals(
+                                server.registration_account,
+                                server.config.nickname,
+                                server.case_mapping)) {
+                    error = "This server requires the account name to match the nickname.";
+                } else if (has_option("email-required") && server.registration_email.empty()) {
+                    error = "This server requires an email address for account registration.";
+                }
+                if (!error.empty()) {
+                    this->Disconnect(server, error);
+                    if (this->registration_dialog_ != nullptr && this->registration_server_ == &server) {
+                        this->registration_dialog_->RegistrationFailed(error);
+                    }
+                    return;
+                }
+
+                // Submit the password only after the secure connection and capability check.
+                auto account = has_option("custom-account-name") ? server.registration_account : "*";
+                auto email = server.registration_email.empty() ? "*" : server.registration_email;
+                std::string command = "REGISTER " + account + " " + email + " ";
+                auto password_start = command.size();
+                command.append(
+                        static_cast<const char *>(server.registration_password.GetData()),
+                        server.registration_password.GetSize());
+                server.registration_requested = false;
+                if (this->registration_dialog_ != nullptr && this->registration_server_ == &server) {
+                    this->registration_dialog_->AppendConsole("Registering account...");
+                }
+                this->Send(server, command);
+                wxSecretValue::Wipe(
+                        command.size() - password_start, command.data() + password_start);
             }
         }
         return;
@@ -1145,6 +1185,7 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
                 this->Send(server, "PRIVMSG NickServ :SET always-on true");
             }
             this->Append(server, "", wxString::FromUTF8(message.params.back()));
+            this->registration_dialog_->AppendConsole(wxString::FromUTF8(message.params.back()));
             this->registration_dialog_->RegistrationSucceeded();
         } else if (Lowercase(message.params[0]) == "verification_required") {
             server.registration_password = wxSecretValue();

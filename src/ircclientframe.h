@@ -232,7 +232,10 @@ private:
     void OnEditServer(wxCommandEvent &event);
     void OnDisconnectServer(wxCommandEvent &event);
     void OnDeleteServer(wxCommandEvent &event);
-    std::string ShowAccountRegistration(Server &server);
+    void ShowAccountRegistration(
+            Server &server,
+            const std::string &account,
+            bool reconnect_on_cancel);
     void OnShowCertificate(wxCommandEvent &event);
     void OnJoinChannel(wxCommandEvent &event);
     void OnProtocolTrace(wxCommandEvent &event);

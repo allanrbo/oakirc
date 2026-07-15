@@ -138,10 +138,13 @@ count=0
 
         registration_dialog = wait_for_window("Register IRC Account")
         subprocess.run(["xdotool", "windowfocus", registration_dialog], check=True)
+        subprocess.run(["xdotool", "key", "ctrl+a"], check=True)
+        subprocess.run(["xdotool", "type", "--clearmodifiers", "integration"], check=True)
+        subprocess.run(["xdotool", "key", "Tab", "Tab", "Tab"], check=True)
         subprocess.run(["xdotool", "type", "--clearmodifiers", "testpass"], check=True)
         subprocess.run(["xdotool", "key", "Tab"], check=True)
         subprocess.run(["xdotool", "type", "--clearmodifiers", "testpass"], check=True)
-        subprocess.run(["xdotool", "key", "alt+r"], check=True)
+        subprocess.run(["xdotool", "key", "Return"], check=True)
 
         assert registration_sent.wait(5)
         assert always_on_sent.wait(5)

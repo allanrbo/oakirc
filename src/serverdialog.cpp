@@ -50,16 +50,6 @@ ServerDialog::ServerDialog(
         this->password_->SetHint("Password stored");
     }
     fields->Add(this->password_, 1, wxEXPAND);
-    fields->AddSpacer(1);
-    auto *registration = new wxBoxSizer(wxVERTICAL);
-    auto *register_button = new wxButton(
-            this,
-            wxID_ANY,
-            editing ? "Save, Connect and &Register..." : "Connect and &Register...");
-    auto *registration_status = new wxStaticText(this, wxID_ANY, wxEmptyString);
-    registration->Add(register_button, 0, wxALIGN_RIGHT);
-    registration->Add(registration_status, 0, wxALIGN_RIGHT | wxTOP, 3);
-    fields->Add(registration, 0, wxALIGN_RIGHT);
     sizer->Add(fields, 0, wxEXPAND | wxALL, 12);
 
     // Add certificate verification and client-certificate controls.
@@ -85,33 +75,17 @@ ServerDialog::ServerDialog(
         this->verify_tls_->Enable(this->tls_->GetValue());
     });
 
-    // Keep registration actionable only for an anonymous TLS connection.
-    auto update_registration = [this, register_button, registration_status]() {
-        if (!this->account_->GetValue().empty()) {
-            register_button->Enable(false);
-            registration_status->SetLabel("Clear Account to register a new account.");
-        } else if (!this->tls_->GetValue()) {
-            register_button->Enable(false);
-            registration_status->SetLabel("Account registration requires TLS.");
-        } else {
-            register_button->Enable(true);
-            registration_status->SetLabel("Support will be checked after connecting.");
-        }
-        this->Layout();
-    };
-    this->account_->Bind(wxEVT_TEXT, [update_registration](wxCommandEvent &event) {
-        update_registration();
-    });
-    this->tls_->Bind(wxEVT_CHECKBOX, [update_registration](wxCommandEvent &event) {
-        update_registration();
-    });
+    // Open account registration only after the complete connection form.
+    auto *register_button = new wxButton(this, wxID_ANY, "&Register New Account...");
+    sizer->Add(register_button, 0, wxALIGN_RIGHT | wxLEFT | wxRIGHT | wxBOTTOM, 12);
     register_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent &event) {
+        this->register_requested_ = true;
         if (this->TransferDataFromWindow()) {
-            this->register_requested_ = true;
             this->EndModal(wxID_OK);
+        } else {
+            this->register_requested_ = false;
         }
     });
-    update_registration();
 
     // Finish the native dialog layout and choose the action label.
     auto *buttons = this->CreateSeparatedButtonSizer(wxOK | wxCANCEL);
@@ -164,17 +138,20 @@ bool ServerDialog::TransferDataFromWindow() {
     }
 
     // Require a complete, TLS-protected account login.
-    if (this->account_->GetValue().empty() && !this->password_->GetValue().empty()) {
+    if (!this->register_requested_ &&
+            this->account_->GetValue().empty() && !this->password_->GetValue().empty()) {
         wxMessageBox("Account and password must both be filled in for authentication.",
                 "Invalid Server", wxOK | wxICON_ERROR, this);
         return false;
     }
-    if (!this->editing_ && !this->account_->GetValue().empty() && this->password_->GetValue().empty()) {
+    if (!this->register_requested_ && !this->editing_ &&
+            !this->account_->GetValue().empty() && this->password_->GetValue().empty()) {
         wxMessageBox("Account and password must both be filled in for authentication.",
                 "Invalid Server", wxOK | wxICON_ERROR, this);
         return false;
     }
-    if (!this->account_->GetValue().empty() && !this->tls_->GetValue()) {
+    if (!this->register_requested_ &&
+            !this->account_->GetValue().empty() && !this->tls_->GetValue()) {
         wxMessageBox("Account authentication requires TLS.", "Invalid Server", wxOK | wxICON_ERROR, this);
         return false;
     }
