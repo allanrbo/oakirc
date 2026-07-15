@@ -139,6 +139,8 @@ count=0
     config.close()
     stored_password_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     stored_password_screenshot.close()
+    helper_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    helper_screenshot.close()
 
     #
     # Act
@@ -173,6 +175,16 @@ count=0
 
         registration_dialog = wait_for_window("Register IRC Account")
         subprocess.run(["xdotool", "windowfocus", registration_dialog], check=True)
+        subprocess.run(
+            ["import", "-window", registration_dialog, helper_screenshot.name],
+            check=True,
+        )
+        helper_transcript = subprocess.run(
+            ["tesseract", helper_screenshot.name, "stdout"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
         subprocess.run(["xdotool", "key", "ctrl+a"], check=True)
         subprocess.run(["xdotool", "type", "--clearmodifiers", "integration"], check=True)
         subprocess.run(["xdotool", "key", "Tab", "Tab", "Tab"], check=True)
@@ -219,6 +231,7 @@ count=0
         config_contents = saved_config.read()
     os.unlink(config.name)
     os.unlink(stored_password_screenshot.name)
+    os.unlink(helper_screenshot.name)
 
     #
     # Assert
@@ -232,6 +245,9 @@ count=0
     assert "nickserv_auto_away=0" in config_contents
     assert "password stored" in stored_password_transcript.lower(), stored_password_transcript
     assert "mark account away" in stored_password_transcript.lower(), stored_password_transcript
+    helper_text = " ".join(helper_transcript.lower().split())
+    assert "optional helper" in helper_text, helper_transcript
+    assert "not all servers support" in helper_text, helper_transcript
 
 
 if __name__ == "__main__":

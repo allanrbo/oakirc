@@ -15,6 +15,16 @@ AccountRegistrationDialog::AccountRegistrationDialog(
     auto *fields = new wxFlexGridSizer(2, 5, 8);
     fields->AddGrowableCol(1);
 
+    // Explain the standardized helper and set expectations for other networks.
+    auto *introduction = new wxStaticText(
+            this,
+            wxID_ANY,
+            "This optional helper uses the IRCv3 draft/account-registration capability. "
+            "Not all servers support it; some use NickServ or another network-specific "
+            "registration procedure.");
+    introduction->Wrap(580);
+    sizer->Add(introduction, 0, wxEXPAND | wxALL, 12);
+
     // Collect the complete secure connection and account identity in one place.
     fields->Add(new wxStaticText(this, wxID_ANY, "Host(s)"), 0, wxALIGN_CENTER_VERTICAL);
     this->host_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(host));
@@ -44,7 +54,7 @@ AccountRegistrationDialog::AccountRegistrationDialog(
     this->confirmation_ = new wxTextCtrl(
             this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PASSWORD);
     fields->Add(this->confirmation_, 1, wxEXPAND);
-    sizer->Add(fields, 0, wxEXPAND | wxALL, 12);
+    sizer->Add(fields, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
     // Reuse the account-presence settings also shown by the server editor.
     this->nickserv_settings_ = new NickServSettingsPanel(this, always_on, auto_away);
