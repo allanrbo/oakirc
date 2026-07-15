@@ -86,6 +86,7 @@ void IrcClientFrame::CreateMenus() {
     server_menu->Append(ID_ConnectServer, "&Connect");
     server_menu->Append(ID_DisconnectServer, "Disconnec&t\tCtrl-D");
     server_menu->Append(ID_JoinChannel, "&Join Channel...\tCtrl-J");
+    server_menu->Append(ID_ProtocolTrace, "&Protocol Trace...");
     server_menu->Append(ID_DeleteServer, "&Delete Server...");
     server_menu->Append(ID_ShowCertificate, "TLS &Certificate...");
     server_menu->AppendSeparator();
@@ -115,6 +116,7 @@ void IrcClientFrame::CreateMenus() {
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnConnectServer, this, ID_ConnectServer);
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnDisconnectServer, this, ID_DisconnectServer);
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnDeleteServer, this, ID_DeleteServer);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnProtocolTrace, this, ID_ProtocolTrace);
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnShowCertificate, this, ID_ShowCertificate);
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnJoinChannel, this, ID_JoinChannel);
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnFindBuffer, this, ID_FindBuffer);

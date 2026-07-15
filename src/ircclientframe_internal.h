@@ -53,6 +53,7 @@ enum
     ID_ConnectServer,
     ID_DisconnectServer,
     ID_DeleteServer,
+    ID_ProtocolTrace,
     ID_ShowCertificate,
     ID_JoinChannel,
     ID_FindBuffer,

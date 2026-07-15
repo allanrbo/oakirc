@@ -234,6 +234,7 @@ private:
     std::string ShowAccountRegistration(Server &server);
     void OnShowCertificate(wxCommandEvent &event);
     void OnJoinChannel(wxCommandEvent &event);
+    void OnProtocolTrace(wxCommandEvent &event);
     void ShowProtocolTrace(Server &server);
     void CloseBuffer(Server &server, const std::string &target);
     void MoveBuffer(Server &server, const std::string &target, int direction);

@@ -188,6 +188,13 @@ void IrcClientFrame::OnJoinChannel(wxCommandEvent &event) {
     }
 }
 
+void IrcClientFrame::OnProtocolTrace(wxCommandEvent &event) {
+    auto server = this->SelectedServer();
+    if (server != nullptr) {
+        this->ShowProtocolTrace(*server);
+    }
+}
+
 void IrcClientFrame::AppendProtocolTraceLine(wxTextCtrl &output, const ProtocolTraceEntry &entry) {
     // Use high-contrast direction colors appropriate for the current system theme.
     bool dark_background = output.GetBackgroundColour().GetLuminance() < 0.5;
@@ -400,15 +407,12 @@ void IrcClientFrame::OnTreeMenu(wxTreeEvent &event) {
     menu.Append(ID_DisconnectServer, "Disconnect");
     menu.Append(ID_JoinChannel, "Join Channel...");
     menu.AppendSeparator();
-    auto trace_id = menu.Append(wxID_ANY, "Protocol Trace...")->GetId();
+    menu.Append(ID_ProtocolTrace, "Protocol Trace...");
     menu.AppendSeparator();
     menu.Append(ID_DeleteServer, "Delete Server...");
     menu.Enable(ID_EditServer, server->saved);
     menu.Enable(ID_ConnectServer, server->state == ConnectionState::Disconnected);
     menu.Enable(ID_DisconnectServer, server->state != ConnectionState::Disconnected);
-    menu.Bind(wxEVT_MENU, [this, server](wxCommandEvent &event) {
-        this->ShowProtocolTrace(*server);
-    }, trace_id);
     this->PopupMenu(&menu);
 }
 
