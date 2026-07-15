@@ -124,6 +124,7 @@ private:
     void MaybeMoveBufferWindow(int direction);
     void OnChatMouseWheel(wxMouseEvent &event);
     void OnChatScroll(wxScrollWinEvent &event);
+    void OnChatCharacter(wxKeyEvent &event);
     void OnTextUrl(wxTextUrlEvent &event);
 
     // Request, merge, and paginate IRCv3 history.

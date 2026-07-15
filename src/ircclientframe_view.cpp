@@ -1044,6 +1044,18 @@ void IrcClientFrame::OnChatScroll(wxScrollWinEvent &event) {
     });
 }
 
+void IrcClientFrame::OnChatCharacter(wxKeyEvent &event) {
+    // Forward only ordinary text, preserving transcript navigation and shortcuts.
+    auto character = event.GetUnicodeKey();
+    if (!event.ControlDown() && !event.CmdDown() && !event.AltDown() &&
+            character >= 0x20 && character != WXK_NONE) {
+        this->input_->SetFocus();
+        this->input_->WriteText(wxString(static_cast<wxUniChar>(character)));
+        return;
+    }
+    event.Skip();
+}
+
 void IrcClientFrame::OnTextUrl(wxTextUrlEvent &event) {
     if (event.GetMouseEvent().LeftUp()) {
         wxLaunchDefaultBrowser(this->chat_output_->GetRange(event.GetURLStart(), event.GetURLEnd()));

@@ -139,7 +139,7 @@ joined=1
 count=0
 """)
     config.close()
-    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(9)]
+    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(10)]
     for path in paths:
         path.close()
 
@@ -177,6 +177,12 @@ count=0
         subprocess.run(["xdotool", "click", "--repeat", "20", "--delay", "10", "4"], check=True)
         time.sleep(0.3)
         before_transcript, before = capture(window, paths[1].name)
+
+        subprocess.run(["xdotool", "type", "--clearmodifiers", "forwarded input"], check=True)
+        time.sleep(0.2)
+        forwarded_transcript, forwarded = capture(window, paths[9].name)
+        subprocess.run(["xdotool", "key", "ctrl+a", "BackSpace"], check=True)
+        subprocess.run(["xdotool", "mousemove", "--window", window, "500", "300", "click", "1"], check=True)
 
         connection_holder["connection"].sendall(b"@+typing=active :alice!u@h TAGMSG #autoscroll\r\n")
         time.sleep(0.3)
@@ -231,6 +237,8 @@ count=0
     # Assert
     #
     assert initial and max(initial) > 580
+    assert "forwarded input" in forwarded_transcript.lower(), forwarded_transcript
+    assert before & forwarded
     assert server_before, server_before_transcript
     assert server_after, server_after_transcript
     assert server_before & server_after, server_after_transcript

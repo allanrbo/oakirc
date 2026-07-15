@@ -1,8 +1,6 @@
 TODO
 ====
 
-if i start typing while the cursor focus is on the output buffer, it should move the cursor down to the input field and type there instead
-
 aren't i supposed to be able to press "alt" once and then arrow down to open the first menu dropdown (the "Server" menu in our case)? I thought this was default OS windowing system behaviour?
 
 when i reenter the edit page, the password field gets blanked out. Is this in order to keep the password private? Shouldnt we at least have some sentinal dummy value to show that there is a password set?
@@ -19,6 +17,8 @@ FOR DISCUSSION
 
 DONE
 ====
+Forward printable typing from the transcript into the message input field.
+
 Retain 2000 protocol trace lines by default and make the limit configurable in preferences.
 
 Show the connected nickname and distinct account name in the status bar.
