@@ -294,7 +294,7 @@ void IrcClientFrame::TraceProtocol(Server &server, bool incoming, const std::str
         }
     }
 
-    // Timestamp and retain the newest 500 protocol lines.
+    // Timestamp and retain the configured number of newest protocol lines.
     auto now = wxDateTime::UNow();
     ProtocolTraceEntry entry;
     entry.timestamp = (now.Format("%H:%M:%S.") +
@@ -302,7 +302,7 @@ void IrcClientFrame::TraceProtocol(Server &server, bool incoming, const std::str
     entry.line = escaped.str();
     entry.incoming = incoming;
     server.protocol_trace.push_back(entry);
-    if (server.protocol_trace.size() > 500) {
+    if (server.protocol_trace.size() > this->protocol_trace_limit_) {
         server.protocol_trace.pop_front();
     }
 

@@ -3,6 +3,7 @@
 
 #include <wx/config.h>
 #include <wx/preferences.h>
+#include <wx/spinctrl.h>
 #include <wx/wx.h>
 
 #include <functional>
@@ -21,6 +22,7 @@ private:
     wxCheckBox *notifications_;
     wxCheckBox *notify_channel_messages_;
     wxCheckBox *hide_notification_text_;
+    wxSpinCtrl *protocol_trace_lines_;
 };
 
 class SettingsPage : public wxStockPreferencesPage {

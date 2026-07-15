@@ -227,6 +227,16 @@ void IrcClientFrame::UpdateTypingStatus(const Buffer *buffer) {
 }
 
 void IrcClientFrame::ApplyMessagePreferences() {
+    // Apply trace retention immediately to existing in-memory traces.
+    this->protocol_trace_limit_ = std::max<long>(
+            100, this->config_->ReadLong("/protocol_trace_lines", 2000));
+    for (auto &server : this->servers_) {
+        while (server->protocol_trace.size() > this->protocol_trace_limit_) {
+            server->protocol_trace.pop_front();
+        }
+    }
+
+    // Recalculate message visibility and unread state under the new preferences.
     for (auto &server : this->servers_) {
         for (auto &entry : server->buffers) {
             this->RecalculateUnread(*server, entry.first, entry.second);

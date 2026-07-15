@@ -14,7 +14,15 @@ SettingsPanel::SettingsPanel(
     this->notify_channel_messages_ = new wxCheckBox(this, wxID_ANY, "Notify for all channel messages");
     sizer->Add(this->notify_channel_messages_, 0, wxLEFT | wxRIGHT | wxTOP, 12);
     this->hide_notification_text_ = new wxCheckBox(this, wxID_ANY, "Hide message text in notifications");
-    sizer->Add(this->hide_notification_text_, 0, wxALL, 12);
+    sizer->Add(this->hide_notification_text_, 0, wxLEFT | wxRIGHT | wxTOP, 12);
+
+    // Keep protocol trace retention explicit and bounded.
+    auto *trace = new wxBoxSizer(wxHORIZONTAL);
+    trace->Add(new wxStaticText(this, wxID_ANY, "Protocol trace lines"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8);
+    this->protocol_trace_lines_ = new wxSpinCtrl(this, wxID_ANY);
+    this->protocol_trace_lines_->SetRange(100, 100000);
+    trace->Add(this->protocol_trace_lines_);
+    sizer->Add(trace, 0, wxALL, 12);
     this->SetSizerAndFit(sizer);
 }
 
@@ -24,6 +32,7 @@ bool SettingsPanel::TransferDataToWindow() {
     this->notifications_->SetValue(this->config_->ReadBool("/notifications", true));
     this->notify_channel_messages_->SetValue(this->config_->ReadBool("/notify_channel_messages", false));
     this->hide_notification_text_->SetValue(this->config_->ReadBool("/hide_notification_text", false));
+    this->protocol_trace_lines_->SetValue(this->config_->ReadLong("/protocol_trace_lines", 2000));
 
     // Apply checkbox changes immediately on platforms that expect it.
     this->hide_histserv_events_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &event) {
@@ -50,6 +59,11 @@ bool SettingsPanel::TransferDataToWindow() {
             this->TransferDataFromWindow();
         }
     });
+    this->protocol_trace_lines_->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent &event) {
+        if (wxPreferencesEditor::ShouldApplyChangesImmediately()) {
+            this->TransferDataFromWindow();
+        }
+    });
     this->notify_channel_messages_->Enable(this->notifications_->GetValue());
     this->hide_notification_text_->Enable(this->notifications_->GetValue());
     return true;
@@ -61,6 +75,7 @@ bool SettingsPanel::TransferDataFromWindow() {
     this->config_->Write("/notifications", this->notifications_->GetValue());
     this->config_->Write("/notify_channel_messages", this->notify_channel_messages_->GetValue());
     this->config_->Write("/hide_notification_text", this->hide_notification_text_->GetValue());
+    this->config_->Write("/protocol_trace_lines", this->protocol_trace_lines_->GetValue());
     this->config_->Flush();
     this->settings_changed_();
     return true;

@@ -30,6 +30,8 @@ IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bo
     wxSocketBase::Initialize();
 
     // Restore saved rules, servers, and the initial transcript.
+    this->protocol_trace_limit_ = std::max<long>(
+            100, this->config_->ReadLong("/protocol_trace_lines", 2000));
     this->LoadIgnoreRules();
     this->LoadServers();
     this->ShowWelcome();

@@ -1,8 +1,6 @@
 TODO
 ====
 
-Let's make the protocol trace scrollback much longer. Let's save 2000 lines by default and make it configurable in the preferences page.
-
 if i start typing while the cursor focus is on the output buffer, it should move the cursor down to the input field and type there instead
 
 aren't i supposed to be able to press "alt" once and then arrow down to open the first menu dropdown (the "Server" menu in our case)? I thought this was default OS windowing system behaviour?
@@ -21,6 +19,8 @@ FOR DISCUSSION
 
 DONE
 ====
+Retain 2000 protocol trace lines by default and make the limit configurable in preferences.
+
 Show the connected nickname and distinct account name in the status bar.
 
 Move typing activity into a bounded second status-bar field with multi-user summaries.
