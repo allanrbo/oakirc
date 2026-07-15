@@ -914,7 +914,7 @@ void IrcClientFrame::HandleModernMessage(Server &server, const IrcMessage &messa
             auto selected = this->SelectedItem();
             if (selected != nullptr && selected->server == &server &&
                     IrcEquals(selected->target, target, server.case_mapping)) {
-                this->UpdateTypingIndicator(buffer);
+                this->UpdateTypingStatus(buffer);
             }
         }
         auto reaction = message.tags.find("+draft/react");
@@ -1047,7 +1047,7 @@ void IrcClientFrame::HandleChatMessage(Server &server, const IrcMessage &message
             auto selected = this->SelectedItem();
             if (selected != nullptr && selected->server == &server &&
                     IrcEquals(selected->target, target, server.case_mapping)) {
-                this->UpdateTypingIndicator(buffer);
+                this->UpdateTypingStatus(buffer);
             }
         }
         if (text.size() >= 9 && text.compare(0, 8, "\x01" "ACTION ") == 0 && text.back() == '\x01') {

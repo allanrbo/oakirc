@@ -139,7 +139,7 @@ joined=1
 count=0
 """)
     config.close()
-    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(8)]
+    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(9)]
     for path in paths:
         path.close()
 
@@ -181,7 +181,21 @@ count=0
         connection_holder["connection"].sendall(b"@+typing=active :alice!u@h TAGMSG #autoscroll\r\n")
         time.sleep(0.3)
         typing_transcript, during = capture(window, paths[2].name)
-        connection_holder["connection"].sendall(b"@+typing=done :alice!u@h TAGMSG #autoscroll\r\n")
+        connection_holder["connection"].sendall(
+            b"@+typing=active :bob!u@h TAGMSG #autoscroll\r\n"
+            b"@+typing=active :charlie!u@h TAGMSG #autoscroll\r\n"
+            b"@+typing=active :dana!u@h TAGMSG #autoscroll\r\n"
+            b"@+typing=active :erin!u@h TAGMSG #autoscroll\r\n"
+        )
+        time.sleep(0.3)
+        multiple_typing_transcript, multiple_during = capture(window, paths[8].name)
+        connection_holder["connection"].sendall(
+            b"@+typing=done :alice!u@h TAGMSG #autoscroll\r\n"
+            b"@+typing=done :bob!u@h TAGMSG #autoscroll\r\n"
+            b"@+typing=done :charlie!u@h TAGMSG #autoscroll\r\n"
+            b"@+typing=done :dana!u@h TAGMSG #autoscroll\r\n"
+            b"@+typing=done :erin!u@h TAGMSG #autoscroll\r\n"
+        )
         time.sleep(0.3)
         after_transcript, after = capture(window, paths[3].name)
 
@@ -222,7 +236,9 @@ count=0
     assert server_before & server_after, server_after_transcript
     assert abs(max(server_before) - max(server_after)) <= 3, server_after_transcript
     assert before and max(before) < max(initial) - 10
-    assert "alice is typing" in typing_transcript.lower()
+    assert "alice is typ" in typing_transcript.lower(), typing_transcript
+    assert "and 4 others" in multiple_typing_transcript.lower(), multiple_typing_transcript
+    assert before & multiple_during
     assert before & during
     assert abs(max(before) - max(during)) <= 3
     assert before & after

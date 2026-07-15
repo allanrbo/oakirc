@@ -1,8 +1,6 @@
 TODO
 ====
 
-The "<user> is typing...", let's put it down in the status bar where it says "Connected | Ping 1ms | ..." etc. And so I guess we will need some mechanism for when multiple ppl in a chan are typing, and a mechanism to deal with when there are too many so it just says something like "and 8 others" so we don't overflow.
-
 Let's also put the nickname and account name (or just one of them if they are the same) down in the status bar.
 
 Let's make the protocol trace scrollback much longer. Let's save 2000 lines by default and make it configurable in the preferences page.
@@ -25,6 +23,8 @@ FOR DISCUSSION
 
 DONE
 ====
+Move typing activity into a bounded second status-bar field with multi-user summaries.
+
 Update the status bar's last-server-message age every ten seconds while retaining the one-second health loop.
 
 Connect a selected disconnected server with Enter, disconnect with Ctrl+D, and document both shortcuts.

@@ -161,7 +161,7 @@ void IrcClientFrame::DisplaySelection() {
     // Resolve the selection and clear people from the previous buffer.
     auto item = this->SelectedItem();
     this->UpdatePeople(nullptr);
-    this->UpdateTypingIndicator(nullptr);
+    this->UpdateTypingStatus(nullptr);
     if (item == nullptr) {
         this->ShowWelcome();
         return;
@@ -176,7 +176,7 @@ void IrcClientFrame::DisplaySelection() {
     // Buffer selections display the transcript and enriched people list.
     auto &buffer = item->server->buffers[item->target];
     this->RenderBuffer(*item->server, item->target, buffer);
-    this->UpdateTypingIndicator(&buffer);
+    this->UpdateTypingStatus(&buffer);
     this->UpdatePeople(&buffer);
 }
 
@@ -201,20 +201,29 @@ void IrcClientFrame::UpdatePeople(const Buffer *buffer) {
     }
 }
 
-void IrcClientFrame::UpdateTypingIndicator(const Buffer *buffer) {
-    // Keep transient typing state outside the scrollable transcript.
-    std::string nicks;
+void IrcClientFrame::UpdateTypingStatus(const Buffer *buffer) {
+    // Summarize a bounded number of active typists in the second status field.
+    std::vector<std::string> nicks;
     if (buffer != nullptr) {
         for (auto &entry : buffer->typing) {
-            nicks += (nicks.empty() ? "" : ", ") + entry.first;
+            nicks.push_back(entry.first);
         }
     }
     if (nicks.empty()) {
-        this->typing_indicator_->SetLabel(" ");
-    } else {
-        this->typing_indicator_->SetLabel(wxString::FromUTF8(
-                nicks + (buffer->typing.size() == 1 ? " is" : " are") + " typing..."));
+        this->SetStatusText("", 1);
+        return;
     }
+
+    std::string summary;
+    auto visible = std::min<size_t>(nicks.size(), 1);
+    for (size_t i = 0; i < visible; ++i) {
+        summary += (summary.empty() ? "" : ", ") + nicks[i];
+    }
+    if (nicks.size() > visible) {
+        summary += " and " + std::to_string(nicks.size() - visible) + " others";
+    }
+    summary += nicks.size() == 1 ? " is typing..." : " are typing...";
+    this->SetStatusText(wxString::FromUTF8(summary), 1);
 }
 
 void IrcClientFrame::ApplyMessagePreferences() {

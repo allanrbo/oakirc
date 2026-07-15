@@ -760,7 +760,7 @@ void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
             auto selected = this->SelectedItem();
             auto buffer = selected == nullptr || selected->target.empty() ? nullptr :
                     this->FindBuffer(*server, selected->target);
-            this->UpdateTypingIndicator(buffer);
+            this->UpdateTypingStatus(buffer);
         }
 
         // Send a periodic ping only when no reply is already pending.

@@ -16,7 +16,9 @@ IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bo
     this->SetMinSize(wxSize(720, 480));
     this->SetSize(wxSize(1000, 650));
     this->Centre();
-    this->CreateStatusBar();
+    this->CreateStatusBar(2);
+    int status_widths[] = {-2, -1};
+    this->SetStatusWidths(2, status_widths);
 
     // Start the transport response and connection health event loops.
     this->Bind(wxEVT_THREAD, &IrcClientFrame::OnTransportEvent, this, ID_TransportEvent);
@@ -183,9 +185,6 @@ void IrcClientFrame::CreateContent() {
         });
     });
     chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 4);
-    this->typing_indicator_ = new wxStaticText(chat_panel, wxID_ANY, " ");
-    this->typing_indicator_->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
-    chat_sizer->Add(this->typing_indicator_, 0, wxEXPAND);
     this->input_ = new wxTextCtrl(
             chat_panel,
             wxID_ANY,
@@ -202,7 +201,6 @@ void IrcClientFrame::CreateContent() {
     // Use a fixed-width font for conversation text and message composition.
     wxFont chat_font(wxFontInfo(this->GetFont().GetPointSize()).Family(wxFONTFAMILY_TELETYPE));
     this->chat_output_->SetFont(chat_font);
-    this->typing_indicator_->SetFont(chat_font);
     this->input_->SetFont(chat_font);
 
     // Show the people in the active channel on the right.
