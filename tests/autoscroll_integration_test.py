@@ -80,6 +80,11 @@ def capture(window, path):
     return transcript, messages
 
 
+def first_message(transcript):
+    matches = re.findall(r"[Aa](\d{2,3})", transcript)
+    return int(matches[0]) if matches else None
+
+
 def main():
     if os.environ.get("IRCCLIENT_TEST_XVFB") != "1":
         os.environ["IRCCLIENT_TEST_XVFB"] = "1"
@@ -126,7 +131,7 @@ joined=1
 count=0
 """)
     config.close()
-    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(4)]
+    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(6)]
     for path in paths:
         path.close()
 
@@ -134,6 +139,7 @@ count=0
     # Act
     #
     client = subprocess.Popen([sys.argv[1], "--config", config.name])
+    focus_window = None
     try:
         title = "IRC Client - " + os.path.basename(config.name).removesuffix(".conf")
         window = wait_for_window(title)
@@ -157,7 +163,27 @@ count=0
         connection_holder["connection"].sendall(b"@+typing=done :alice!u@h TAGMSG #autoscroll\r\n")
         time.sleep(0.3)
         after_transcript, after = capture(window, paths[3].name)
+
+        for width, height in ((950, 675), (900, 650), (850, 600)):
+            subprocess.run(
+                ["xdotool", "windowsize", window, str(width), str(height)],
+                check=True,
+            )
+            time.sleep(0.1)
+        time.sleep(0.8)
+        resize_transcript, resized = capture(window, paths[4].name)
+
+        focus_window = subprocess.Popen(["xmessage", "-title", "Focus Test", "-buttons", "OK", "Focus Test"])
+        other_window = wait_for_window("Focus Test")
+        subprocess.run(["xdotool", "windowfocus", other_window], check=True)
+        time.sleep(0.2)
+        subprocess.run(["xdotool", "windowfocus", window], check=True)
+        time.sleep(0.5)
+        activated_transcript, activated = capture(window, paths[5].name)
     finally:
+        if focus_window is not None:
+            focus_window.terminate()
+            focus_window.wait(timeout=5)
         client.terminate()
         client.wait(timeout=5)
         listener.close()
@@ -176,6 +202,17 @@ count=0
     assert abs(max(before) - max(during)) <= 3
     assert before & after
     assert abs(max(before) - max(after)) <= 3
+    assert resized, resize_transcript
+    assert before & resized, resize_transcript
+    before_first = first_message(before_transcript)
+    resized_first = first_message(resize_transcript)
+    assert before_first is not None, before_transcript
+    assert resized_first is not None, resize_transcript
+    assert abs(before_first - resized_first) <= 2, resize_transcript
+    assert activated, activated_transcript
+    activated_first = first_message(activated_transcript)
+    assert activated_first is not None, activated_transcript
+    assert abs(resized_first - activated_first) <= 2, activated_transcript
 
 
 if __name__ == "__main__":

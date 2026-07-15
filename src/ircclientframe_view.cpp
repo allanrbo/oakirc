@@ -470,8 +470,7 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
                 return;
             }
             if (anchor_position < 0 && !follow_bottom && saved_scroll >= 0) {
-                auto current_scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
-                this->chat_output_->ScrollLines(saved_scroll - current_scroll);
+                this->chat_output_->SetScrollPos(wxVERTICAL, saved_scroll);
             }
             current->view_scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
         });
@@ -812,6 +811,7 @@ void IrcClientFrame::MarkBufferRead(Server &server, const std::string &target, B
     }
     buffer.unread_count = 0;
     buffer.unread_kind = UnreadKind::None;
+    buffer.first_unread.reset();
     this->UpdateBufferLabel(server, target, buffer);
     this->CloseNotification(server, target);
 }
@@ -906,7 +906,6 @@ void IrcClientFrame::OnActivate(wxActivateEvent &event) {
             auto buffer = this->FindBuffer(*selected->server, selected->target);
             if (buffer != nullptr) {
                 this->MarkBufferRead(*selected->server, selected->target, *buffer);
-                this->DisplaySelection();
                 if (selected->server->saved) {
                     this->SaveServers();
                 }
@@ -926,6 +925,9 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
     if (buffer == nullptr || !buffer->view_initialized) {
         return;
     }
+
+    // A newer scroll position supersedes any deferred restoration from rendering.
+    ++buffer->view_generation;
     auto scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
     buffer->view_scroll = scroll;
     bool at_bottom = scroll + this->chat_output_->GetScrollThumb(wxVERTICAL) >=
@@ -933,7 +935,7 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
     buffer->view_follow_bottom = buffer->view_end == buffer->messages.size() && at_bottom;
 
     // Replace the older half of the widget while retaining its first visible message.
-    if (direction <= 0 && scroll == 0 && buffer->view_start > 0) {
+    if (direction < 0 && scroll == 0 && buffer->view_start > 0) {
         auto anchor = buffer->view_start;
         while (anchor < buffer->view_end && this->ShouldHideMessage(*selected->server, buffer->messages[anchor])) {
             ++anchor;
@@ -950,7 +952,7 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
     }
 
     // Fetch another asynchronous page only after exhausting older in-memory messages.
-    if (direction <= 0 && scroll == 0) {
+    if (direction < 0 && scroll == 0) {
         if (selected->server->state == ConnectionState::Connected) {
             this->RequestOlderHistory(*selected->server, selected->target);
         }
@@ -958,7 +960,7 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
     }
 
     // Replace the newer half when the scrollbar reaches the bottom edge.
-    if (direction >= 0 && at_bottom && buffer->view_end < buffer->messages.size()) {
+    if (direction > 0 && at_bottom && buffer->view_end < buffer->messages.size()) {
         auto anchor = buffer->view_end;
         while (anchor > buffer->view_start &&
                 this->ShouldHideMessage(*selected->server, buffer->messages[anchor - 1])) {
@@ -972,6 +974,7 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
         buffer->view_anchor_at_bottom = true;
         buffer->view_follow_bottom = false;
         this->DisplaySelection();
+        return;
     }
 }
 

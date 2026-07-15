@@ -174,6 +174,13 @@ void IrcClientFrame::CreateContent() {
     this->chat_output_->Bind(wxEVT_SCROLLWIN_PAGEDOWN, &IrcClientFrame::OnChatScroll, this);
     this->chat_output_->Bind(wxEVT_SCROLLWIN_THUMBRELEASE, &IrcClientFrame::OnChatScroll, this);
     this->chat_output_->Bind(wxEVT_TEXT_URL, &IrcClientFrame::OnTextUrl, this);
+    this->chat_output_->Bind(wxEVT_SIZE, [this](wxSizeEvent &event) {
+        auto scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
+        event.Skip();
+        this->CallAfter([this, scroll]() {
+            this->chat_output_->SetScrollPos(wxVERTICAL, scroll);
+        });
+    });
     chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 4);
     this->typing_indicator_ = new wxStaticText(chat_panel, wxID_ANY, " ");
     this->typing_indicator_->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
