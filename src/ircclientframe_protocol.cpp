@@ -1007,10 +1007,17 @@ void IrcClientFrame::HandleChatMessage(Server &server, const IrcMessage &message
         return;
     }
 
-    // Route notices to the server transcript when addressed to the client.
+    // Route private notices into an already-open conversation with their sender.
     if (message.command == "NOTICE" && message.params.size() >= 2) {
         auto target = message.params[0];
-        if (IrcEquals(target, server.config.nickname, server.case_mapping) || target == "*") {
+        if (IrcEquals(target, server.config.nickname, server.case_mapping)) {
+            target = "";
+            auto sender = message.Nick();
+            auto buffer = this->FindBuffer(server, sender);
+            if (buffer != nullptr && buffer->kind == BufferKind::Query) {
+                target = sender;
+            }
+        } else if (target == "*") {
             target = "";
         }
         this->Append(

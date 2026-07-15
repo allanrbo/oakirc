@@ -60,6 +60,10 @@ def run_server(listener, wire, empty_history_sent, history_sent):
                     history_sent.set()
                 elif "PRIVMSG bob :message to offline bob" in line:
                     connection.sendall(b":test 401 integration bob :No such nick\r\n")
+                elif "PRIVMSG NickServ :REGISTER testpass" in line:
+                    connection.sendall(
+                        b":NickServ!service@test NOTICE integration :Account registered\r\n"
+                    )
 
 
 def wait_for_window(title):
@@ -125,6 +129,8 @@ count=1
     screenshot.close()
     empty_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     empty_screenshot.close()
+    notice_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    notice_screenshot.close()
 
     #
     # Act
@@ -161,6 +167,21 @@ count=1
             text=True,
             check=True,
         ).stdout
+
+        subprocess.run(["xdotool", "mousemove", "--window", window, "500", "575", "click", "1"], check=True)
+        subprocess.run(
+            ["xdotool", "type", "--clearmodifiers", "/msg NickServ REGISTER testpass"],
+            check=True,
+        )
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+        time.sleep(0.3)
+        subprocess.run(["import", "-window", window, notice_screenshot.name], check=True)
+        notice_transcript = subprocess.run(
+            ["tesseract", notice_screenshot.name, "stdout"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
     finally:
         client.terminate()
         client.wait(timeout=5)
@@ -169,6 +190,7 @@ count=1
         os.unlink(config.name)
         os.unlink(screenshot.name)
         os.unlink(empty_screenshot.name)
+        os.unlink(notice_screenshot.name)
 
     #
     # Assert
@@ -183,6 +205,7 @@ count=1
     assert "message to offline bob" in transcript
     assert "account authentication may" in empty_transcript.lower(), empty_transcript
     assert "be required" in empty_transcript.lower(), empty_transcript
+    assert "account registered" in notice_transcript.lower(), notice_transcript
 
 
 if __name__ == "__main__":

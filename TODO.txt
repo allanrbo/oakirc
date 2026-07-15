@@ -1,12 +1,6 @@
 TODO
 ====
 
-route NickServ's response into the existing NickServ DM buffer.
-A clean general rule would be:
-  - A private NOTICE from a nickname goes into an existing DM buffer for that nickname.
-  - If no such buffer exists, leave it in the server console to avoid unexpectedly opening buffers.
-  - Notices originating from the server remain in the server console.
-
 Add a connected-server account registration dialog, linked from the server editor. Use IRCv3 `draft/account-registration`, save the account and key-store password only after success, offer an explicit default-checked Ergo always-on option, and redact registration passwords from the protocol trace.
 
 
@@ -40,6 +34,8 @@ FOR DISCUSSION
 
 DONE
 ====
+Route private notices from a nickname into its existing DM buffer, leaving unsolicited and server notices in the server console.
+
 it seems to always default the the "#scrollback" channel. Why? Should it maybe default to the server top level msgs instead? Or else at least the most recently viewed channel stored in the conf or something
 
 bug: auto scrolling is really broken. It's all over the place, jumping up and down. It defaults to scorll back as far as possible rather than new as possible it seems. I guess the "is typing" indicators are whats causing it to jump so much? But still, it should never be jumping this much. Please carefully get this under control.
