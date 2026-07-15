@@ -1,0 +1,172 @@
+import os
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+
+def run_server(listener, certificate, key, wire, registration_sent, always_on_sent):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, key)
+    raw_connection, address = listener.accept()
+    pending = b""
+    registered = False
+
+    with context.wrap_socket(raw_connection, server_side=True) as connection:
+        while True:
+            data = connection.recv(4096)
+            if not data:
+                return
+            pending += data
+            while b"\r\n" in pending:
+                raw, pending = pending.split(b"\r\n", 1)
+                line = raw.decode()
+                wire.append(line)
+
+                if "CAP LS" in line:
+                    connection.sendall(
+                        b":test CAP * LS :draft/account-registration standard-replies\r\n"
+                    )
+                elif "CAP REQ" in line:
+                    capabilities = line.split(" :", 1)[1]
+                    connection.sendall(f":test CAP * ACK :{capabilities}\r\n".encode())
+                elif "CAP END" in line and not registered:
+                    registered = True
+                    connection.sendall(b":test 001 integration :Welcome\r\n")
+                elif line.startswith("REGISTER * * "):
+                    registration_sent.set()
+                    connection.sendall(
+                        b":test REGISTER SUCCESS integration :Account registered\r\n"
+                    )
+                elif "PRIVMSG NickServ :SET always-on true" in line:
+                    always_on_sent.set()
+
+
+def wait_for_window(title):
+    for attempt in range(100):
+        result = subprocess.run(
+            ["xdotool", "search", "--onlyvisible", "--name", title],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.splitlines()[-1]
+        time.sleep(0.1)
+    raise RuntimeError(f"window did not appear: {title}")
+
+
+def main():
+    if os.environ.get("IRCCLIENT_TEST_XVFB") != "1":
+        os.environ["IRCCLIENT_TEST_XVFB"] = "1"
+        os.execvp(
+            "xvfb-run",
+            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
+            sys.argv,
+        )
+
+    #
+    # Arrange
+    #
+    temporary_directory = tempfile.TemporaryDirectory()
+    certificate = os.path.join(temporary_directory.name, "certificate.pem")
+    key = os.path.join(temporary_directory.name, "key.pem")
+    subprocess.run(
+        [
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-subj", "/CN=localhost", "-keyout", key, "-out", certificate,
+            "-days", "1",
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    wire = []
+    registration_sent = threading.Event()
+    always_on_sent = threading.Event()
+    server = threading.Thread(
+        target=run_server,
+        args=(listener, certificate, key, wire, registration_sent, always_on_sent),
+    )
+    server.start()
+
+    config = tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False)
+    config.write(f"""[servers]
+count=1
+[servers/0]
+name=Registration Test
+host=127.0.0.1
+port={listener.getsockname()[1]}
+nickname=integration
+account=
+tls=1
+verify_tls=0
+desired_connected=1
+[servers/0/channels]
+count=0
+[servers/0/channel_reads]
+[servers/0/queries]
+count=0
+""")
+    config.close()
+
+    #
+    # Act
+    #
+    environment = os.environ.copy()
+    environment["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/tmp/ircclient-no-secret-service"
+    client = subprocess.Popen([sys.argv[1], "--config", config.name], env=environment)
+    try:
+        window = wait_for_window(
+            "IRC Client - " + os.path.basename(config.name).removesuffix(".conf")
+        )
+        time.sleep(0.5)
+        subprocess.run(["xdotool", "windowfocus", window], check=True)
+        subprocess.run(["xdotool", "key", "alt+s", "e"], check=True)
+
+        edit_dialog = wait_for_window("Edit IRC Server")
+        subprocess.run(["xdotool", "windowfocus", edit_dialog], check=True)
+        subprocess.run(
+            ["xdotool", "mousemove", "--window", edit_dialog, "335", "263", "click", "1"],
+            check=True,
+        )
+
+        registration_dialog = wait_for_window("Register IRC Account")
+        subprocess.run(["xdotool", "windowfocus", registration_dialog], check=True)
+        subprocess.run(["xdotool", "type", "--clearmodifiers", "testpass"], check=True)
+        subprocess.run(["xdotool", "key", "Tab"], check=True)
+        subprocess.run(["xdotool", "type", "--clearmodifiers", "testpass"], check=True)
+        subprocess.run(["xdotool", "key", "alt+r"], check=True)
+
+        assert registration_sent.wait(5)
+        assert always_on_sent.wait(5)
+        subprocess.run(["xdotool", "key", "Escape"], check=True)
+        time.sleep(0.2)
+    finally:
+        client.terminate()
+        client.wait(timeout=5)
+        listener.close()
+        server.join(timeout=5)
+        temporary_directory.cleanup()
+
+    with open(config.name) as saved_config:
+        config_contents = saved_config.read()
+    os.unlink(config.name)
+
+    #
+    # Assert
+    #
+    assert any(line == "REGISTER * * testpass" for line in wire)
+    assert any("PRIVMSG NickServ :SET always-on true" in line for line in wire)
+    assert "account=integration" in config_contents
+
+
+if __name__ == "__main__":
+    main()

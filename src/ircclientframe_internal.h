@@ -32,6 +32,7 @@
 #endif
 
 #include "ircclientframe.h"
+#include "accountregistrationdialog.h"
 #include "ircmessage.h"
 #include "joinchanneldialog.h"
 #include "licenses.h"

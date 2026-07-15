@@ -786,6 +786,14 @@ void IrcClientFrame::HandleChannelStateMessage(Server &server, const IrcMessage 
 }
 
 void IrcClientFrame::HandleStandardReplyMessage(Server &server, const IrcMessage &message) {
+    // Return registration failures to the modal that initiated the request.
+    if (message.command == "FAIL" && message.params.size() >= 3 &&
+            Lowercase(message.params[0]) == "register" &&
+            this->registration_server_ == &server && this->registration_dialog_ != nullptr) {
+        server.registration_password = wxSecretValue();
+        this->registration_dialog_->RegistrationFailed(wxString::FromUTF8(message.params.back()));
+    }
+
     // Resolve failed joins or history requests to their affected buffer.
     if ((message.command == "FAIL" || message.command == "WARN" || message.command == "NOTE") &&
             message.params.size() >= 3) {
@@ -1050,6 +1058,28 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
         return;
     }
     if (this->HandleBatchMessage(server, message)) {
+        return;
+    }
+
+    // Complete a pending IRCv3 account-registration transaction.
+    if (message.command == "REGISTER" && message.params.size() >= 3 &&
+            this->registration_server_ == &server && this->registration_dialog_ != nullptr) {
+        if (Lowercase(message.params[0]) == "success" &&
+                server.registration_password.GetSize() != 0) {
+            server.config.account = message.params[1];
+            server.password = server.registration_password;
+            this->SaveAuthenticationPassword(server);
+            this->SaveServers();
+            if (server.registration_always_on) {
+                this->Send(server, "PRIVMSG NickServ :SET always-on true");
+            }
+            this->Append(server, "", wxString::FromUTF8(message.params.back()));
+            this->registration_dialog_->RegistrationSucceeded();
+        } else if (Lowercase(message.params[0]) == "verification_required") {
+            server.registration_password = wxSecretValue();
+            this->registration_dialog_->RegistrationFailed(
+                    "This server requires account verification, which is not supported yet.");
+        }
         return;
     }
 

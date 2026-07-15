@@ -4,6 +4,7 @@
 #include <wx/wx.h>
 #include <wx/secretstore.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -30,14 +31,21 @@ struct ServerConfig {
 class ServerDialog : public wxDialog {
 public:
     explicit ServerDialog(wxWindow *parent);
-    ServerDialog(wxWindow *parent, const ServerConfig &server);
+    ServerDialog(
+            wxWindow *parent,
+            const ServerConfig &server,
+            std::function<std::string()> register_account = {});
 
     ServerConfig GetServer() const;
     wxSecretValue GetPassword() const;
     bool TransferDataFromWindow() override;
 
 private:
-    ServerDialog(wxWindow *parent, const ServerConfig &server, bool editing);
+    ServerDialog(
+            wxWindow *parent,
+            const ServerConfig &server,
+            bool editing,
+            std::function<std::string()> register_account);
 
     bool editing_;
     wxTextCtrl *name_;

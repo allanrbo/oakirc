@@ -4,11 +4,19 @@
 
 #include <algorithm>
 
-ServerDialog::ServerDialog(wxWindow *parent) : ServerDialog(parent, ServerConfig(), false) {}
+ServerDialog::ServerDialog(wxWindow *parent) : ServerDialog(parent, ServerConfig(), false, {}) {}
 
-ServerDialog::ServerDialog(wxWindow *parent, const ServerConfig &server) : ServerDialog(parent, server, true) {}
+ServerDialog::ServerDialog(
+            wxWindow *parent,
+            const ServerConfig &server,
+            std::function<std::string()> register_account) :
+        ServerDialog(parent, server, true, std::move(register_account)) {}
 
-ServerDialog::ServerDialog(wxWindow *parent, const ServerConfig &server, bool editing) : wxDialog(
+ServerDialog::ServerDialog(
+            wxWindow *parent,
+            const ServerConfig &server,
+            bool editing,
+            std::function<std::string()> register_account) : wxDialog(
         parent,
         wxID_ANY,
         editing ? "Edit IRC Server" : "Add IRC Server",
@@ -39,6 +47,23 @@ ServerDialog::ServerDialog(wxWindow *parent, const ServerConfig &server, bool ed
     fields->Add(new wxStaticText(this, wxID_ANY, "Password"), 0, wxALIGN_CENTER_VERTICAL);
     this->password_ = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PASSWORD);
     fields->Add(this->password_, 1, wxEXPAND);
+    if (editing) {
+        fields->AddSpacer(1);
+        auto *register_button = new wxButton(this, wxID_ANY, "Register New Account...");
+        register_button->Enable(static_cast<bool>(register_account));
+        if (!register_account) {
+            register_button->SetToolTip(
+                    "Connect with TLS and without an account to enable registration.");
+        }
+        fields->Add(register_button, 0, wxALIGN_RIGHT);
+        register_button->Bind(wxEVT_BUTTON, [this, register_account](wxCommandEvent &event) {
+            auto account = register_account();
+            if (!account.empty()) {
+                this->account_->SetValue(wxString::FromUTF8(account));
+                this->password_->SetHint("Password stored");
+            }
+        });
+    }
     sizer->Add(fields, 0, wxEXPAND | wxALL, 12);
 
     // Add certificate verification and client-certificate controls.

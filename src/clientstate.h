@@ -174,6 +174,10 @@ struct Server {
     wxWeakRef<wxFrame> protocol_trace_window;
     wxWeakRef<wxTextCtrl> protocol_trace_output;
 
+    // Retain a password only while an account-registration request is pending.
+    wxSecretValue registration_password;
+    bool registration_always_on = false;
+
     // Retain negotiated capabilities and active IRCv3 batches.
     std::set<std::string> offered_capabilities;
     std::map<std::string, std::string> offered_capability_values;

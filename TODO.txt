@@ -1,9 +1,6 @@
 TODO
 ====
 
-Add a connected-server account registration dialog, linked from the server editor. Use IRCv3 `draft/account-registration`, save the account and key-store password only after success, offer an explicit default-checked Ergo always-on option, and redact registration passwords from the protocol trace.
-
-
 Bug: it looks like when I am standing on the server console page (not a specific channel), and then a user joins or leaves a channel that I am also in, then the server console buffer scrolls up and down.
 
 Pressing "Enter" on a disconnected server in the left tree view should connect it. And maybe let's let ctrl+d disconnect, does that make sense? And document this in the help commands dialog i guess.
@@ -34,6 +31,8 @@ FOR DISCUSSION
 
 DONE
 ====
+Add a connected-server IRCv3 account registration dialog with key-store persistence, optional Ergo always-on, and protocol-trace password redaction.
+
 Route private notices from a nickname into its existing DM buffer, leaving unsolicited and server notices in the server console.
 
 it seems to always default the the "#scrollback" channel. Why? Should it maybe default to the server top level msgs instead? Or else at least the most recently viewed channel stored in the conf or something

@@ -27,7 +27,15 @@ void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
         return;
     }
 
-    ServerDialog dialog(this, server->config);
+    std::function<std::string()> register_account;
+    if (server->state == ConnectionState::Connected && server->config.tls &&
+            server->config.account.empty() &&
+            server->enabled_capabilities.count("draft/account-registration") != 0) {
+        register_account = [this, server]() {
+            return this->ShowAccountRegistration(*server);
+        };
+    }
+    ServerDialog dialog(this, server->config, std::move(register_account));
     if (dialog.ShowModal() != wxID_OK) {
         return;
     }
@@ -67,6 +75,33 @@ void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
     if (reconnect) {
         this->Connect(*server);
     }
+}
+
+std::string IrcClientFrame::ShowAccountRegistration(Server &server) {
+    // Keep one registration transaction associated with its connected server.
+    AccountRegistrationDialog dialog(
+            this,
+            server.config.nickname,
+            [this, &server](const wxSecretValue &password, bool always_on) {
+                server.registration_password = password;
+                server.registration_always_on = always_on;
+                this->registration_server_ = &server;
+
+                std::string command = "REGISTER * * ";
+                auto password_start = command.size();
+                command.append(
+                        static_cast<const char *>(password.GetData()), password.GetSize());
+                this->Send(server, command);
+                wxSecretValue::Wipe(
+                        command.size() - password_start, command.data() + password_start);
+            });
+    this->registration_dialog_ = &dialog;
+    auto result = dialog.ShowModal();
+    this->registration_dialog_ = nullptr;
+    this->registration_server_ = nullptr;
+    server.registration_password = wxSecretValue();
+    server.registration_always_on = false;
+    return result == wxID_OK ? server.config.account : "";
 }
 
 void IrcClientFrame::OnDisconnectServer(wxCommandEvent &event) {

@@ -107,6 +107,8 @@ add_library(ircprotocol
 target_include_directories(ircprotocol PUBLIC src)
 
 add_executable(ircclient
+    src/accountregistrationdialog.cpp
+    src/accountregistrationdialog.h
     src/clientstate.h
     src/ircclientframe.cpp
     src/ircclientframe.h
@@ -169,6 +171,13 @@ if(BUILD_TESTING)
                         $<TARGET_FILE:ircclient>
             )
             set_tests_properties(direct_message_integration_test PROPERTIES TIMEOUT 20)
+            add_test(
+                NAME account_registration_integration_test
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/account_registration_integration_test.py
+                        $<TARGET_FILE:ircclient>
+            )
+            set_tests_properties(account_registration_integration_test PROPERTIES TIMEOUT 20)
             add_test(
                 NAME channel_list_integration_test
                 COMMAND ${Python3_EXECUTABLE}

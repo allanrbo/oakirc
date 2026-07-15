@@ -14,6 +14,7 @@
 
 class BufferTreeData;
 class JoinChannelDialog;
+class AccountRegistrationDialog;
 
 class IrcClientFrame : public wxFrame {
 public:
@@ -49,6 +50,8 @@ private:
     std::vector<IgnoreRule> ignore_rules_;
     JoinChannelDialog *join_dialog_ = nullptr;
     Server *join_dialog_server_ = nullptr;
+    AccountRegistrationDialog *registration_dialog_ = nullptr;
+    Server *registration_server_ = nullptr;
 
     // Construct the frame and persist application settings.
     void CreateMenus();
@@ -222,6 +225,7 @@ private:
     void OnEditServer(wxCommandEvent &event);
     void OnDisconnectServer(wxCommandEvent &event);
     void OnDeleteServer(wxCommandEvent &event);
+    std::string ShowAccountRegistration(Server &server);
     void OnShowCertificate(wxCommandEvent &event);
     void OnJoinChannel(wxCommandEvent &event);
     void ShowProtocolTrace(Server &server);
