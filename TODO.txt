@@ -1,6 +1,43 @@
 TODO
 ====
 
+route NickServ's response into the existing NickServ DM buffer.
+A clean general rule would be:
+  - A private NOTICE from a nickname goes into an existing DM buffer for that nickname.
+  - If no such buffer exists, leave it in the server console to avoid unexpectedly opening buffers.
+  - Notices originating from the server remain in the server console.
+
+Add a connected-server account registration dialog, linked from the server editor. Use IRCv3 `draft/account-registration`, save the account and key-store password only after success, offer an explicit default-checked Ergo always-on option, and redact registration passwords from the protocol trace.
+
+
+Bug: it looks like when I am standing on the server console page (not a specific channel), and then a user joins or leaves a channel that I am also in, then the server console buffer scrolls up and down.
+
+Pressing "Enter" on a disconnected server in the left tree view should connect it. And maybe let's let ctrl+d disconnect, does that make sense? And document this in the help commands dialog i guess.
+
+The "Last server message", maybe let's just update it every 10 seconds instead of every second.
+
+The "<user> is typing...", let's put it down in the status bar where it says "Connected | Ping 1ms | ..." etc. And so I guess we will need some mechanism for when multiple ppl in a chan are typing, and a mechanism to deal with when there are too many so it just says something like "and 8 others" so we don't overflow.
+
+Let's also put the nickname and account name (or just one of them if they are the same) down in the status bar.
+
+Let's make the protocol trace scrollback much longer. Let's save 2000 lines by default and make it configurable in the preferences page.
+
+if i start typing while the cursor focus is on the output buffer, it should move the cursor down to the input field and type there instead
+
+aren't i supposed to be able to press "alt" once and then arrow down to open the first menu dropdown (the "Server" menu in our case)? I thought this was default OS windowing system behaviour?
+
+when i reenter the edit page, the password field gets blanked out. Is this in order to keep the password private? Shouldnt we at least have some sentinal dummy value to show that there is a password set?
+
+I think maybe all the things you can do on a server by right clicking on it, maybe best to also have those as menu items in the Server top menu. Do you agree that makes sense?
+
+
+
+
+FOR DISCUSSION
+==============
+
+
+
 DONE
 ====
 it seems to always default the the "#scrollback" channel. Why? Should it maybe default to the server top level msgs instead? Or else at least the most recently viewed channel stored in the conf or something
