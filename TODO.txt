@@ -1,12 +1,11 @@
 TODO
 ====
 
-aren't i supposed to be able to press "alt" once and then arrow down to open the first menu dropdown (the "Server" menu in our case)? I thought this was default OS windowing system behaviour?
-
 when i reenter the edit page, the password field gets blanked out. Is this in order to keep the password private? Shouldnt we at least have some sentinal dummy value to show that there is a password set?
 
 I think maybe all the things you can do on a server by right clicking on it, maybe best to also have those as menu items in the Server top menu. Do you agree that makes sense?
 
+after implementing the thing that only refreshes the "last server message x seconds ago" every 10 seconds, it seems that the ping doesnt get populated immediately on the ping response. That looks a little weird. Also, let's make it every 5 seconds instead of 10.
 
 
 
@@ -17,6 +16,8 @@ FOR DISCUSSION
 
 DONE
 ====
+Leave Alt menu navigation to native wxWidgets and OS behavior; do not add bespoke menu emulation.
+
 Forward printable typing from the transcript into the message input field.
 
 Retain 2000 protocol trace lines by default and make the limit configurable in preferences.
