@@ -138,7 +138,7 @@ void IrcClientFrame::UpdateServerLabel(Server &server) {
     } else if (server.state == ConnectionState::Connected) {
         label = wxString::FromUTF8(server.config.name);
         if (server.config.tls && !server.config.verify_tls && server.config.tls_fingerprint.empty()) {
-            label += " (insecure TLS)";
+            label += " (unverified TLS)";
         }
     }
     this->tree_->SetItemText(server.tree_item, label);
