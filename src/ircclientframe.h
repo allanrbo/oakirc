@@ -15,6 +15,7 @@
 class BufferTreeData;
 class JoinChannelDialog;
 class AccountRegistrationDialog;
+class wxSplitterWindow;
 
 class IrcClientFrame : public wxFrame {
 public:
@@ -30,6 +31,8 @@ private:
     wxTextCtrl *chat_output_;
     wxTextCtrl *input_;
     wxListBox *people_;
+    wxSplitterWindow *channel_splitter_;
+    wxSplitterWindow *people_splitter_;
     wxTreeItemId tree_root_;
 
     // Retain connection health, server state, and input state.

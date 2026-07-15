@@ -14,8 +14,18 @@ IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bo
     this->CreateContent();
     this->ApplyIcon();
     this->SetMinSize(wxSize(720, 480));
-    this->SetSize(wxSize(1000, 650));
-    this->Centre();
+
+    // Restore the main frame dimensions and position when they were saved.
+    this->SetSize(wxSize(
+            std::max<long>(720, this->config_->ReadLong("/window/width", 1000)),
+            std::max<long>(480, this->config_->ReadLong("/window/height", 650))));
+    if (this->config_->HasEntry("/window/x") && this->config_->HasEntry("/window/y")) {
+        this->SetPosition(wxPoint(
+                this->config_->ReadLong("/window/x", 0),
+                this->config_->ReadLong("/window/y", 0)));
+    } else {
+        this->Centre();
+    }
     this->CreateStatusBar(2);
     int status_widths[] = {-2, -1};
     this->SetStatusWidths(2, status_widths);
@@ -53,6 +63,21 @@ IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bo
 IrcClientFrame::~IrcClientFrame() {
     // Stop callbacks before saving or releasing server resources.
     this->health_timer_.Stop();
+
+    // Save the frame geometry and both user-resizable sidebar widths.
+    auto position = this->GetPosition();
+    auto size = this->GetSize();
+    this->config_->Write("/window/x", position.x);
+    this->config_->Write("/window/y", position.y);
+    this->config_->Write("/window/width", size.x);
+    this->config_->Write("/window/height", size.y);
+    this->config_->Write("/window/channel_width", this->channel_splitter_->GetSashPosition());
+    this->config_->Write(
+            "/window/people_width",
+            this->people_splitter_->GetClientSize().x -
+                    this->people_splitter_->GetSashPosition() -
+                    this->people_splitter_->GetSashSize());
+    this->config_->Flush();
 
     // Record the disconnect boundary once for all saved servers.
     bool has_saved_server = false;
@@ -133,13 +158,13 @@ void IrcClientFrame::CreateContent() {
     // Create the three panes before populating their controls.
     auto *panel = new wxPanel(this);
     auto *window_sizer = new wxBoxSizer(wxVERTICAL);
-    auto *channel_splitter = new SubtleSplitterWindow(
+    this->channel_splitter_ = new SubtleSplitterWindow(
             panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE);
-    auto *people_splitter = new SubtleSplitterWindow(
-            channel_splitter, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE);
-    auto *channel_panel = new wxPanel(channel_splitter);
-    auto *chat_panel = new wxPanel(people_splitter);
-    auto *people_panel = new wxPanel(people_splitter);
+    this->people_splitter_ = new SubtleSplitterWindow(
+            this->channel_splitter_, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE);
+    auto *channel_panel = new wxPanel(this->channel_splitter_);
+    auto *chat_panel = new wxPanel(this->people_splitter_);
+    auto *people_panel = new wxPanel(this->people_splitter_);
 
     // Show saved servers and their conversations on the left.
     auto *tree_sizer = new wxBoxSizer(wxVERTICAL);
@@ -227,13 +252,20 @@ void IrcClientFrame::CreateContent() {
     people_panel->SetSizer(people_sizer);
 
     // Let both sidebars be resized while the chat area absorbs window resizing.
-    people_splitter->SetMinimumPaneSize(80);
-    people_splitter->SetSashGravity(1.0);
-    people_splitter->SplitVertically(chat_panel, people_panel, -180);
-    channel_splitter->SetMinimumPaneSize(80);
-    channel_splitter->SetSashGravity(0.0);
-    channel_splitter->SplitVertically(channel_panel, people_splitter, 200);
-    window_sizer->Add(channel_splitter, 1, wxEXPAND | wxALL, 4);
+    this->people_splitter_->SetMinimumPaneSize(80);
+    this->people_splitter_->SetSashGravity(1.0);
+    this->people_splitter_->SplitVertically(
+            chat_panel,
+            people_panel,
+            -(std::max<long>(80, this->config_->ReadLong("/window/people_width", 180)) +
+                    this->people_splitter_->GetSashSize()));
+    this->channel_splitter_->SetMinimumPaneSize(80);
+    this->channel_splitter_->SetSashGravity(0.0);
+    this->channel_splitter_->SplitVertically(
+            channel_panel,
+            this->people_splitter_,
+            std::max<long>(80, this->config_->ReadLong("/window/channel_width", 200)));
+    window_sizer->Add(this->channel_splitter_, 1, wxEXPAND | wxALL, 4);
     panel->SetSizer(window_sizer);
 }
 
