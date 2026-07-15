@@ -22,11 +22,19 @@ AccountRegistrationDialog::AccountRegistrationDialog(
     fields->Add(this->confirmation_, 1, wxEXPAND);
     sizer->Add(fields, 0, wxEXPAND | wxALL, 12);
 
-    // Make Ergo's offline-DM behavior explicit while keeping it the useful default.
+    // Offer the common NickServ command while stating its exact server-side effect.
     this->always_on_ = new wxCheckBox(
-            this, wxID_ANY, "Remain online on Ergo to receive messages while disconnected");
+            this, wxID_ANY, "Ask NickServ to keep this account online after disconnecting");
     this->always_on_->SetValue(true);
-    sizer->Add(this->always_on_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
+    sizer->Add(this->always_on_, 0, wxLEFT | wxRIGHT, 12);
+    sizer->Add(
+            new wxStaticText(
+                    this,
+                    wxID_ANY,
+                    "Sends SET always-on true, allowing the server to buffer offline messages if supported."),
+            0,
+            wxLEFT | wxRIGHT | wxBOTTOM,
+            12);
     this->status_ = new wxStaticText(this, wxID_ANY, " ");
     sizer->Add(this->status_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
 

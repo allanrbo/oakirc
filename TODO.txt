@@ -1,8 +1,6 @@
 TODO
 ====
 
-the "Remain online on Ergo to receive messages while disconnected" is too weird a checkbox. First of all, presumably other servers than Ergo might implement this feature right? Secondly, we need some better wording describing that its sending that specific SET always-on true to nickserv in order to let server buffer offline messages for us if the server supports this.
-
 The register IRC account flow is way too janky. For instance, because it comes before the "verify TLS" checkbox, I clicked the button before considering whether to uncheck the TLS. And pressing enter in the "Register IRC Account" dialog should of course trigger the default action of register. And I started typing an account name and then it said this thing about "clear account" field. No, this is horrible. Maybe instead we should just open a new dialog when this button is clicked, with some duplicate fields like host,port,verify tls cert, password, repeat password, etc., and a server console maybe for viewing error messages or wtf happened, so that it's clear that that dialog will cause us to connect to the sever and register an account? What's your opinion on a good flow?
 
 have we implemented idle? We should if we haven't. And disconnecting should warrent an idle wouldn't you agree, or is that supposed to be left up to the server to decide?
@@ -15,6 +13,8 @@ FOR DISCUSSION
 
 DONE
 ====
+Explain that the optional NickServ SET always-on true command requests server-side offline message buffering when supported.
+
 Describe TLS without certificate verification as "unverified TLS".
 
 Refresh ping latency immediately on PONG while updating status age every five seconds.
