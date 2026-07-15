@@ -55,17 +55,19 @@ AccountRegistrationDialog::AccountRegistrationDialog(
     sizer->Add(fields, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
     // Offer optional Ergo account settings only as part of this registration transaction.
-    auto *nickserv_settings = new wxStaticBoxSizer(
-            wxVERTICAL, this, "Optional Ergo NickServ settings");
+    auto *ergo_settings = new wxStaticBoxSizer(
+            wxVERTICAL, this, "Optional Ergo account settings");
     this->always_on_ = new wxCheckBox(
             this, wxID_ANY, "&Keep account online after disconnecting");
     this->always_on_->SetValue(true);
-    nickserv_settings->Add(this->always_on_, 0, wxBOTTOM, 6);
+    ergo_settings->Add(
+            this->always_on_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 8);
     this->auto_away_ = new wxCheckBox(
             this, wxID_ANY, "Mark account &away when no clients are connected");
     this->auto_away_->SetValue(true);
-    nickserv_settings->Add(this->auto_away_);
-    sizer->Add(nickserv_settings, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+    ergo_settings->Add(
+            this->auto_away_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 8);
+    sizer->Add(ergo_settings, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 
     // Keep connection and protocol progress visible inside the registration flow.
     sizer->Add(new wxStaticText(this, wxID_ANY, "Connection log"), 0, wxLEFT | wxRIGHT, 12);
