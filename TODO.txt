@@ -4,6 +4,7 @@ TODO
 FOR DISCUSSION
 ==============
 
+Discuss native soju.im/bouncer-networks support. The client currently works with one saved server profile per bound soju network using an account such as user/network, but cannot discover or manage all networks through one bouncer connection.
 
 
 DONE
