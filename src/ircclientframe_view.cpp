@@ -204,7 +204,7 @@ void IrcClientFrame::UpdatePeople(const Buffer *buffer) {
 }
 
 void IrcClientFrame::UpdateTypingStatus(const Buffer *buffer) {
-    // Summarize a bounded number of active typists in the second status field.
+    // Summarize a bounded number of active typists in the native status field.
     std::vector<std::string> nicks;
     if (buffer != nullptr) {
         for (auto &entry : buffer->typing) {
@@ -212,7 +212,8 @@ void IrcClientFrame::UpdateTypingStatus(const Buffer *buffer) {
         }
     }
     if (nicks.empty()) {
-        this->SetStatusText("", 1);
+        this->typing_indicator_.clear();
+        this->RenderStatus();
         return;
     }
 
@@ -225,7 +226,16 @@ void IrcClientFrame::UpdateTypingStatus(const Buffer *buffer) {
         summary += " and " + std::to_string(nicks.size() - visible) + " others";
     }
     summary += nicks.size() == 1 ? " is typing..." : " are typing...";
-    this->SetStatusText(wxString::FromUTF8(summary), 1);
+    this->typing_indicator_ = std::move(summary);
+    this->RenderStatus();
+}
+
+void IrcClientFrame::RenderStatus() {
+    auto text = this->connection_status_;
+    if (!this->typing_indicator_.empty()) {
+        text += (text.empty() ? "" : " | ") + this->typing_indicator_;
+    }
+    this->SetStatusText(wxString::FromUTF8(text));
 }
 
 void IrcClientFrame::ApplyMessagePreferences() {
@@ -245,6 +255,7 @@ void IrcClientFrame::ApplyMessagePreferences() {
         }
     }
     this->DisplaySelection();
+    this->UpdateConnectionStatus(std::chrono::steady_clock::now());
 }
 
 wxTextAttr IrcClientFrame::MessageStyle() const {

@@ -26,9 +26,7 @@ IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bo
     } else {
         this->Centre();
     }
-    this->CreateStatusBar(2);
-    int status_widths[] = {-2, -1};
-    this->SetStatusWidths(2, status_widths);
+    this->CreateStatusBar();
 
     // Start the transport response and connection health event loops.
     this->Bind(wxEVT_THREAD, &IrcClientFrame::OnTransportEvent, this, ID_TransportEvent);

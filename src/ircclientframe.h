@@ -46,6 +46,8 @@ private:
     long completion_start_ = -1;
     long completion_end_ = -1;
     std::string rendered_date_;
+    std::string connection_status_;
+    std::string typing_indicator_;
     std::chrono::steady_clock::time_point last_status_update_;
     Server *status_server_ = nullptr;
     ConnectionState status_connection_state_ = ConnectionState::Disconnected;
@@ -90,6 +92,7 @@ private:
     void DisplaySelection();
     void UpdatePeople(const Buffer *buffer);
     void UpdateTypingStatus(const Buffer *buffer);
+    void RenderStatus();
     void ApplyMessagePreferences();
 
     // Render structured messages with IRC formatting.
