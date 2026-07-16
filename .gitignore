@@ -12,3 +12,5 @@
 /*.deb
 /*.AppImage
 /_CPack_Packages/
+/a.conf
+/b.conf
