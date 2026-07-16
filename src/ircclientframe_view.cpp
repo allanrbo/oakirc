@@ -189,17 +189,7 @@ void IrcClientFrame::UpdatePeople(const Buffer *buffer) {
         return;
     }
     for (auto &person : buffer->people) {
-        auto label = person.prefixes + person.nick;
-        if (!person.account.empty() && person.account != "0" && person.account != "*") {
-            label += " [" + person.account + "]";
-        }
-        if (!person.username.empty() && !person.hostname.empty()) {
-            label += " (" + person.username + "@" + person.hostname + ")";
-        }
-        if (person.away) {
-            label += " [away]";
-        }
-        this->people_->Append(wxString::FromUTF8(label));
+        this->people_->Append(wxString::FromUTF8(person.prefixes + person.nick));
     }
 }
 

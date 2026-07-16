@@ -141,11 +141,36 @@ bool TestSelfJoinVisibility() {
     return Check(!display_self, "self-JOIN was marked for display") &&
            Check(display_other, "another user's JOIN was suppressed");
 }
+
+bool TestWhoxUserState() {
+    //
+    // Arrange
+    //
+    IrcSession session;
+    ServerState server;
+    auto buffer = session.EnsureBuffer(server, "#chat", BufferKind::Channel).buffer;
+    session.AddPerson(server, *buffer, "alice");
+    auto reply = IrcMessage::Parse(
+            ":server 354 me 152 #chat username hostname alice Hr alice-account");
+
+    //
+    // Act
+    //
+    session.ApplyUserStateMessage(server, reply);
+
+    //
+    // Assert
+    //
+    return Check(buffer->people[0].account == "alice-account", "WHOX account field was incorrect") &&
+           Check(buffer->people[0].username == "username", "WHOX username field was incorrect") &&
+           Check(buffer->people[0].hostname == "hostname", "WHOX hostname field was incorrect") &&
+           Check(!buffer->people[0].away, "WHOX here flag was treated as away");
+}
 }  // namespace
 
 int main() {
     if (!TestCapabilityNegotiation() || !TestChannelStateAndModes() || !TestHistoryRequest() ||
-            !TestHistoricalMessageRouting() || !TestSelfJoinVisibility()) {
+            !TestHistoricalMessageRouting() || !TestSelfJoinVisibility() || !TestWhoxUserState()) {
         return 1;
     }
     return 0;

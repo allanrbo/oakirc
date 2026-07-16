@@ -378,41 +378,58 @@ void IrcClientFrame::MoveBuffer(Server &server, const std::string &target, int d
 }
 
 void IrcClientFrame::OnPeopleMenu(wxContextMenuEvent &event) {
-    // Resolve the selected display label back to its bare nickname.
+    // Resolve the selected row through the channel's structured person state.
     auto server = this->SelectedServer();
+    auto selected = this->SelectedItem();
     auto selection = this->people_->GetSelection();
-    if (server == nullptr || selection == wxNOT_FOUND) {
+    if (server == nullptr || selected == nullptr || selection == wxNOT_FOUND) {
         return;
     }
-    auto nick = this->people_->GetString(selection).ToStdString(wxMBConvUTF8());
-    while (!nick.empty() && server->prefix_symbols.find(nick[0]) != std::string::npos) {
-        nick.erase(0, 1);
+    auto buffer = this->FindBuffer(*server, selected->target);
+    if (buffer == nullptr || static_cast<size_t>(selection) >= buffer->people.size()) {
+        return;
     }
-    nick = nick.substr(0, nick.find(' '));
+    auto person = buffer->people[selection];
 
-    // Offer direct-message and WHOIS actions for every person.
+    // Offer direct-message and detailed identity actions for every person.
     wxMenu menu;
     auto message_id = menu.Append(wxID_ANY, "Message")->GetId();
-    auto whois_id = menu.Append(wxID_ANY, "Whois")->GetId();
-    menu.Bind(wxEVT_MENU, [this, server, nick](wxCommandEvent &event) {
-        this->Query(*server, nick);
+    auto information_id = menu.Append(wxID_ANY, "User Information...")->GetId();
+    menu.Bind(wxEVT_MENU, [this, server, person](wxCommandEvent &event) {
+        this->Query(*server, person.nick);
     }, message_id);
-    menu.Bind(wxEVT_MENU, [this, server, nick](wxCommandEvent &event) {
-        this->SendLabeled(*server, "WHOIS " + nick);
-        this->tree_->SelectItem(server->tree_item);
-    }, whois_id);
+    menu.Bind(wxEVT_MENU, [this, server, person](wxCommandEvent &event) {
+        UserInformationDialog dialog(this, person);
+        this->user_information_dialog_ = &dialog;
+        this->user_information_server_ = server;
+        this->user_information_nick_ = person.nick;
+        this->SendLabeled(*server, "WHOIS " + person.nick);
+        dialog.ShowModal();
+        this->user_information_dialog_ = nullptr;
+        this->user_information_server_ = nullptr;
+        this->user_information_nick_.clear();
+    }, information_id);
 
     // Offer Kick only for another person in a selected channel.
-    auto selected = this->SelectedItem();
     if (selected != nullptr && this->IsChannel(*server, selected->target) &&
-            !IrcEquals(nick, server->config.nickname, server->case_mapping)) {
+            !IrcEquals(person.nick, server->config.nickname, server->case_mapping)) {
         auto kick_id = menu.Append(wxID_ANY, "Kick")->GetId();
         auto channel = selected->target;
-        menu.Bind(wxEVT_MENU, [this, server, channel, nick](wxCommandEvent &event) {
-            this->SendLabeled(*server, "KICK " + channel + " " + nick);
+        menu.Bind(wxEVT_MENU, [this, server, channel, person](wxCommandEvent &event) {
+            this->SendLabeled(*server, "KICK " + channel + " " + person.nick);
         }, kick_id);
     }
     this->PopupMenu(&menu);
+}
+
+bool IrcClientFrame::HandleUserInformationReply(Server &server, const IrcMessage &message) {
+    // Route only replies for the server and nickname owned by the active dialog.
+    if (this->user_information_dialog_ == nullptr || this->user_information_server_ != &server ||
+            message.params.size() < 2 ||
+            !IrcEquals(message.params[1], this->user_information_nick_, server.case_mapping)) {
+        return false;
+    }
+    return this->user_information_dialog_->HandleWhoisReply(message);
 }
 
 void IrcClientFrame::OnTreeMenu(wxTreeEvent &event) {

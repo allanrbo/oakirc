@@ -899,6 +899,11 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
         return;
     }
 
+    // Keep context-menu WHOIS results inside the active user-information dialog.
+    if (this->HandleUserInformationReply(server, message)) {
+        return;
+    }
+
     // Complete a pending IRCv3 account-registration transaction.
     if (route == IrcMessageRoute::AccountRegistration &&
             this->registration_server_ == &server && this->registration_dialog_ != nullptr) {

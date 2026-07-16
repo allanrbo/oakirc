@@ -38,6 +38,7 @@
 #include "licenses.h"
 #include "serverdialog.h"
 #include "settingspage.h"
+#include "userinformationdialog.h"
 
 #if !wxUSE_SECRETSTORE
 #error "wxWidgets must be built with secret store support"

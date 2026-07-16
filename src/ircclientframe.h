@@ -16,6 +16,7 @@
 class BufferTreeData;
 class JoinChannelDialog;
 class AccountRegistrationDialog;
+class UserInformationDialog;
 class wxSplitterWindow;
 
 class IrcClientFrame : public wxFrame {
@@ -62,6 +63,9 @@ private:
     Server *join_dialog_server_ = nullptr;
     AccountRegistrationDialog *registration_dialog_ = nullptr;
     Server *registration_server_ = nullptr;
+    UserInformationDialog *user_information_dialog_ = nullptr;
+    Server *user_information_server_ = nullptr;
+    std::string user_information_nick_;
 
     // Construct the frame and persist application settings.
     void CreateMenus();
@@ -254,6 +258,7 @@ private:
     void OnJoinChannel(wxCommandEvent &event);
     void OnProtocolTrace(wxCommandEvent &event);
     void ShowProtocolTrace(Server &server);
+    bool HandleUserInformationReply(Server &server, const IrcMessage &message);
     void CloseBuffer(Server &server, const std::string &target);
     void MoveBuffer(Server &server, const std::string &target, int direction);
     void OnPeopleMenu(wxContextMenuEvent &event);

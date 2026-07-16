@@ -130,6 +130,8 @@ add_executable(ircclient
     src/main.cpp
     src/serverdialog.cpp
     src/settingspage.cpp
+    src/userinformationdialog.cpp
+    src/userinformationdialog.h
     src/licenses.cpp
 )
 

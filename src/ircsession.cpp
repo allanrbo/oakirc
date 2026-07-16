@@ -129,10 +129,10 @@ std::vector<std::string> IrcSession::ApplyUserStateMessage(
         return this->UpdatePerson(
                 server,
                 message.params[5],
-                message.params[6],
+                message.params[7],
                 message.params[3],
                 message.params[4],
-                message.params[7].find('G') != std::string::npos);
+                message.params[6].find('G') != std::string::npos);
     }
     return this->UpdatePerson(
             server,
