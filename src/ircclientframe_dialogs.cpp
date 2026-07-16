@@ -399,6 +399,7 @@ void IrcClientFrame::OnPeopleMenu(wxContextMenuEvent &event) {
     }, message_id);
     menu.Bind(wxEVT_MENU, [this, server, nick](wxCommandEvent &event) {
         this->SendLabeled(*server, "WHOIS " + nick);
+        this->tree_->SelectItem(server->tree_item);
     }, whois_id);
 
     // Offer Kick only for another person in a selected channel.
