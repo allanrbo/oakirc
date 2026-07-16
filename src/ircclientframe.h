@@ -37,9 +37,10 @@ private:
     wxSplitterWindow *people_splitter_;
     wxTreeItemId tree_root_;
 
-    // Retain connection health, server state, and input state.
+    // Retain connection health, server, view, and input state.
     wxTimer health_timer_;
     std::vector<std::unique_ptr<Server>> servers_;
+    std::vector<Person> displayed_people_;
     IrcSession session_;
     InputHistory input_history_;
     std::vector<std::string> completion_candidates_;

@@ -378,7 +378,7 @@ void IrcClientFrame::MoveBuffer(Server &server, const std::string &target, int d
 }
 
 void IrcClientFrame::OnPeopleMenu(wxContextMenuEvent &event) {
-    // Resolve the selected row through the channel's structured person state.
+    // Resolve the selected row through the people currently displayed by the view.
     auto server = this->SelectedServer();
     auto selected = this->SelectedItem();
     auto selection = this->people_->GetSelection();
@@ -386,24 +386,32 @@ void IrcClientFrame::OnPeopleMenu(wxContextMenuEvent &event) {
         return;
     }
     auto buffer = this->FindBuffer(*server, selected->target);
-    if (buffer == nullptr || static_cast<size_t>(selection) >= buffer->people.size()) {
+    if (buffer == nullptr || static_cast<size_t>(selection) >= this->displayed_people_.size()) {
         return;
     }
-    auto person = buffer->people[selection];
+    auto person = this->displayed_people_[selection];
 
-    // Offer direct-message and detailed identity actions for every person.
+    // Offer messaging only when it would open a different conversation.
     wxMenu menu;
-    auto message_id = menu.Append(wxID_ANY, "Message")->GetId();
+    bool is_self = IrcEquals(person.nick, server->config.nickname, server->case_mapping);
+    if (buffer->kind == BufferKind::Channel && !is_self) {
+        auto message_id = menu.Append(wxID_ANY, "Message")->GetId();
+        menu.Bind(wxEVT_MENU, [this, server, person](wxCommandEvent &event) {
+            this->Query(*server, person.nick);
+        }, message_id);
+    }
+
+    // Show cached identity immediately and refresh it when connected.
     auto information_id = menu.Append(wxID_ANY, "User Information...")->GetId();
     menu.Bind(wxEVT_MENU, [this, server, person](wxCommandEvent &event) {
-        this->Query(*server, person.nick);
-    }, message_id);
-    menu.Bind(wxEVT_MENU, [this, server, person](wxCommandEvent &event) {
-        UserInformationDialog dialog(this, person);
+        bool connected = server->state == ConnectionState::Connected;
+        UserInformationDialog dialog(this, person, connected);
         this->user_information_dialog_ = &dialog;
         this->user_information_server_ = server;
         this->user_information_nick_ = person.nick;
-        this->SendLabeled(*server, "WHOIS " + person.nick);
+        if (connected) {
+            this->SendLabeled(*server, "WHOIS " + person.nick);
+        }
         dialog.ShowModal();
         this->user_information_dialog_ = nullptr;
         this->user_information_server_ = nullptr;
@@ -411,8 +419,7 @@ void IrcClientFrame::OnPeopleMenu(wxContextMenuEvent &event) {
     }, information_id);
 
     // Offer Kick only for another person in a selected channel.
-    if (selected != nullptr && this->IsChannel(*server, selected->target) &&
-            !IrcEquals(person.nick, server->config.nickname, server->case_mapping)) {
+    if (buffer->kind == BufferKind::Channel && !is_self) {
         auto kick_id = menu.Append(wxID_ANY, "Kick")->GetId();
         auto channel = selected->target;
         menu.Bind(wxEVT_MENU, [this, server, channel, person](wxCommandEvent &event) {

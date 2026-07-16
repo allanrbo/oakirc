@@ -8,7 +8,7 @@
 
 class UserInformationDialog : public wxDialog {
 public:
-    UserInformationDialog(wxWindow *parent, const Person &person);
+    UserInformationDialog(wxWindow *parent, const Person &person, bool connected);
 
     bool HandleWhoisReply(const IrcMessage &message);
 

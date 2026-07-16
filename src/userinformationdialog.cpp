@@ -1,8 +1,11 @@
 #include "userinformationdialog.h"
 
-UserInformationDialog::UserInformationDialog(wxWindow *parent, const Person &person) :
+UserInformationDialog::UserInformationDialog(
+        wxWindow *parent,
+        const Person &person,
+        bool connected) :
         wxDialog(parent, wxID_ANY, "User Information - " + wxString::FromUTF8(person.nick)) {
-    // Lay out the user state already known from the channel membership data.
+    // Lay out the user state already known by the client.
     auto fields = new wxFlexGridSizer(2, 8, 12);
     fields->AddGrowableCol(1);
     auto add_field = [&](const wxString &name, wxStaticText *value) {
@@ -10,9 +13,13 @@ UserInformationDialog::UserInformationDialog(wxWindow *parent, const Person &per
         fields->Add(value, 0, wxEXPAND | wxALIGN_CENTER_VERTICAL);
     };
     add_field("Nickname:", new wxStaticText(this, wxID_ANY, wxString::FromUTF8(person.nick)));
-    account_ = new wxStaticText(this, wxID_ANY,
-            person.account.empty() || person.account == "0" || person.account == "*" ?
-                    "Not authenticated" : wxString::FromUTF8(person.account));
+    wxString account = "Unknown";
+    if (person.account == "0" || person.account == "*") {
+        account = "Not authenticated";
+    } else if (!person.account.empty()) {
+        account = wxString::FromUTF8(person.account);
+    }
+    account_ = new wxStaticText(this, wxID_ANY, account);
     add_field("Account:", account_);
     username_ = new wxStaticText(this, wxID_ANY,
             person.username.empty() ? "Unknown" : wxString::FromUTF8(person.username));
@@ -20,7 +27,8 @@ UserInformationDialog::UserInformationDialog(wxWindow *parent, const Person &per
     hostname_ = new wxStaticText(this, wxID_ANY,
             person.hostname.empty() ? "Unknown" : wxString::FromUTF8(person.hostname));
     add_field("Hostname:", hostname_);
-    status_ = new wxStaticText(this, wxID_ANY, person.away ? "Away" : "Here");
+    status_ = new wxStaticText(this, wxID_ANY,
+            connected ? "Checking..." : "Unknown (not connected)");
     add_field("Status:", status_);
     add_field("Privileges:", new wxStaticText(this, wxID_ANY,
             person.prefixes.empty() ? "None" : wxString::FromUTF8(person.prefixes)));
@@ -29,7 +37,7 @@ UserInformationDialog::UserInformationDialog(wxWindow *parent, const Person &per
     details_ = new wxTextCtrl(
             this,
             wxID_ANY,
-            "Waiting for WHOIS reply...",
+            connected ? "Waiting for WHOIS reply..." : "Connect to refresh this information.",
             wxDefaultPosition,
             wxSize(500, 160),
             wxTE_MULTILINE | wxTE_READONLY);
@@ -86,11 +94,26 @@ bool UserInformationDialog::HandleWhoisReply(const IrcMessage &message) {
         return true;
     }
     if (message.command == "318") {
+        if (status_->GetLabel() == "Checking...") {
+            status_->SetLabel("Online");
+            Layout();
+        }
         AppendDetail("", "WHOIS complete.");
         return true;
     }
-    if ((message.command == "401" || message.command == "402") && message.params.size() >= 3) {
+    if (message.command == "401" && message.params.size() >= 3) {
+        account_->SetLabel("");
+        username_->SetLabel("");
+        hostname_->SetLabel("");
+        status_->SetLabel("Offline");
         AppendDetail("Error: ", message.params.back());
+        Layout();
+        return true;
+    }
+    if (message.command == "402" && message.params.size() >= 3) {
+        status_->SetLabel("Unknown");
+        AppendDetail("Error: ", message.params.back());
+        Layout();
         return true;
     }
 

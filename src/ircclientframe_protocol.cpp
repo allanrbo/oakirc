@@ -21,8 +21,10 @@ void IrcClientFrame::UpdatePerson(
     auto found = std::find_if(changed.begin(), changed.end(), [&](const auto &target) {
         return IrcEquals(target, selected->target, server.case_mapping);
     });
-    if (found != changed.end()) {
-        this->UpdatePeople(this->FindBuffer(server, selected->target));
+    auto selected_buffer = this->FindBuffer(server, selected->target);
+    if (found != changed.end() ||
+            (selected_buffer != nullptr && selected_buffer->kind == BufferKind::Query)) {
+        this->UpdatePeople(selected_buffer);
     }
 }
 
@@ -404,8 +406,10 @@ void IrcClientFrame::HandleUserStateMessage(Server &server, const IrcMessage &me
     auto found = std::find_if(changed.begin(), changed.end(), [&](const auto &target) {
         return IrcEquals(target, selected->target, server.case_mapping);
     });
-    if (found != changed.end()) {
-        this->UpdatePeople(this->FindBuffer(server, selected->target));
+    auto selected_buffer = this->FindBuffer(server, selected->target);
+    if (found != changed.end() ||
+            (selected_buffer != nullptr && selected_buffer->kind == BufferKind::Query)) {
+        this->UpdatePeople(selected_buffer);
     }
 }
 

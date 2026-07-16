@@ -185,10 +185,50 @@ void IrcClientFrame::DisplaySelection() {
 void IrcClientFrame::UpdatePeople(const Buffer *buffer) {
     // Replace the people list without rerendering or scrolling the transcript.
     this->people_->Clear();
+    this->displayed_people_.clear();
     if (buffer == nullptr) {
         return;
     }
-    for (auto &person : buffer->people) {
+
+    // Derive direct-message participants without treating them as channel members.
+    auto selected = this->SelectedItem();
+    if (buffer->kind == BufferKind::Query && selected != nullptr) {
+        auto find_person = [&](const std::string &nick) {
+            Person result;
+            result.nick = nick;
+            for (auto &entry : selected->server->buffers) {
+                auto found = std::find_if(
+                        entry.second.people.begin(),
+                        entry.second.people.end(),
+                        [&](const Person &person) {
+                            return IrcEquals(person.nick, nick, selected->server->case_mapping);
+                        });
+                if (found != entry.second.people.end()) {
+                    result = *found;
+                    result.prefixes.clear();
+                    break;
+                }
+            }
+            return result;
+        };
+
+        auto self = find_person(selected->server->config.nickname);
+        if (self.account.empty()) {
+            self.account = selected->server->config.account;
+        }
+        this->displayed_people_.push_back(std::move(self));
+        if (!IrcEquals(
+                selected->target,
+                selected->server->config.nickname,
+                selected->server->case_mapping)) {
+            this->displayed_people_.push_back(find_person(selected->target));
+        }
+    } else {
+        this->displayed_people_ = buffer->people;
+    }
+
+    // Render the same compact privilege-prefix and nickname form for every row.
+    for (auto &person : this->displayed_people_) {
         this->people_->Append(wxString::FromUTF8(person.prefixes + person.nick));
     }
 }
