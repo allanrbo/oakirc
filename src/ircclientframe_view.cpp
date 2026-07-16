@@ -1,7 +1,7 @@
 #include "ircclientframe_internal.h"
 
 bool IrcClientFrame::IsChannel(const Server &server, const std::string &target) const {
-    return !target.empty() && server.channel_types.find(target[0]) != std::string::npos;
+    return this->session_.IsChannel(server, target);
 }
 
 bool IrcClientFrame::BufferMatchesFilter(const std::string &target) const {
@@ -9,12 +9,17 @@ bool IrcClientFrame::BufferMatchesFilter(const std::string &target) const {
     return filter.empty() || Lowercase(target).find(filter) != std::string::npos;
 }
 
+wxTreeItemId IrcClientFrame::BufferTreeItem(const Server &server, const std::string &target) const {
+    auto item = server.buffer_tree_items.find(target);
+    return item == server.buffer_tree_items.end() ? wxTreeItemId() : item->second;
+}
+
 void IrcClientFrame::AddBufferTreeItem(Server &server, const std::string &target, Buffer &buffer) {
     if (!this->BufferMatchesFilter(target)) {
-        buffer.tree_item = wxTreeItemId();
+        server.buffer_tree_items.erase(target);
         return;
     }
-    buffer.tree_item = this->tree_->AppendItem(
+    server.buffer_tree_items[target] = this->tree_->AppendItem(
             server.tree_item,
             wxString::FromUTF8(target),
             -1,
@@ -33,6 +38,7 @@ void IrcClientFrame::RebuildTree() {
     this->tree_->DeleteAllItems();
     this->tree_root_ = this->tree_->AddRoot("Servers");
     for (auto &server : this->servers_) {
+        server->buffer_tree_items.clear();
         server->tree_item = this->tree_->AppendItem(
                 this->tree_root_,
                 wxString::FromUTF8(server->config.name),
@@ -68,31 +74,24 @@ void IrcClientFrame::RebuildTree() {
     // Restore the selected buffer, falling back to its parent server.
     if (selected_server != nullptr) {
         auto buffer = selected_target.empty() ? nullptr : this->FindBuffer(*selected_server, selected_target);
+        auto buffer_item = this->BufferTreeItem(*selected_server, selected_target);
         this->tree_->SelectItem(
-                buffer != nullptr && buffer->tree_item.IsOk() ? buffer->tree_item : selected_server->tree_item);
+                buffer != nullptr && buffer_item.IsOk() ? buffer_item : selected_server->tree_item);
     }
 }
 
 Buffer &IrcClientFrame::EnsureBuffer(Server &server, const std::string &target, BufferKind kind) {
-    // Reuse an existing buffer under the server's IRC case mapping.
-    auto found = std::find_if(server.buffers.begin(), server.buffers.end(), [&](const auto &entry) {
-        return IrcEquals(entry.first, target, server.case_mapping);
-    });
-    if (found != server.buffers.end()) {
-        return found->second;
+    auto result = this->session_.EnsureBuffer(server, target, kind);
+    if (result.created) {
+        this->AddBufferTreeItem(server, target, *result.buffer);
+        this->tree_->Expand(server.tree_item);
     }
-
-    // Create and reveal a new conversation in the server tree.
-    Buffer buffer;
-    buffer.kind = kind;
-    auto inserted = server.buffers.emplace(target, std::move(buffer));
-    this->AddBufferTreeItem(server, target, inserted.first->second);
-    this->tree_->Expand(server.tree_item);
-    return inserted.first->second;
+    return *result.buffer;
 }
 
 void IrcClientFrame::UpdateBufferLabel(Server &server, const std::string &target, Buffer &buffer) {
-    if (!buffer.tree_item.IsOk()) {
+    auto item = this->BufferTreeItem(server, target);
+    if (!item.IsOk()) {
         return;
     }
     // Add channel connection state to the base target name.
@@ -119,8 +118,8 @@ void IrcClientFrame::UpdateBufferLabel(Server &server, const std::string &target
     } else if (buffer.unread_kind == UnreadKind::Activity) {
         label += " [" + std::to_string(buffer.unread_count) + "]";
     }
-    this->tree_->SetItemText(buffer.tree_item, label);
-    this->tree_->SetItemBold(buffer.tree_item, buffer.unread_kind != UnreadKind::None);
+    this->tree_->SetItemText(item, label);
+    this->tree_->SetItemBold(item, buffer.unread_kind != UnreadKind::None);
 }
 
 void IrcClientFrame::ShowWelcome() {
@@ -509,83 +508,17 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
 }
 
 BufferMessage IrcClientFrame::MessageFromIrc(
-            Server &server,
-            const std::string &target,
-            MessageType type,
-            const IrcMessage &source,
-            const std::string &text) const {
-    // Copy normalized identity, content, and all original IRCv3 tags.
-    BufferMessage message;
-    auto time = source.tags.find("time");
-    message.timestamp = time == source.tags.end() ? CurrentTimestamp() : time->second;
-    message.sender = source.Nick();
-    message.source = source.prefix;
-    auto account = source.tags.find("account");
-    if (account != source.tags.end()) {
-        message.account = account->second;
-    }
-    message.target = target;
-    message.type = type;
-    message.text = text;
-    message.tags = source.tags;
-
-    // Resolve the message ID under current and draft tag names.
-    auto message_id = source.tags.find("msgid");
-    if (message_id == source.tags.end()) {
-        message_id = source.tags.find("draft/msgid");
-    }
-    if (message_id != source.tags.end()) {
-        message.message_id = message_id->second;
-    }
-
-    // Associate batch and labeled-response context with the message.
-    auto batch = source.tags.find("batch");
-    if (batch != source.tags.end()) {
-        message.batch = batch->second;
-        message.historical = server.history_batches.count(message.batch) != 0;
-    }
-    auto label = source.tags.find("label");
-    if (label != source.tags.end()) {
-        message.response_label = label->second;
-    } else if (!message.batch.empty()) {
-        auto response = server.response_batches.find(message.batch);
-        if (response != server.response_batches.end()) {
-            message.response_label = response->second;
-        }
-    }
-
-    // Retain reply metadata used by the renderer and commands.
-    auto reply = source.tags.find("+reply");
-    if (reply != source.tags.end()) {
-        message.reply_to = reply->second;
-    }
-    return message;
+        Server &server,
+        const std::string &target,
+        MessageType type,
+        const IrcMessage &source,
+        const std::string &text) const {
+    return this->session_.MessageFromIrc(
+            server, target, type, source, text, CurrentTimestamp());
 }
 
 bool IrcClientFrame::HasMessage(const Server &server, const BufferMessage &candidate) const {
-    // Prefer message IDs, with content matching for untagged overlap.
-    auto matches = [&](const BufferMessage &message) {
-        bool same_content = message.timestamp == candidate.timestamp && message.sender == candidate.sender &&
-                IrcEquals(message.target, candidate.target, server.case_mapping) &&
-                message.type == candidate.type && message.text == candidate.text;
-        if (!candidate.message_id.empty()) {
-            return message.message_id == candidate.message_id ||
-                    (message.message_id.empty() && same_content);
-        }
-        return message.message_id.empty() && same_content;
-    };
-
-    // Search the server transcript and every child buffer.
-    if (std::find_if(server.messages.begin(), server.messages.end(), matches) != server.messages.end()) {
-        return true;
-    }
-    for (auto &entry : server.buffers) {
-        if (std::find_if(entry.second.messages.begin(), entry.second.messages.end(), matches) !=
-                entry.second.messages.end()) {
-            return true;
-        }
-    }
-    return false;
+    return this->session_.HasMessage(server, candidate);
 }
 
 void IrcClientFrame::Append(Server &server, BufferMessage message) {
@@ -762,7 +695,7 @@ void IrcClientFrame::OnNotificationClick(wxCommandEvent &event) {
             this->Show();
             this->Raise();
             this->buffer_filter_->SetValue("");
-            this->tree_->SelectItem(buffer->tree_item);
+            this->tree_->SelectItem(this->BufferTreeItem(*server, target));
             this->input_->SetFocus();
         }
     });

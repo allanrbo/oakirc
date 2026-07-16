@@ -1,0 +1,127 @@
+#ifndef IRCSESSION_H
+#define IRCSESSION_H
+
+#include <chrono>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "ircstate.h"
+
+struct BufferResult {
+    Buffer *buffer;
+    bool created;
+};
+
+struct NickRenameResult {
+    std::optional<std::pair<std::string, std::string>> renamed_query;
+    bool config_changed = false;
+};
+
+struct IrcSessionActions {
+    std::vector<std::string> lines;
+    std::optional<std::string> disconnect_reason;
+    std::optional<std::string> sts_policy;
+};
+
+struct HistoryRequestResult {
+    Buffer *buffer = nullptr;
+    bool buffer_created = false;
+    bool state_changed = false;
+    std::optional<std::string> line;
+};
+
+enum class IrcMessageRoute {
+    Connection,
+    AccountRegistration,
+    ListRow,
+    ListBoundary,
+    UserState,
+    Membership,
+    ChannelState,
+    StandardReply,
+    Modern,
+    JoinError,
+    WhoisIdle,
+    Chat,
+    Numeric,
+    Error,
+    None
+};
+
+class IrcSession {
+public:
+    bool IsChannel(const ServerState &server, const std::string &target) const;
+    Buffer *FindBuffer(ServerState &server, const std::string &target) const;
+    const Buffer *FindBuffer(const ServerState &server, const std::string &target) const;
+    BufferResult EnsureBuffer(ServerState &server, const std::string &target, BufferKind kind) const;
+
+    void AddPerson(ServerState &server, Buffer &buffer, std::string nick) const;
+    std::vector<std::string> UpdatePerson(
+            ServerState &server,
+            const std::string &nick,
+            const std::string &account,
+            const std::string &username,
+            const std::string &hostname,
+            std::optional<bool> away) const;
+    std::vector<std::string> ApplyUserStateMessage(
+            ServerState &server,
+            const IrcMessage &message) const;
+    void RemovePerson(ServerState &server, Buffer &buffer, const std::string &nick) const;
+    Buffer &SetChannelState(
+            ServerState &server,
+            const std::string &channel,
+            ChannelState state,
+            std::chrono::steady_clock::time_point now) const;
+    void ApplyISupport(ServerState &server, const IrcMessage &message) const;
+    bool ApplyMode(ServerState &server, const IrcMessage &message) const;
+    NickRenameResult RenameNick(
+            ServerState &server,
+            const std::string &old_nick,
+            const std::string &new_nick) const;
+    BufferMessage MessageFromIrc(
+            const ServerState &server,
+            const std::string &target,
+            MessageType type,
+            const IrcMessage &source,
+            const std::string &text,
+            const std::string &current_timestamp) const;
+    bool HasMessage(const ServerState &server, const BufferMessage &candidate) const;
+    IrcMessageRoute RouteMessage(const ServerState &server, const IrcMessage &message) const;
+
+    std::string EndCapabilityNegotiation(ServerState &server) const;
+    IrcSessionActions HandleCapabilityMessage(
+            ServerState &server,
+            const IrcMessage &message) const;
+
+    bool CanRequestHistory(const ServerState &server) const;
+    const BufferMessage *HistoryBoundary(const Buffer &buffer, bool oldest) const;
+    std::string HistoryReference(const ServerState &server, const BufferMessage *message) const;
+    HistoryRequestResult PrepareLatestHistory(
+            ServerState &server,
+            const std::string &target,
+            std::chrono::steady_clock::time_point now) const;
+    HistoryRequestResult PrepareCatchupHistory(
+            ServerState &server,
+            const std::string &target,
+            const std::string &reference,
+            std::chrono::steady_clock::time_point now) const;
+    HistoryRequestResult PrepareHistorySince(
+            ServerState &server,
+            const std::string &target,
+            const std::string &timestamp,
+            std::chrono::steady_clock::time_point now) const;
+    HistoryRequestResult PrepareOlderHistory(
+            ServerState &server,
+            const std::string &target,
+            std::chrono::steady_clock::time_point now) const;
+    std::optional<std::string> PrepareHistoryTargets(
+            const ServerState &server,
+            const std::string &upper_timestamp) const;
+
+private:
+    IrcSessionActions FinishCapabilityList(ServerState &server) const;
+};
+
+#endif  // IRCSESSION_H

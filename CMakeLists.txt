@@ -99,9 +99,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(wxWidgets CONFIG REQUIRED COMPONENTS core base net)
 find_package(OpenSSL REQUIRED)
 
-# Keep protocol parsing independently testable from the GUI executable.
+# Keep protocol parsing and session state independently testable from the GUI.
 add_library(ircprotocol
     src/ircmessage.cpp
+    src/ircsession.cpp
+    src/ircsession.h
+    src/ircstate.h
+    src/serverconfig.h
 )
 
 target_include_directories(ircprotocol PUBLIC src)
@@ -131,12 +135,15 @@ add_executable(ircclient
 
 target_link_libraries(ircclient PRIVATE ircprotocol wx::core wx::base wx::net OpenSSL::SSL)
 
-# Add parser tests and the optional Linux GUI integration test.
+# Add headless protocol tests and the optional Linux GUI integration tests.
 include(CTest)
 if(BUILD_TESTING)
     add_executable(ircmessage_test tests/ircmessage_test.cpp)
     target_link_libraries(ircmessage_test PRIVATE ircprotocol)
     add_test(NAME ircmessage_test COMMAND ircmessage_test)
+    add_executable(ircsession_test tests/ircsession_test.cpp)
+    target_link_libraries(ircsession_test PRIVATE ircprotocol)
+    add_test(NAME ircsession_test COMMAND ircsession_test)
     if(UNIX AND NOT APPLE)
         find_package(Python3 COMPONENTS Interpreter)
         find_program(XVFB_RUN xvfb-run)

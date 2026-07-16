@@ -1,111 +1,49 @@
 #include "ircclientframe_internal.h"
 
 void IrcClientFrame::AddPerson(Server &server, Buffer &buffer, std::string nick) {
-    // Separate privilege prefixes and optional userhost metadata from the nick.
-    std::string prefixes;
-    while (!nick.empty() && server.prefix_symbols.find(nick[0]) != std::string::npos) {
-        prefixes += nick[0];
-        nick.erase(0, 1);
-    }
-    std::string username;
-    std::string hostname;
-    auto bang = nick.find('!');
-    auto at = bang == std::string::npos ? std::string::npos : nick.find('@', bang + 1);
-    if (at != std::string::npos) {
-        username = nick.substr(bang + 1, at - bang - 1);
-        hostname = nick.substr(at + 1);
-        nick.erase(bang);
-    }
-
-    // Insert a new person in case-mapped order or refresh existing metadata.
-    auto found = std::find_if(buffer.people.begin(), buffer.people.end(), [&](const Person &person) {
-        return IrcEquals(person.nick, nick, server.case_mapping);
-    });
-    if (!nick.empty() && found == buffer.people.end()) {
-        Person person;
-        person.nick = nick;
-        person.prefixes = prefixes;
-        person.username = username;
-        person.hostname = hostname;
-        buffer.people.push_back(std::move(person));
-        std::sort(buffer.people.begin(), buffer.people.end(), [&](const Person &left, const Person &right) {
-            return IrcCasefold(left.nick, server.case_mapping) < IrcCasefold(right.nick, server.case_mapping);
-        });
-    } else if (found != buffer.people.end()) {
-        found->prefixes = prefixes;
-        if (!username.empty()) {
-            found->username = username;
-            found->hostname = hostname;
-        }
-    }
+    this->session_.AddPerson(server, buffer, std::move(nick));
 }
 
 void IrcClientFrame::UpdatePerson(
-            Server &server,
-            const std::string &nick,
-            const std::string &account,
-            const std::string &username,
-            const std::string &hostname,
-            std::optional<bool> away) {
-    // Apply newly learned metadata to this person in every shared channel.
+        Server &server,
+        const std::string &nick,
+        const std::string &account,
+        const std::string &username,
+        const std::string &hostname,
+        std::optional<bool> away) {
+    // Redraw the people list only when the selected buffer changed.
+    auto changed = this->session_.UpdatePerson(
+            server, nick, account, username, hostname, away);
     auto selected = this->SelectedItem();
-    Buffer *selected_buffer = nullptr;
-    for (auto &entry : server.buffers) {
-        auto person = std::find_if(entry.second.people.begin(), entry.second.people.end(), [&](const auto &item) {
-            return IrcEquals(item.nick, nick, server.case_mapping);
-        });
-        if (person == entry.second.people.end()) {
-            continue;
-        }
-        if (!account.empty()) {
-            person->account = account;
-        }
-        if (!username.empty()) {
-            person->username = username;
-        }
-        if (!hostname.empty()) {
-            person->hostname = hostname;
-        }
-        if (away.has_value()) {
-            person->away = *away;
-        }
-        if (selected != nullptr && selected->server == &server &&
-                IrcEquals(selected->target, entry.first, server.case_mapping)) {
-            selected_buffer = &entry.second;
-        }
+    if (selected == nullptr || selected->server != &server) {
+        return;
     }
-    if (selected_buffer != nullptr) {
-        this->UpdatePeople(selected_buffer);
+    auto found = std::find_if(changed.begin(), changed.end(), [&](const auto &target) {
+        return IrcEquals(target, selected->target, server.case_mapping);
+    });
+    if (found != changed.end()) {
+        this->UpdatePeople(this->FindBuffer(server, selected->target));
     }
 }
 
 void IrcClientFrame::RemovePerson(Server &server, Buffer &buffer, const std::string &nick) {
-    buffer.people.erase(
-            std::remove_if(buffer.people.begin(), buffer.people.end(), [&](const Person &person) {
-                return IrcEquals(person.nick, nick, server.case_mapping);
-            }),
-            buffer.people.end());
+    this->session_.RemovePerson(server, buffer, nick);
 }
 
 Buffer *IrcClientFrame::FindBuffer(Server &server, const std::string &target) {
-    auto found = std::find_if(server.buffers.begin(), server.buffers.end(), [&](const auto &entry) {
-        return IrcEquals(entry.first, target, server.case_mapping);
-    });
-    return found == server.buffers.end() ? nullptr : &found->second;
+    return this->session_.FindBuffer(server, target);
 }
 
 void IrcClientFrame::SetChannelState(Server &server, const std::string &channel, ChannelState state) {
-    // Update the state, deadline, and membership as one transition.
-    auto &buffer = this->EnsureBuffer(server, channel, BufferKind::Channel);
-    buffer.channel_state = state;
-    if (state == ChannelState::Joining) {
-        buffer.request_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    } else if (!buffer.history_loading) {
-        buffer.request_deadline = std::chrono::steady_clock::time_point();
+    auto existing = this->FindBuffer(server, channel);
+    auto &buffer = this->session_.SetChannelState(
+            server, channel, state, std::chrono::steady_clock::now());
+    if (existing == nullptr) {
+        this->AddBufferTreeItem(server, channel, buffer);
+        this->tree_->Expand(server.tree_item);
     }
-    if (state != ChannelState::Joined) {
-        buffer.people.clear();
-    }
+
+    // Publish the state and membership changes to the selected view.
     this->UpdateBufferLabel(server, channel, buffer);
     auto selected = this->SelectedItem();
     if (selected != nullptr && selected->server == &server &&
@@ -115,201 +53,42 @@ void IrcClientFrame::SetChannelState(Server &server, const std::string &channel,
 }
 
 void IrcClientFrame::HandleISupport(Server &server, const IrcMessage &message) {
-    // Cache protocol behavior advertised by the server's 005 tokens.
-    for (size_t i = 1; i + 1 < message.params.size(); ++i) {
-        auto equals = message.params[i].find('=');
-        auto name = message.params[i].substr(0, equals);
-        auto value = equals == std::string::npos ? "" : message.params[i].substr(equals + 1);
-        if (name == "CASEMAPPING" && !value.empty()) {
-            server.case_mapping = value;
-        } else if (name == "CHANTYPES" && !value.empty()) {
-            server.channel_types = value;
-        } else if (name == "CHATHISTORY") {
-            long limit;
-            if (wxString::FromUTF8(value).ToLong(&limit) && limit >= 0) {
-                server.history_limit = limit == 0 ? 1000 : limit;
-            }
-        } else if (name == "MSGREFTYPES") {
-            std::istringstream types(value);
-            std::string type;
-            std::vector<std::string> supported;
-            while (std::getline(types, type, ',')) {
-                if (type == "msgid" || type == "timestamp") {
-                    supported.push_back(type);
-                }
-            }
-            if (!supported.empty()) {
-                server.message_reference_types = std::move(supported);
-            }
-        } else if (name == "PREFIX" && !value.empty() && value[0] == '(') {
-            auto close = value.find(')');
-            if (close != std::string::npos && close + 1 < value.size()) {
-                server.prefix_modes = value.substr(1, close - 1);
-                server.prefix_symbols = value.substr(close + 1);
-            }
-        } else if (name == "CHANMODES") {
-            std::istringstream groups(value);
-            std::string group;
-            std::vector<std::string> modes;
-            while (std::getline(groups, group, ',')) {
-                modes.push_back(group);
-            }
-            if (modes.size() == 4) {
-                server.channel_modes_a = modes[0];
-                server.channel_modes_b = modes[1];
-                server.channel_modes_c = modes[2];
-            }
-        } else if (name == "WHOX") {
-            server.supports_whox = true;
-        }
-    }
+    this->session_.ApplyISupport(server, message);
 }
 
 void IrcClientFrame::HandleMode(Server &server, const IrcMessage &message) {
-    if (message.params.size() < 2) {
-        return;
-    }
-    // Apply user modes directly to the current client identity.
-    if (!this->IsChannel(server, message.params[0])) {
-        if (!IrcEquals(message.params[0], server.config.nickname, server.case_mapping)) {
-            return;
-        }
-        bool adding = true;
-        for (char mode : message.params[1]) {
-            if (mode == '+') {
-                adding = true;
-            } else if (mode == '-') {
-                adding = false;
-            } else if (adding) {
-                server.user_modes.insert(mode);
-            } else {
-                server.user_modes.erase(mode);
-            }
-        }
-        return;
-    }
-
-    // Walk channel mode signs while consuming only required parameters.
-    auto &buffer = this->EnsureBuffer(server, message.params[0], BufferKind::Channel);
-    bool adding = true;
-    size_t parameter = 2;
-    for (char mode : message.params[1]) {
-        if (mode == '+') {
-            adding = true;
-            continue;
-        }
-        if (mode == '-') {
-            adding = false;
-            continue;
-        }
-
-        bool prefix_mode = server.prefix_modes.find(mode) != std::string::npos;
-        bool takes_parameter = prefix_mode || server.channel_modes_a.find(mode) != std::string::npos ||
-                server.channel_modes_b.find(mode) != std::string::npos ||
-                (adding && server.channel_modes_c.find(mode) != std::string::npos);
-        std::string argument;
-        if (takes_parameter && parameter < message.params.size()) {
-            argument = message.params[parameter++];
-        }
-
-        // Update privileges, list modes, and ordinary channel modes.
-        if (prefix_mode && !argument.empty()) {
-            auto person = std::find_if(buffer.people.begin(), buffer.people.end(), [&](const Person &candidate) {
-                return IrcEquals(candidate.nick, argument, server.case_mapping);
-            });
-            if (person == buffer.people.end()) {
-                continue;
-            }
-            auto prefix_position = server.prefix_modes.find(mode);
-            if (prefix_position >= server.prefix_symbols.size()) {
-                continue;
-            }
-            auto symbol = server.prefix_symbols[prefix_position];
-            person->prefixes.erase(
-                    std::remove(person->prefixes.begin(), person->prefixes.end(), symbol),
-                    person->prefixes.end());
-            if (adding) {
-                person->prefixes += symbol;
-                std::sort(person->prefixes.begin(), person->prefixes.end(), [&](char left, char right) {
-                    return server.prefix_symbols.find(left) < server.prefix_symbols.find(right);
-                });
-            }
-        } else if (adding && server.channel_modes_a.find(mode) != std::string::npos) {
-            auto &arguments = buffer.modes[mode];
-            if (std::find(arguments.begin(), arguments.end(), argument) == arguments.end()) {
-                arguments.push_back(argument);
-            }
-        } else if (!adding && server.channel_modes_a.find(mode) != std::string::npos) {
-            auto found = buffer.modes.find(mode);
-            if (found != buffer.modes.end()) {
-                found->second.erase(
-                        std::remove(found->second.begin(), found->second.end(), argument),
-                        found->second.end());
-                if (found->second.empty()) {
-                    buffer.modes.erase(found);
-                }
-            }
-        } else if (adding) {
-            buffer.modes[mode].clear();
-            if (!argument.empty()) {
-                buffer.modes[mode].push_back(argument);
-            }
-        } else {
-            buffer.modes.erase(mode);
-        }
-    }
+    auto people_changed = this->session_.ApplyMode(server, message);
     auto selected = this->SelectedItem();
-    if (selected != nullptr && selected->server == &server &&
+    if (people_changed && selected != nullptr && selected->server == &server &&
             IrcEquals(selected->target, message.params[0], server.case_mapping)) {
-        this->UpdatePeople(&buffer);
+        this->UpdatePeople(this->FindBuffer(server, message.params[0]));
     }
 }
 
 void IrcClientFrame::RenameNick(Server &server, const std::string &old_nick, const std::string &new_nick) {
-    // Rename and re-sort the person in every shared buffer.
-    for (auto &entry : server.buffers) {
-        auto person = std::find_if(entry.second.people.begin(), entry.second.people.end(), [&](const Person &candidate) {
-            return IrcEquals(candidate.nick, old_nick, server.case_mapping);
-        });
-        if (person != entry.second.people.end()) {
-            person->nick = new_nick;
-            std::sort(entry.second.people.begin(), entry.second.people.end(), [&](const Person &left, const Person &right) {
-                return IrcCasefold(left.nick, server.case_mapping) <
-                        IrcCasefold(right.nick, server.case_mapping);
-            });
+    auto result = this->session_.RenameNick(server, old_nick, new_nick);
+
+    // Retarget the wx tree item when a direct-message buffer was renamed.
+    if (result.renamed_query.has_value()) {
+        auto old_name = result.renamed_query->first;
+        auto item = this->BufferTreeItem(server, old_name);
+        if (item.IsOk()) {
+            auto data = static_cast<BufferTreeData *>(this->tree_->GetItemData(item));
+            data->target = new_nick;
+            auto tree_node = server.buffer_tree_items.extract(old_name);
+            tree_node.key() = new_nick;
+            server.buffer_tree_items.insert(std::move(tree_node));
         }
+        this->UpdateBufferLabel(server, new_nick, *this->FindBuffer(server, new_nick));
     }
 
-    // Rename a direct-message buffer without discarding its state.
-    auto query = std::find_if(server.buffers.begin(), server.buffers.end(), [&](const auto &entry) {
-        return entry.second.kind == BufferKind::Query &&
-                IrcEquals(entry.first, old_nick, server.case_mapping);
-    });
-    if (query != server.buffers.end()) {
-        auto data = static_cast<BufferTreeData *>(this->tree_->GetItemData(query->second.tree_item));
-        data->target = new_nick;
-        this->UpdateBufferLabel(server, new_nick, query->second);
-        auto node = server.buffers.extract(query);
-        node.key() = new_nick;
-        server.buffers.insert(std::move(node));
-    }
-
-    // Update persistent query and self-nickname state.
-    for (auto &saved : server.config.queries) {
-        if (IrcEquals(saved, old_nick, server.case_mapping)) {
-            saved = new_nick;
-        }
-    }
-    if (IrcEquals(server.config.nickname, old_nick, server.case_mapping)) {
-        server.config.nickname = new_nick;
-    }
-    if (server.saved) {
+    // Persist identity changes and refresh the selected people list.
+    if (server.saved && result.config_changed) {
         this->SaveServers();
     }
     auto selected = this->SelectedItem();
     if (selected != nullptr && selected->server == &server && !selected->target.empty()) {
-        auto buffer = this->FindBuffer(server, selected->target);
-        this->UpdatePeople(buffer);
+        this->UpdatePeople(this->FindBuffer(server, selected->target));
     }
 }
 
@@ -626,37 +405,18 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
 }
 
 void IrcClientFrame::HandleUserStateMessage(Server &server, const IrcMessage &message) {
-    if (message.command == "ACCOUNT" && !message.params.empty()) {
-        this->UpdatePerson(server, message.Nick(), message.params[0], "", "", std::nullopt);
+    auto changed = this->session_.ApplyUserStateMessage(server, message);
+
+    // Refresh only when the selected people list received new metadata.
+    auto selected = this->SelectedItem();
+    if (selected == nullptr || selected->server != &server) {
         return;
     }
-    if (message.command == "AWAY") {
-        this->UpdatePerson(server, message.Nick(), "", "", "", !message.params.empty());
-        return;
-    }
-    if (message.command == "CHGHOST" && message.params.size() >= 2) {
-        this->UpdatePerson(server, message.Nick(), "", message.params[0], message.params[1], std::nullopt);
-        return;
-    }
-    if (message.command == "354" && message.params.size() >= 8 && message.params[1] == "152") {
-        this->UpdatePerson(
-                server,
-                message.params[5],
-                message.params[6],
-                message.params[3],
-                message.params[4],
-                message.params[7].find('G') != std::string::npos);
-        return;
-    }
-    if (message.command == "352" && message.params.size() >= 7) {
-        this->UpdatePerson(
-                server,
-                message.params[5],
-                "",
-                message.params[2],
-                message.params[3],
-                message.params[6].find('G') != std::string::npos);
-        return;
+    auto found = std::find_if(changed.begin(), changed.end(), [&](const auto &target) {
+        return IrcEquals(target, selected->target, server.case_mapping);
+    });
+    if (found != changed.end()) {
+        this->UpdatePeople(this->FindBuffer(server, selected->target));
     }
 }
 
@@ -1043,7 +803,7 @@ void IrcClientFrame::HandleModernMessage(Server &server, const IrcMessage &messa
             this->RebuildTree();
             auto renamed = this->FindBuffer(server, new_name);
             if (renamed != nullptr) {
-                this->tree_->SelectItem(renamed->tree_item);
+                this->tree_->SelectItem(this->BufferTreeItem(server, new_name));
                 this->Append(server, new_name, "* " + message.Nick() + " renamed " + old_name +
                         " to " + new_name);
             }
@@ -1152,19 +912,9 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
         this->HandleISupport(server, message);
     }
 
-    // Handle connection control before messages that require registration.
-    bool connection_message = (message.command == "PING" && !message.params.empty()) ||
-            (message.command == "PONG" && !server.ping_token.empty() && !message.params.empty() &&
-                    message.params.back() == server.ping_token) ||
-            (message.command == "433" && server.state == ConnectionState::Connecting) ||
-            message.command == "CAP" ||
-            (message.command == "AUTHENTICATE" && server.sasl_in_progress &&
-                    !message.params.empty() && message.params[0] == "+") ||
-            (message.command == "903" && server.sasl_in_progress) ||
-            ((message.command == "902" || message.command == "904" || message.command == "905" ||
-                    message.command == "906" || message.command == "907") && server.sasl_in_progress) ||
-            message.command == "001";
-    if (connection_message) {
+    // Let the portable session classify protocol families before applying UI effects.
+    auto route = this->session_.RouteMessage(server, message);
+    if (route == IrcMessageRoute::Connection) {
         this->HandleConnectionMessage(server, message);
         return;
     }
@@ -1173,7 +923,7 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
     }
 
     // Complete a pending IRCv3 account-registration transaction.
-    if (message.command == "REGISTER" && message.params.size() >= 3 &&
+    if (route == IrcMessageRoute::AccountRegistration &&
             this->registration_server_ == &server && this->registration_dialog_ != nullptr) {
         if (Lowercase(message.params[0]) == "success" &&
                 server.registration_password.GetSize() != 0) {
@@ -1201,73 +951,51 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
     }
 
     // Feed asynchronous LIST rows into the active dialog without blocking the UI.
-    if (message.command == "322" && message.params.size() >= 4) {
+    if (route == IrcMessageRoute::ListRow) {
         if (this->join_dialog_ != nullptr && this->join_dialog_server_ == &server) {
             this->join_dialog_->AddChannel(message.params[1], message.params[2], message.params[3]);
         }
         return;
     }
-    if (message.command == "321" || message.command == "323") {
+    if (route == IrcMessageRoute::ListBoundary) {
         return;
     }
 
     // Route person metadata notifications and WHO replies.
-    bool user_state_message = (message.command == "ACCOUNT" && !message.params.empty()) ||
-            message.command == "AWAY" ||
-            (message.command == "CHGHOST" && message.params.size() >= 2) ||
-            (message.command == "354" && message.params.size() >= 8 && message.params[1] == "152") ||
-            (message.command == "352" && message.params.size() >= 7);
-    if (user_state_message) {
+    if (route == IrcMessageRoute::UserState) {
         this->HandleUserStateMessage(server, message);
         return;
     }
 
     // Route channel membership and nickname changes.
-    bool membership_message = (message.command == "JOIN" && !message.params.empty()) ||
-            (message.command == "353" && message.params.size() >= 4) ||
-            (message.command == "PART" && !message.params.empty()) ||
-            (message.command == "KICK" && message.params.size() >= 2) ||
-            message.command == "QUIT" ||
-            (message.command == "NICK" && !message.params.empty());
-    if (membership_message) {
+    if (route == IrcMessageRoute::Membership) {
         this->HandleMembershipMessage(server, message);
         return;
     }
 
     // Route topic and mode state updates.
-    bool channel_state_message = (message.command == "332" && message.params.size() >= 3) ||
-            (message.command == "331" && message.params.size() >= 2) ||
-            (message.command == "TOPIC" && message.params.size() >= 2) ||
-            message.command == "MODE" ||
-            (message.command == "324" && message.params.size() >= 3) ||
-            (message.command == "221" && message.params.size() >= 2);
-    if (channel_state_message) {
+    if (route == IrcMessageRoute::ChannelState) {
         this->HandleChannelStateMessage(server, message);
         return;
     }
 
     // Route structured standard replies before generic numerics.
-    if (((message.command == "FAIL" || message.command == "WARN" || message.command == "NOTE") &&
-                message.params.size() >= 3) || message.command == "ACK") {
+    if (route == IrcMessageRoute::StandardReply) {
         this->HandleStandardReplyMessage(server, message);
         return;
     }
 
     // Route IRCv3 message features and presence notifications.
-    bool modern_message = (message.command == "TAGMSG" && !message.params.empty()) ||
-            (message.command == "REDACT" && message.params.size() >= 2) ||
-            (message.command == "RENAME" && message.params.size() >= 2) ||
-            ((message.command == "730" || message.command == "731") && !message.params.empty());
-    if (modern_message) {
+    if (route == IrcMessageRoute::Modern) {
         this->HandleModernMessage(server, message);
         return;
     }
-    if (this->HandleJoinErrorMessage(server, message)) {
+    if (route == IrcMessageRoute::JoinError && this->HandleJoinErrorMessage(server, message)) {
         return;
     }
 
     // Render the server-owned WHOIS idle duration instead of its generic suffix.
-    if (message.command == "317" && message.params.size() >= 3) {
+    if (route == IrcMessageRoute::WhoisIdle) {
         long idle_seconds;
         if (wxString::FromUTF8(message.params[2]).ToLong(&idle_seconds) && idle_seconds >= 0) {
             auto remaining = idle_seconds;
@@ -1301,19 +1029,18 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
     }
 
     // Route user-visible chat and notice content.
-    if ((message.command == "PRIVMSG" || message.command == "NOTICE") && message.params.size() >= 2) {
+    if (route == IrcMessageRoute::Chat) {
         this->HandleChatMessage(server, message);
         return;
     }
 
     // Show registration, MOTD, and error text in the server buffer.
-    if (!message.command.empty() && std::isdigit(static_cast<unsigned char>(message.command[0])) &&
-            !message.params.empty()) {
+    if (route == IrcMessageRoute::Numeric) {
         this->Append(
                 server,
                 this->MessageFromIrc(
                         server, "", MessageType::Status, message, message.params.back()));
-    } else if (message.command == "ERROR" && !message.params.empty()) {
+    } else if (route == IrcMessageRoute::Error) {
         this->Append(
                 server,
                 this->MessageFromIrc(

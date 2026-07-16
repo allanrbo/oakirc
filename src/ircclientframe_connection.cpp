@@ -506,8 +506,7 @@ bool IrcClientFrame::SendComposedMessage(
 }
 
 void IrcClientFrame::EndCapabilityNegotiation(Server &server) {
-    this->Send(server, "CAP END");
-    server.cap_ended = true;
+    this->Send(server, this->session_.EndCapabilityNegotiation(server));
 }
 
 void IrcClientFrame::SendSaslPlainResponse(Server &server) {
@@ -578,142 +577,21 @@ bool IrcClientFrame::ApplyStsPolicy(Server &server, const std::string &value) {
     return false;
 }
 
-void IrcClientFrame::FinishCapabilityList(Server &server) {
-    // Apply STS before requesting capabilities on the current connection.
-    auto sts = server.offered_capability_values.find("sts");
-    if (sts != server.offered_capability_values.end() && this->ApplyStsPolicy(server, sts->second)) {
-        return;
-    }
-
-    // Request independent IRCv3 features supported by the server.
-    std::vector<std::string> requested;
-    for (auto capability : {
-            "message-tags", "server-time", "batch", "draft/chathistory", "echo-message",
-            "account-tag", "account-notify", "extended-join", "away-notify", "multi-prefix",
-            "userhost-in-names", "draft/channel-rename", "draft/message-redaction",
-            "draft/account-registration"}) {
-        if (server.offered_capabilities.count(capability) != 0) {
-            requested.push_back(capability);
-        }
-    }
-    if (server.offered_capabilities.count("labeled-response") != 0 &&
-            server.offered_capabilities.count("batch") != 0) {
-        requested.push_back("labeled-response");
-    }
-    if (server.offered_capabilities.count("standard-replies") != 0) {
-        requested.push_back("standard-replies");
-    }
-
-    // Enable multiline only when its required limits and batching are usable.
-    if (server.offered_capabilities.count("draft/multiline") != 0 &&
-            server.offered_capabilities.count("batch") != 0) {
-        auto value = server.offered_capability_values["draft/multiline"];
-        std::istringstream tokens(value);
-        std::string token;
-        while (std::getline(tokens, token, ',')) {
-            auto equals = token.find('=');
-            auto name = token.substr(0, equals);
-            unsigned long limit;
-            if (equals != std::string::npos &&
-                    wxString::FromUTF8(token.substr(equals + 1)).ToULong(&limit)) {
-                if (name == "max-bytes") {
-                    server.multiline_max_bytes = limit;
-                } else if (name == "max-lines") {
-                    server.multiline_max_lines = limit;
-                }
-            }
-        }
-        if (server.multiline_max_bytes != 0) {
-            requested.push_back("draft/multiline");
-        }
-    }
-
-    // Require SASL whenever the profile contains an account.
-    if (!server.config.account.empty()) {
-        if (server.offered_capabilities.count("sasl") == 0) {
-            this->Disconnect(server, "Server does not support SASL authentication.");
-            return;
-        }
-        requested.push_back("sasl");
-    }
-
-    // Finish immediately when there is nothing to negotiate.
-    if (requested.empty()) {
-        this->EndCapabilityNegotiation(server);
-        return;
-    }
-
-    // Send all compatible requests in one CAP REQ command.
-    std::string line = "CAP REQ :";
-    for (size_t i = 0; i < requested.size(); ++i) {
-        if (i != 0) {
-            line += " ";
-        }
-        line += requested[i];
-    }
-    this->Send(server, line);
-}
-
 void IrcClientFrame::HandleCapabilityMessage(Server &server, const IrcMessage &message) {
-    if (message.params.size() < 3) {
+    auto actions = this->session_.HandleCapabilityMessage(server, message);
+
+    // Persist STS through wxConfig, or reconnect immediately for an upgrade.
+    if (actions.sts_policy.has_value() && this->ApplyStsPolicy(server, *actions.sts_policy)) {
+        return;
+    }
+    if (actions.disconnect_reason.has_value()) {
+        this->Disconnect(server, wxString::FromUTF8(*actions.disconnect_reason));
         return;
     }
 
-    // Accumulate a possibly multiline capability listing.
-    auto subcommand = message.params[1];
-    if (subcommand == "LS") {
-        bool continued = message.params.size() >= 4 && message.params[2] == "*";
-        std::istringstream capabilities(message.params.back());
-        std::string capability;
-        while (capabilities >> capability) {
-            auto value = capability.find('=');
-            auto name = capability.substr(0, value);
-            server.offered_capabilities.insert(name);
-            server.offered_capability_values[name] =
-                    value == std::string::npos ? "" : capability.substr(value + 1);
-        }
-        if (!continued) {
-            this->FinishCapabilityList(server);
-        }
-        return;
-    }
-
-    // Apply newly advertised STS policies during an established session.
-    if (subcommand == "NEW") {
-        std::istringstream capabilities(message.params.back());
-        std::string capability;
-        while (capabilities >> capability) {
-            auto equals = capability.find('=');
-            if (capability.substr(0, equals) == "sts" && equals != std::string::npos) {
-                this->ApplyStsPolicy(server, capability.substr(equals + 1));
-            }
-        }
-        return;
-    }
-
-    // Record accepted capabilities and begin SASL when negotiated.
-    if (subcommand == "ACK") {
-        std::istringstream capabilities(message.params.back());
-        std::string capability;
-        while (capabilities >> capability) {
-            server.enabled_capabilities.insert(capability.substr(0, capability.find('=')));
-        }
-        if (server.enabled_capabilities.count("sasl") != 0 && !server.config.account.empty()) {
-            server.sasl_in_progress = true;
-            server.connection_stage = "SASL authentication";
-            server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-            this->Send(server, "AUTHENTICATE PLAIN");
-            return;
-        }
-    }
-
-    // End negotiation after the final ACK or a nonfatal rejection.
-    if ((subcommand == "ACK" || subcommand == "NAK") && !server.cap_ended) {
-        if (subcommand == "NAK" && !server.config.account.empty()) {
-            this->Disconnect(server, "Server rejected SASL authentication.");
-            return;
-        }
-        this->EndCapabilityNegotiation(server);
+    // Send the protocol commands selected by the portable session.
+    for (auto &line : actions.lines) {
+        this->Send(server, line);
     }
 }
 

@@ -728,7 +728,7 @@ void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
             buffer->view_follow_bottom = false;
             buffer->view_anchor = result.message_index;
             buffer->view_anchor_at_bottom = false;
-            this->tree_->SelectItem(buffer->tree_item);
+            this->tree_->SelectItem(this->BufferTreeItem(*result.server, result.target));
         }
     }
     this->DisplaySelection();

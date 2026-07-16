@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "clientstate.h"
+#include "ircsession.h"
 
 class BufferTreeData;
 class JoinChannelDialog;
@@ -38,6 +39,7 @@ private:
     // Retain connection health, server state, and input state.
     wxTimer health_timer_;
     std::vector<std::unique_ptr<Server>> servers_;
+    IrcSession session_;
     InputHistory input_history_;
     std::vector<std::string> completion_candidates_;
     size_t completion_index_ = 0;
@@ -76,6 +78,7 @@ private:
     // Maintain the buffer tree and visible transcript.
     bool IsChannel(const Server &server, const std::string &target) const;
     bool BufferMatchesFilter(const std::string &target) const;
+    wxTreeItemId BufferTreeItem(const Server &server, const std::string &target) const;
     void AddBufferTreeItem(Server &server, const std::string &target, Buffer &buffer);
     void RebuildTree();
     Buffer &EnsureBuffer(Server &server, const std::string &target, BufferKind kind);
@@ -185,7 +188,6 @@ private:
     void EndCapabilityNegotiation(Server &server);
     void SendSaslPlainResponse(Server &server);
     bool ApplyStsPolicy(Server &server, const std::string &value);
-    void FinishCapabilityList(Server &server);
     void HandleCapabilityMessage(Server &server, const IrcMessage &message);
     void OnTransportEvent(wxThreadEvent &event);
     void UpdateConnectionStatus(std::chrono::steady_clock::time_point now);

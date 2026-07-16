@@ -26,13 +26,14 @@ void IrcClientFrame::Join(Server &server, const std::string &channel) {
 
     // Selecting an existing joined channel does not require another JOIN.
     this->buffer_filter_->SetValue("");
+    auto item = this->BufferTreeItem(server, channel);
     if (buffer.channel_state == ChannelState::Joined) {
-        this->tree_->SelectItem(buffer.tree_item);
+        this->tree_->SelectItem(item);
         return;
     }
 
     // Reveal the requested buffer and publish the pending join state.
-    this->tree_->SelectItem(buffer.tree_item);
+    this->tree_->SelectItem(item);
     this->SetChannelState(server, channel, ChannelState::Joining);
     this->SendLabeled(server, "JOIN " + channel);
 }
@@ -59,7 +60,7 @@ void IrcClientFrame::Query(Server &server, const std::string &nick) {
     }
     auto &buffer = this->EnsureBuffer(server, nick, BufferKind::Query);
     this->buffer_filter_->SetValue("");
-    this->tree_->SelectItem(buffer.tree_item);
+    this->tree_->SelectItem(this->BufferTreeItem(server, nick));
 
     // Fetch existing conversation history only for newly opened queries.
     if (new_query && this->CanRequestHistory(server)) {
