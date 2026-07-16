@@ -194,6 +194,7 @@ count=0
     assert any("PRIVMSG #integration :\x01ACTION waves\x01" in line for line in wire)
     assert "history line" in transcript
     assert "live line" in transcript
+    assert "integration joined" not in transcript
     assert "Saturday, July 11, 2026" in transcript
     assert "Sunday, July 12, 2026" in transcript
     assert "[18:01]" in transcript

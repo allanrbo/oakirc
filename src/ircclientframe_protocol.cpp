@@ -316,20 +316,9 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
         } else if (reference[0] == '-') {
             auto batch = server.history_batches.find(reference.substr(1));
             if (batch != server.history_batches.end()) {
-                auto target = batch->second.target;
                 auto completed = std::move(batch->second);
                 server.history_batches.erase(batch);
                 this->MergeHistory(server, std::move(completed));
-                auto pending = std::find_if(
-                        server.pending_join_messages.begin(),
-                        server.pending_join_messages.end(),
-                        [&](const auto &join) {
-                            return IrcEquals(join.first, target, server.case_mapping);
-                        });
-                if (pending != server.pending_join_messages.end()) {
-                    this->Append(server, std::move(pending->second));
-                    server.pending_join_messages.erase(pending);
-                }
             }
             auto targets = server.history_targets_batches.find(reference.substr(1));
             if (targets != server.history_targets_batches.end()) {
@@ -421,7 +410,7 @@ void IrcClientFrame::HandleUserStateMessage(Server &server, const IrcMessage &me
 }
 
 void IrcClientFrame::HandleMembershipMessage(Server &server, const IrcMessage &message) {
-    // Add joins immediately, delaying the self-join line until history merges.
+    // Apply every join to membership, without adding self-joins to the transcript.
     if (message.command == "JOIN" && !message.params.empty()) {
         auto channel = message.params[0];
         auto &buffer = this->EnsureBuffer(server, channel, BufferKind::Channel);
@@ -429,26 +418,24 @@ void IrcClientFrame::HandleMembershipMessage(Server &server, const IrcMessage &m
         if (message.params.size() >= 2) {
             this->UpdatePerson(server, message.Nick(), message.params[1], "", "", false);
         }
-        auto join_message = this->MessageFromIrc(
-                server,
-                channel,
-                MessageType::Join,
-                message,
-                "* " + message.Nick() + " joined");
-        if (IrcEquals(message.Nick(), server.config.nickname, server.case_mapping)) {
+        if (!this->session_.ShouldDisplayJoin(server, message)) {
             buffer.channel_state = ChannelState::Joined;
             this->UpdateBufferLabel(server, channel, buffer);
             this->SendLabeled(
                     server,
                     server.supports_whox ? "WHO " + channel + " %tcuhnaf,152" : "WHO " + channel);
             if (this->CanRequestHistory(server)) {
-                server.pending_join_messages[channel] = join_message;
                 this->RequestLatestHistory(server, channel);
-            } else {
-                this->Append(server, std::move(join_message));
             }
         } else {
-            this->Append(server, std::move(join_message));
+            this->Append(
+                    server,
+                    this->MessageFromIrc(
+                            server,
+                            channel,
+                            MessageType::Join,
+                            message,
+                            "* " + message.Nick() + " joined"));
         }
         auto selected = this->SelectedItem();
         if (selected != nullptr && selected->server == &server &&
@@ -686,16 +673,6 @@ void IrcClientFrame::HandleStandardReplyMessage(Server &server, const IrcMessage
                     target = message.params[i];
                     buffer->history_loading = false;
                     buffer->history_catchup_reference.clear();
-                    auto pending = std::find_if(
-                            server.pending_join_messages.begin(),
-                            server.pending_join_messages.end(),
-                            [&](const auto &join) {
-                                return IrcEquals(join.first, target, server.case_mapping);
-                            });
-                    if (pending != server.pending_join_messages.end()) {
-                        this->Append(server, std::move(pending->second));
-                        server.pending_join_messages.erase(pending);
-                    }
                     break;
                 }
             }

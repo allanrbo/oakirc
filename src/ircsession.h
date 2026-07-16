@@ -89,6 +89,7 @@ public:
             const std::string &current_timestamp) const;
     bool HasMessage(const ServerState &server, const BufferMessage &candidate) const;
     IrcMessageRoute RouteMessage(const ServerState &server, const IrcMessage &message) const;
+    bool ShouldDisplayJoin(const ServerState &server, const IrcMessage &message) const;
 
     std::string EndCapabilityNegotiation(ServerState &server) const;
     IrcSessionActions HandleCapabilityMessage(

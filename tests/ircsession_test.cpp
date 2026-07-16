@@ -118,11 +118,34 @@ bool TestHistoricalMessageRouting() {
            Check(message.message_id == "42", "historical message ID was not retained") &&
            Check(message.timestamp == "2026-07-15T12:00:00.000Z", "server timestamp was not retained");
 }
+
+bool TestSelfJoinVisibility() {
+    //
+    // Arrange
+    //
+    IrcSession session;
+    ServerState server;
+    server.config.nickname = "allan";
+    auto self_join = IrcMessage::Parse(":allan!u@h JOIN #chat");
+    auto other_join = IrcMessage::Parse(":alice!u@h JOIN #chat");
+
+    //
+    // Act
+    //
+    auto display_self = session.ShouldDisplayJoin(server, self_join);
+    auto display_other = session.ShouldDisplayJoin(server, other_join);
+
+    //
+    // Assert
+    //
+    return Check(!display_self, "self-JOIN was marked for display") &&
+           Check(display_other, "another user's JOIN was suppressed");
+}
 }  // namespace
 
 int main() {
     if (!TestCapabilityNegotiation() || !TestChannelStateAndModes() || !TestHistoryRequest() ||
-            !TestHistoricalMessageRouting()) {
+            !TestHistoricalMessageRouting() || !TestSelfJoinVisibility()) {
         return 1;
     }
     return 0;

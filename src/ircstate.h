@@ -174,7 +174,6 @@ struct ServerState {
     std::map<std::string, HistoryTargetsBatch> history_targets_batches;
     std::map<std::string, std::string> response_batches;
     std::map<std::string, MultilineBatch> multiline_batches;
-    std::map<std::string, BufferMessage> pending_join_messages;
     bool cap_ended = false;
 
     // Track reconnect and connection-health state.

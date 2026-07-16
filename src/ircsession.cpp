@@ -520,6 +520,12 @@ IrcMessageRoute IrcSession::RouteMessage(
     return IrcMessageRoute::None;
 }
 
+bool IrcSession::ShouldDisplayJoin(
+        const ServerState &server,
+        const IrcMessage &message) const {
+    return !IrcEquals(message.Nick(), server.config.nickname, server.case_mapping);
+}
+
 std::string IrcSession::EndCapabilityNegotiation(ServerState &server) const {
     server.cap_ended = true;
     return "CAP END";

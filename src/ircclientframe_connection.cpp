@@ -179,7 +179,6 @@ void IrcClientFrame::StartConnection(Server &server) {
     server.history_batches.clear();
     server.history_targets_batches.clear();
     server.response_batches.clear();
-    server.pending_join_messages.clear();
 
     // Reset server-advertised protocol behavior to IRC defaults.
     server.case_mapping = "rfc1459";
