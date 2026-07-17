@@ -88,6 +88,7 @@ struct Buffer {
     size_t unread_count = 0;
     UnreadKind unread_kind = UnreadKind::None;
     std::optional<size_t> first_unread;
+    std::optional<size_t> read_marker;
     std::string last_read_message_id;
     std::string last_read_timestamp;
     InputHistory input_history;

@@ -1,6 +1,16 @@
 TODO
 ====
 
+We should have much more than 500 msgs per buffer at a time actually.
+
+We need to make searching more sophisticated: should be a find next and find prev. And also when we reach the end either direction, it should offer to scroll up to fetch more history either direction and then continue searching with the newly fetched history.
+
+When a new message arrives while scrolled to somewhere that is not the bottom, then we should not scroll to the bottom. But the channel should show as having unread message, as if we were in the channel. It should only show as read when we have scrolled all the way to the bottom.
+
+When we are scrolled to the bottom and resize to the window, it should stick the last line to the bottom even when resizing the window. Note that we don't need to do this when in any other scroll position (or if its easiest to always do this, then fine. Whatever is easiest).
+
+
+
 FOR DISCUSSION
 ==============
 
@@ -9,6 +19,8 @@ Discuss native soju.im/bouncer-networks support. The client currently works with
 
 DONE
 ====
+Show a "New messages" divider at the first unread message from the previous buffer visit.
+
 Explain that account registration is an optional IRCv3 draft/account-registration helper and that other networks may use bespoke procedures.
 
 Keep Add/Edit Server open behind account registration, then return the registered account and retained password to that dialog.

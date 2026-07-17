@@ -90,6 +90,7 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
     auto previous_window_size = buffer.view_end - buffer.view_start;
     size_t anchor_offset = 0;
     std::optional<BufferMessage> view_anchor;
+    std::optional<BufferMessage> read_marker;
     if (buffer.view_initialized && buffer.view_start < buffer.messages.size()) {
         auto anchor = buffer.view_start;
         while (anchor < buffer.view_end && this->ShouldHideMessage(server, buffer.messages[anchor])) {
@@ -99,6 +100,9 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
             anchor_offset = anchor - buffer.view_start;
             view_anchor = buffer.messages[anchor];
         }
+    }
+    if (buffer.read_marker.has_value() && *buffer.read_marker < buffer.messages.size()) {
+        read_marker = buffer.messages[*buffer.read_marker];
     }
 
     // Mark a server-retention gap before the first recoverable message.
@@ -143,6 +147,22 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
         return left.timestamp < right.timestamp;
     });
     this->EnforceMessageLimit(server);
+
+    // Relocate the displayed read divider after chronological insertion.
+    if (read_marker.has_value()) {
+        buffer.read_marker.reset();
+        for (size_t i = 0; i < buffer.messages.size(); ++i) {
+            auto &message = buffer.messages[i];
+            bool same_message = !read_marker->message_id.empty() ?
+                    message.message_id == read_marker->message_id :
+                    message.timestamp == read_marker->timestamp && message.sender == read_marker->sender &&
+                            message.type == read_marker->type && message.text == read_marker->text;
+            if (same_message) {
+                buffer.read_marker = i;
+                break;
+            }
+        }
+    }
 
     // Relocate the old window anchor after chronological insertion.
     std::optional<size_t> anchor_index;

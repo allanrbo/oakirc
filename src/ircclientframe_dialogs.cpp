@@ -657,6 +657,7 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
             messages.erase(std::remove_if(messages.begin(), messages.end(),
                     [&](const auto &message) { return this->ShouldIgnore(*server, message); }), messages.end());
             entry.second.view_initialized = false;
+            entry.second.read_marker.reset();
             this->RecalculateUnread(*server, entry.first, entry.second);
         }
         this->RebuildMessageIndex(*server);

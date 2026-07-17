@@ -490,7 +490,7 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
         this->AppendStyledText("[Beginning of available history]\n", muted);
     }
 
-    // Render visible messages with a separator at the first unread item.
+    // Render visible messages with the divider captured when this buffer was opened.
     int visible_rows = std::max(
             1,
             this->chat_output_->GetClientSize().y / this->chat_output_->GetCharHeight() - 1);
@@ -505,8 +505,8 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
                 messages_after_anchor >= visible_rows) {
             scroll_marker_position = this->chat_output_->GetLastPosition();
         }
-        if (buffer.first_unread.has_value() && *buffer.first_unread == i) {
-            this->AppendStyledText("[Unread messages]\n", muted);
+        if (buffer.read_marker.has_value() && *buffer.read_marker == i) {
+            this->AppendStyledText("[New messages]\n", muted);
         }
         this->AppendRenderedMessage(buffer.messages[i]);
         if (anchor_position >= 0) {
@@ -642,6 +642,13 @@ void IrcClientFrame::EnforceMessageLimit(Server &server) {
                 container.buffer->view_anchor.reset();
             } else {
                 *container.buffer->view_anchor -= container.remove;
+            }
+        }
+        if (container.buffer->read_marker.has_value()) {
+            if (*container.buffer->read_marker < container.remove) {
+                container.buffer->read_marker.reset();
+            } else {
+                *container.buffer->read_marker -= container.remove;
             }
         }
         this->RecalculateUnread(server, container.target, *container.buffer);
@@ -1007,15 +1014,17 @@ void IrcClientFrame::OnTreeSelection(wxTreeEvent &event) {
                 old_buffer->view_follow_bottom = old_buffer->view_end == old_buffer->messages.size() &&
                         old_buffer->view_scroll + this->chat_output_->GetScrollThumb(wxVERTICAL) >=
                                 this->chat_output_->GetScrollRange(wxVERTICAL) - 1;
+                old_buffer->read_marker.reset();
             }
         }
     }
 
-    // Mark the newly selected conversation as read before displaying it.
+    // Capture its previous read boundary before consuming the unread state.
     auto selected = this->SelectedItem();
     if (selected != nullptr && !selected->target.empty()) {
         auto buffer = this->FindBuffer(*selected->server, selected->target);
         if (buffer != nullptr) {
+            buffer->read_marker = buffer->first_unread;
             this->MarkBufferRead(*selected->server, selected->target, *buffer);
             if (selected->server->saved) {
                 this->SaveServers();
@@ -1044,6 +1053,7 @@ void IrcClientFrame::OnActivate(wxActivateEvent &event) {
         if (selected != nullptr && !selected->target.empty()) {
             auto buffer = this->FindBuffer(*selected->server, selected->target);
             if (buffer != nullptr) {
+                buffer->read_marker = buffer->first_unread;
                 this->MarkBufferRead(*selected->server, selected->target, *buffer);
                 if (selected->server->saved) {
                     this->SaveServers();
