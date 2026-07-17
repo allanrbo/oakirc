@@ -51,6 +51,12 @@ private:
     std::string rendered_date_;
     std::string connection_status_;
     std::string typing_indicator_;
+    std::string search_query_;
+    unsigned long search_server_id_ = 0;
+    std::string search_target_;
+    std::optional<size_t> search_message_index_;
+    std::optional<BufferMessage> search_anchor_;
+    int search_waiting_direction_ = 0;
     std::chrono::steady_clock::time_point last_status_update_;
     Server *status_server_ = nullptr;
     ConnectionState status_connection_state_ = ConnectionState::Disconnected;
@@ -153,6 +159,7 @@ private:
     void RequestCatchupHistory(Server &server, const std::string &target, const std::string &reference);
     void RequestHistorySince(Server &server, const std::string &target, const std::string &timestamp);
     void RequestOlderHistory(Server &server, const std::string &target);
+    void RequestNewerHistory(Server &server, const std::string &target);
     void RequestHistoryTargets(Server &server, const std::string &upper_timestamp);
     void MergeHistory(Server &server, HistoryBatch batch);
 
@@ -271,8 +278,12 @@ private:
     // Handle settings, ignore rules, and transcript search.
     void OnSettings(wxCommandEvent &event);
     void OnIgnoreRules(wxCommandEvent &event);
-    void SelectSearchMatch(const wxString &query);
+    void StartBufferSearch(int direction);
+    void FindBufferMatch(int direction);
+    void ContinueBufferSearchAfterHistory(Server &server, const std::string &target);
     void OnFindBuffer(wxCommandEvent &event);
+    void OnFindNext(wxCommandEvent &event);
+    void OnFindPrevious(wxCommandEvent &event);
     void OnFindAllBuffers(wxCommandEvent &event);
 
     // Show license, command, and application information.

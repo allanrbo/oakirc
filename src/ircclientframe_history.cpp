@@ -70,6 +70,17 @@ void IrcClientFrame::RequestOlderHistory(Server &server, const std::string &targ
     }
 }
 
+void IrcClientFrame::RequestNewerHistory(Server &server, const std::string &target) {
+    auto request = this->session_.PrepareNewerHistory(
+            server, target, std::chrono::steady_clock::now());
+    if (request.state_changed) {
+        this->DisplaySelection();
+    }
+    if (request.line.has_value()) {
+        this->SendLabeled(server, *request.line);
+    }
+}
+
 void IrcClientFrame::RequestHistoryTargets(Server &server, const std::string &upper_timestamp) {
     auto line = this->session_.PrepareHistoryTargets(server, upper_timestamp);
     if (line.has_value()) {
@@ -203,6 +214,9 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
     if (batch.can_mark_complete && (batch.end || batch.messages.empty())) {
         buffer.history_complete = true;
     }
+    if (batch.newer && (batch.end || batch.messages.empty())) {
+        buffer.newer_history_complete = true;
+    }
     std::string next_reference;
     if (!batch.catchup_reference.empty()) {
         if (batch.overlaps_catchup || missing_history) {
@@ -217,6 +231,7 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
     if (selected_target) {
         this->DisplaySelection();
     }
+    this->ContinueBufferSearchAfterHistory(server, batch.target);
 
     // Continue catch-up until the local boundary or server retention limit.
     if (!next_reference.empty()) {

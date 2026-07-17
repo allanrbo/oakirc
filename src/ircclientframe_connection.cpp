@@ -677,6 +677,11 @@ void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
             } else if (buffer.history_loading) {
                 buffer.history_loading = false;
                 buffer.history_catchup_reference.clear();
+                if (server->id == this->search_server_id_ &&
+                        IrcEquals(entry.first, this->search_target_, server->case_mapping)) {
+                    this->search_waiting_direction_ = 0;
+                    this->search_anchor_.reset();
+                }
                 this->Append(*server, entry.first, "History request timed out.");
             }
         }

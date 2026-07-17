@@ -119,6 +119,8 @@ void IrcClientFrame::CreateMenus() {
     // Build the search and preferences menu.
     auto *edit_menu = new wxMenu;
     edit_menu->Append(ID_FindBuffer, "&Find in Buffer...\tCtrl-F");
+    edit_menu->Append(ID_FindNext, "Find &Next\tF3");
+    edit_menu->Append(ID_FindPrevious, "Find &Previous\tShift-F3");
     edit_menu->Append(ID_FindAllBuffers, "Find in &All Buffers...\tCtrl-Shift-F");
     edit_menu->AppendSeparator();
     edit_menu->Append(ID_IgnoreRules, "&Ignore Rules...");
@@ -143,6 +145,8 @@ void IrcClientFrame::CreateMenus() {
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnShowCertificate, this, ID_ShowCertificate);
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnJoinChannel, this, ID_JoinChannel);
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnFindBuffer, this, ID_FindBuffer);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnFindNext, this, ID_FindNext);
+    this->Bind(wxEVT_MENU, &IrcClientFrame::OnFindPrevious, this, ID_FindPrevious);
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnFindAllBuffers, this, ID_FindAllBuffers);
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnIgnoreRules, this, ID_IgnoreRules);
     this->Bind(wxEVT_MENU, &IrcClientFrame::OnSettings, this, wxID_PREFERENCES);

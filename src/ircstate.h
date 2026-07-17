@@ -81,7 +81,9 @@ struct Buffer {
     bool history_request_prepend = false;
     bool history_request_initial = false;
     bool history_request_catchup = false;
+    bool history_request_newer = false;
     std::string history_catchup_reference;
+    bool newer_history_complete = false;
     std::chrono::steady_clock::time_point request_deadline;
 
     // Retain read state independently from the rendered transcript.
@@ -115,6 +117,7 @@ struct HistoryBatch {
     std::vector<BufferMessage> messages;
     size_t bytes = 0;
     bool prepend = false;
+    bool newer = false;
     bool can_mark_complete = false;
     bool end = false;
     std::string catchup_reference;

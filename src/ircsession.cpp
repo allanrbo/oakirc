@@ -780,6 +780,7 @@ HistoryRequestResult IrcSession::PrepareLatestHistory(
     ensured.buffer->history_request_prepend = false;
     ensured.buffer->history_request_initial = reference.empty();
     ensured.buffer->history_request_catchup = !reference.empty();
+    ensured.buffer->history_request_newer = false;
     ensured.buffer->history_catchup_reference = reference;
     result.state_changed = true;
     result.line = "CHATHISTORY LATEST " + target + " * " + std::to_string(server.history_limit);
@@ -803,6 +804,7 @@ HistoryRequestResult IrcSession::PrepareCatchupHistory(
     result.buffer->history_request_prepend = false;
     result.buffer->history_request_initial = false;
     result.buffer->history_request_catchup = true;
+    result.buffer->history_request_newer = false;
     result.state_changed = true;
     result.line = "CHATHISTORY BEFORE " + target + " " + reference + " " +
             std::to_string(server.history_limit);
@@ -825,6 +827,7 @@ HistoryRequestResult IrcSession::PrepareHistorySince(
     ensured.buffer->history_request_prepend = false;
     ensured.buffer->history_request_initial = false;
     ensured.buffer->history_request_catchup = false;
+    ensured.buffer->history_request_newer = false;
     ensured.buffer->history_catchup_reference.clear();
     result.state_changed = true;
     result.line = "CHATHISTORY LATEST " + target + " timestamp=" + timestamp + " " +
@@ -856,9 +859,42 @@ HistoryRequestResult IrcSession::PrepareOlderHistory(
     result.buffer->history_request_prepend = true;
     result.buffer->history_request_initial = false;
     result.buffer->history_request_catchup = false;
+    result.buffer->history_request_newer = false;
     result.buffer->history_catchup_reference.clear();
     result.state_changed = true;
     result.line = "CHATHISTORY BEFORE " + target + " " + reference + " " +
+            std::to_string(server.history_limit);
+    return result;
+}
+
+HistoryRequestResult IrcSession::PrepareNewerHistory(
+        ServerState &server,
+        const std::string &target,
+        std::chrono::steady_clock::time_point now) const {
+    HistoryRequestResult result;
+    result.buffer = this->FindBuffer(server, target);
+    if (result.buffer == nullptr || !this->CanRequestHistory(server) ||
+            result.buffer->history_loading || result.buffer->newer_history_complete) {
+        return result;
+    }
+
+    auto reference = this->HistoryReference(
+            server, this->HistoryBoundary(*result.buffer, false));
+    if (reference.empty()) {
+        result.buffer->newer_history_complete = true;
+        result.state_changed = true;
+        return result;
+    }
+
+    result.buffer->history_loading = true;
+    result.buffer->request_deadline = now + std::chrono::seconds(30);
+    result.buffer->history_request_prepend = false;
+    result.buffer->history_request_initial = false;
+    result.buffer->history_request_catchup = false;
+    result.buffer->history_request_newer = true;
+    result.buffer->history_catchup_reference.clear();
+    result.state_changed = true;
+    result.line = "CHATHISTORY AFTER " + target + " " + reference + " " +
             std::to_string(server.history_limit);
     return result;
 }

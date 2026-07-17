@@ -295,6 +295,7 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
             HistoryBatch batch;
             batch.target = message.params[2];
             batch.prepend = buffer->history_request_prepend;
+            batch.newer = buffer->history_request_newer;
             batch.can_mark_complete = buffer->history_request_prepend || buffer->history_request_initial;
             batch.end = message.tags.count("draft/chathistory-end") != 0;
             if (buffer->history_request_catchup) {
@@ -303,6 +304,7 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
             buffer->history_request_prepend = false;
             buffer->history_request_initial = false;
             buffer->history_request_catchup = false;
+            buffer->history_request_newer = false;
             server.history_batches[reference.substr(1)] = std::move(batch);
         } else if (reference[0] == '+' && message.params.size() >= 2 &&
                 message.params[1] == "draft/chathistory-targets") {
@@ -717,6 +719,11 @@ void IrcClientFrame::HandleStandardReplyMessage(Server &server, const IrcMessage
                     target = message.params[i];
                     buffer->history_loading = false;
                     buffer->history_catchup_reference.clear();
+                    if (server.id == this->search_server_id_ &&
+                            IrcEquals(target, this->search_target_, server.case_mapping)) {
+                        this->search_waiting_direction_ = 0;
+                        this->search_anchor_.reset();
+                    }
                     break;
                 }
             }

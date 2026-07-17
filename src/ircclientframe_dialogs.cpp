@@ -665,32 +665,182 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
     this->DisplaySelection();
 }
 
-void IrcClientFrame::SelectSearchMatch(const wxString &query) {
-    // Search after the current selection, wrapping once to the start.
-    auto transcript = this->chat_output_->GetValue().Lower();
-    auto needle = query.Lower();
-    long start;
-    long end;
-    this->chat_output_->GetSelection(&start, &end);
-    auto position = transcript.find(needle, end);
-    if (position == wxString::npos) {
-        position = transcript.find(needle);
-    }
-    if (position == wxString::npos) {
-        wxMessageBox("No matching message was found.", "Find", wxOK | wxICON_INFORMATION, this);
+void IrcClientFrame::StartBufferSearch(int direction) {
+    if (this->SelectedItem() == nullptr) {
         return;
     }
 
-    // Reveal and focus the matching range in the transcript.
-    this->chat_output_->SetSelection(position, position + query.size());
-    this->chat_output_->ShowPosition(position);
-    this->chat_output_->SetFocus();
+    // Start a new search in the current server or conversation buffer.
+    wxTextEntryDialog dialog(this, "Find text in the current buffer:", "Find in Buffer");
+    if (dialog.ShowModal() == wxID_OK && !dialog.GetValue().empty()) {
+        auto selected = this->SelectedItem();
+        this->search_query_ = dialog.GetValue().ToStdString(wxMBConvUTF8());
+        this->search_server_id_ = selected->server->id;
+        this->search_target_ = selected->target;
+        this->search_message_index_.reset();
+        this->search_anchor_.reset();
+        this->search_waiting_direction_ = 0;
+        this->FindBufferMatch(direction);
+    }
+}
+
+void IrcClientFrame::FindBufferMatch(int direction) {
+    auto selected = this->SelectedItem();
+    if (selected == nullptr || this->search_query_.empty()) {
+        return;
+    }
+
+    // Restart from the appropriate edge after changing buffers.
+    if (selected->server->id != this->search_server_id_ ||
+            !IrcEquals(selected->target, this->search_target_, selected->server->case_mapping)) {
+        this->search_server_id_ = selected->server->id;
+        this->search_target_ = selected->target;
+        this->search_message_index_.reset();
+    }
+    this->search_waiting_direction_ = 0;
+    this->search_anchor_.reset();
+
+    auto buffer = selected->target.empty() ? nullptr :
+            this->FindBuffer(*selected->server, selected->target);
+    auto &messages = buffer == nullptr ? selected->server->messages : buffer->messages;
+    auto first = buffer == nullptr && messages.size() > 2000 ? messages.size() - 2000 : 0;
+    auto needle = wxString::FromUTF8(this->search_query_).Lower();
+    if (this->search_message_index_.has_value() && *this->search_message_index_ >= messages.size()) {
+        this->search_message_index_.reset();
+    }
+
+    // Search the retained structured messages in the requested direction.
+    std::optional<size_t> match;
+    if (direction > 0) {
+        auto start = this->search_message_index_.has_value() ?
+                *this->search_message_index_ + 1 : first;
+        for (size_t i = std::max(start, first); i < messages.size(); ++i) {
+            if (!this->ShouldHideMessage(*selected->server, messages[i]) &&
+                    wxString::FromUTF8(FormatBufferMessage(messages[i])).Lower().find(needle) !=
+                            wxString::npos) {
+                match = i;
+                break;
+            }
+        }
+    } else {
+        auto start = this->search_message_index_.value_or(messages.size());
+        for (size_t i = std::min(start, messages.size()); i > first; --i) {
+            if (!this->ShouldHideMessage(*selected->server, messages[i - 1]) &&
+                    wxString::FromUTF8(FormatBufferMessage(messages[i - 1])).Lower().find(needle) !=
+                            wxString::npos) {
+                match = i - 1;
+                break;
+            }
+        }
+    }
+
+    // Rewindow a conversation around the match and select its rendered line.
+    if (match.has_value()) {
+        this->search_message_index_ = match;
+        auto line = wxString::FromUTF8(FormatBufferMessage(messages[*match]));
+        if (buffer != nullptr) {
+            buffer->view_start = *match > 1000 ? *match - 1000 : 0;
+            buffer->view_end = std::min(buffer->view_start + 2000, buffer->messages.size());
+            buffer->view_scroll = 0;
+            buffer->view_initialized = true;
+            buffer->view_follow_bottom = false;
+            buffer->view_anchor = match;
+            buffer->view_anchor_at_bottom = false;
+            this->DisplaySelection();
+        }
+        auto position = this->chat_output_->GetValue().find(line);
+        if (position != wxString::npos) {
+            this->chat_output_->SetSelection(position, position + line.size());
+            this->chat_output_->ShowPosition(position);
+            this->chat_output_->SetFocus();
+        }
+        return;
+    }
+
+    // Offer to extend a conversation search beyond locally retained history.
+    bool can_fetch = buffer != nullptr && selected->server->state == ConnectionState::Connected &&
+            this->CanRequestHistory(*selected->server) && !buffer->history_loading &&
+            (direction < 0 ? !buffer->history_complete : !buffer->newer_history_complete);
+    auto direction_name = direction < 0 ? "earlier" : "later";
+    if (can_fetch && wxMessageBox(
+            "No " + wxString(direction_name) +
+                    " match was found in loaded history. Fetch more from the server and continue?",
+            "Find", wxYES_NO | wxICON_QUESTION, this) == wxYES) {
+        if (this->search_message_index_.has_value()) {
+            this->search_anchor_ = messages[*this->search_message_index_];
+        } else if (!messages.empty()) {
+            this->search_anchor_ = direction < 0 ? messages.front() : messages.back();
+        }
+        this->search_waiting_direction_ = direction;
+        if (direction < 0) {
+            this->RequestOlderHistory(*selected->server, selected->target);
+        } else {
+            this->RequestNewerHistory(*selected->server, selected->target);
+        }
+        if (!buffer->history_loading) {
+            this->search_waiting_direction_ = 0;
+            this->search_anchor_.reset();
+        }
+        return;
+    }
+
+    wxMessageBox(
+            "No " + wxString(direction_name) + " matching message was found.",
+            "Find", wxOK | wxICON_INFORMATION, this);
+}
+
+void IrcClientFrame::ContinueBufferSearchAfterHistory(
+        Server &server,
+        const std::string &target) {
+    if (this->search_waiting_direction_ == 0 || server.id != this->search_server_id_ ||
+            !IrcEquals(target, this->search_target_, server.case_mapping)) {
+        return;
+    }
+    auto buffer = this->FindBuffer(server, target);
+    if (buffer == nullptr) {
+        return;
+    }
+
+    // Relocate the pre-fetch edge so only newly fetched messages are searched next.
+    this->search_message_index_.reset();
+    if (this->search_anchor_.has_value()) {
+        for (size_t i = 0; i < buffer->messages.size(); ++i) {
+            auto &message = buffer->messages[i];
+            bool same_message = !this->search_anchor_->message_id.empty() ?
+                    message.message_id == this->search_anchor_->message_id :
+                    message.timestamp == this->search_anchor_->timestamp &&
+                            message.sender == this->search_anchor_->sender &&
+                            message.type == this->search_anchor_->type &&
+                            message.text == this->search_anchor_->text;
+            if (same_message) {
+                this->search_message_index_ = i;
+                break;
+            }
+        }
+    }
+    auto direction = this->search_waiting_direction_;
+    this->search_waiting_direction_ = 0;
+    this->search_anchor_.reset();
+    this->FindBufferMatch(direction);
 }
 
 void IrcClientFrame::OnFindBuffer(wxCommandEvent &event) {
-    wxTextEntryDialog dialog(this, "Find text in the current buffer:", "Find in Buffer");
-    if (dialog.ShowModal() == wxID_OK && !dialog.GetValue().empty()) {
-        this->SelectSearchMatch(dialog.GetValue());
+    this->StartBufferSearch(1);
+}
+
+void IrcClientFrame::OnFindNext(wxCommandEvent &event) {
+    if (this->search_query_.empty()) {
+        this->StartBufferSearch(1);
+    } else {
+        this->FindBufferMatch(1);
+    }
+}
+
+void IrcClientFrame::OnFindPrevious(wxCommandEvent &event) {
+    if (this->search_query_.empty()) {
+        this->StartBufferSearch(-1);
+    } else {
+        this->FindBufferMatch(-1);
     }
 }
 

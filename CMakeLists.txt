@@ -215,6 +215,13 @@ if(BUILD_TESTING)
                         $<TARGET_FILE:ircclient>
             )
             set_tests_properties(window_layout_integration_test PROPERTIES TIMEOUT 20)
+            add_test(
+                NAME search_history_integration_test
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/search_history_integration_test.py
+                        $<TARGET_FILE:ircclient>
+            )
+            set_tests_properties(search_history_integration_test PROPERTIES TIMEOUT 25)
         endif()
     endif()
 endif()

@@ -58,6 +58,8 @@ enum
     ID_ShowCertificate,
     ID_JoinChannel,
     ID_FindBuffer,
+    ID_FindNext,
+    ID_FindPrevious,
     ID_FindAllBuffers,
     ID_IgnoreRules,
     ID_TransportEvent

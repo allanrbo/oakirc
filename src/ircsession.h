@@ -121,6 +121,10 @@ public:
             ServerState &server,
             const std::string &target,
             std::chrono::steady_clock::time_point now) const;
+    HistoryRequestResult PrepareNewerHistory(
+            ServerState &server,
+            const std::string &target,
+            std::chrono::steady_clock::time_point now) const;
     std::optional<std::string> PrepareHistoryTargets(
             const ServerState &server,
             const std::string &upper_timestamp) const;

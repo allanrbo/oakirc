@@ -223,12 +223,40 @@ bool TestMessageIndex() {
            Check(has_untagged, "untagged message content was not indexed") &&
            Check(!session.HasMessage(server, untagged), "removed message remained indexed");
 }
+
+bool TestNewerHistoryRequest() {
+    //
+    // Arrange
+    //
+    IrcSession session;
+    ServerState server;
+    server.enabled_capabilities = {"batch", "draft/chathistory"};
+    server.history_limit = 1000;
+    BufferMessage latest;
+    latest.message_id = "message-42";
+    latest.type = MessageType::Chat;
+    server.buffers["#chat"].messages.push_back(latest);
+
+    //
+    // Act
+    //
+    auto request = session.PrepareNewerHistory(
+            server, "#chat", std::chrono::steady_clock::now());
+
+    //
+    // Assert
+    //
+    return Check(request.line == "CHATHISTORY AFTER #chat msgid=message-42 1000",
+                   "newer history command was incorrect") &&
+           Check(request.buffer->history_request_newer,
+                   "newer history request state was not retained");
+}
 }  // namespace
 
 int main() {
     if (!TestCapabilityNegotiation() || !TestChannelStateAndModes() || !TestHistoryRequest() ||
             !TestHistoricalMessageRouting() || !TestSelfJoinVisibility() || !TestWhoxUserState() ||
-            !TestMalformedSaslFailure() || !TestMessageIndex()) {
+            !TestMalformedSaslFailure() || !TestMessageIndex() || !TestNewerHistoryRequest()) {
         return 1;
     }
     return 0;
