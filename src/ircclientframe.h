@@ -205,8 +205,9 @@ private:
     void ScheduleReconnect(Server &server);
 
     // Send IRC output and compose single or multiline messages.
-    void Send(Server &server, const std::string &line);
-    void SendLabeled(Server &server, const std::string &line);
+    bool Send(Server &server, const std::string &line);
+    std::string LabelLine(Server &server, const std::string &line);
+    bool SendLabeled(Server &server, const std::string &line);
     void TraceProtocol(Server &server, bool incoming, const std::string &line);
     void AppendProtocolTraceLine(TranscriptTextCtrl &output, const ProtocolTraceEntry &entry);
     void AppendLocalMessage(
@@ -214,21 +215,24 @@ private:
             const std::string &target,
             const std::string &text,
             bool action);
-    void SendSingleMessage(
+    bool SendSingleMessage(
             Server &server,
             const std::string &target,
             const std::string &text,
-            bool action);
+            bool action,
+            const std::string &tags = "");
     bool SendMultilineMessage(
             Server &server,
             const std::string &target,
             const std::string &text,
-            bool action);
+            bool action,
+            const std::string &tags = "");
     bool SendComposedMessage(
             Server &server,
             const std::string &target,
             std::string text,
-            bool action);
+            bool action,
+            const std::string &tags = "");
 
     // Negotiate IRCv3 capabilities, SASL, and STS.
     void EndCapabilityNegotiation(Server &server);

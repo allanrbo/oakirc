@@ -33,7 +33,7 @@ def run_server(
                     timings["registration"] = time.monotonic()
                     connection.sendall(
                         b":test CAP * LS :message-tags server-time batch draft/chathistory "
-                        b"echo-message labeled-response standard-replies\r\n"
+                        b"labeled-response standard-replies\r\n"
                     )
                 elif command == "CAP" and "REQ" in line:
                     capabilities = line.split(" :", 1)[1]
@@ -153,6 +153,8 @@ history_since=2026-07-12T09:00:00.000Z
     screenshot.close()
     responsive_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     responsive_screenshot.close()
+    rejected_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    rejected_screenshot.close()
 
     #
     # Act
@@ -199,6 +201,32 @@ history_since=2026-07-12T09:00:00.000Z
         transcript = subprocess.run(
             ["tesseract", screenshot.name, "stdout"], capture_output=True, text=True, check=True
         ).stdout
+
+        reply_text = "r" * 400
+        subprocess.run(
+            ["xdotool", "type", "--clearmodifiers", "/reply old " + reply_text], check=True
+        )
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and sum(
+            ";+reply=old PRIVMSG #integration" in line for line in wire
+        ) < 2:
+            time.sleep(0.05)
+
+        rejected_notice = "SHOULD NOT APPEAR " + "x" * 480
+        subprocess.run(
+            ["xdotool", "type", "--clearmodifiers", "/notice #integration " + rejected_notice],
+            check=True,
+        )
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+        time.sleep(0.3)
+        subprocess.run(["import", "-window", window, rejected_screenshot.name], check=True)
+        rejected_transcript = subprocess.run(
+            ["tesseract", rejected_screenshot.name, "stdout"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
         with open(config.name) as saved_config:
             saved_profile = saved_config.read()
         with open(state_path) as saved_state_file:
@@ -214,6 +242,7 @@ history_since=2026-07-12T09:00:00.000Z
         os.unlink(state_path)
         os.unlink(screenshot.name)
         os.unlink(responsive_screenshot.name)
+        os.unlink(rejected_screenshot.name)
 
     #
     # Assert
@@ -231,6 +260,9 @@ history_since=2026-07-12T09:00:00.000Z
     assert any("CHATHISTORY LATEST #integration" in line for line in wire)
     assert timings["history"] - timings["registration"] < 1
     assert any("PRIVMSG #integration :\x01ACTION waves\x01" in line for line in wire)
+    assert sum(";+reply=old PRIVMSG #integration" in line for line in wire) == 2
+    assert not any("NOTICE #integration :SHOULD NOT APPEAR" in line for line in wire)
+    assert "SHOULD NOT APPEAR" not in rejected_transcript
     assert "history line" in transcript
     assert "live line" in transcript
     assert "integration joined" not in transcript

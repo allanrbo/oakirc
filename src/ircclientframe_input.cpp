@@ -191,7 +191,25 @@ bool IrcClientFrame::HandleCommand(const std::string &input) {
         if (selected == nullptr || selected->target.empty() || message_id.empty() || text.empty()) {
             this->Append(*server, "", "Usage: /reply message-id message");
         } else {
-            this->Send(*server, "@+reply=" + message_id + " PRIVMSG " + selected->target + " :" + text);
+            // Encode the reference as one IRCv3 tag value before composing the reply.
+            std::string escaped_message_id;
+            for (char byte : message_id) {
+                if (byte == '\\') {
+                    escaped_message_id += "\\\\";
+                } else if (byte == ';') {
+                    escaped_message_id += "\\:";
+                } else if (byte == ' ') {
+                    escaped_message_id += "\\s";
+                } else if (byte == '\r') {
+                    escaped_message_id += "\\r";
+                } else if (byte == '\n') {
+                    escaped_message_id += "\\n";
+                } else {
+                    escaped_message_id += byte;
+                }
+            }
+            return this->SendComposedMessage(
+                    *server, selected->target, text, false, "@+reply=" + escaped_message_id);
         }
     } else if (command == "react") {
         // Escape the reaction for use as an IRCv3 client-only tag.
@@ -251,8 +269,8 @@ bool IrcClientFrame::HandleCommand(const std::string &input) {
         if (target.empty() || text.empty()) {
             this->Append(*server, "", "Usage: /notice target message");
         } else {
-            this->SendLabeled(*server, "NOTICE " + target + " :" + text);
-            if (server->enabled_capabilities.count("echo-message") == 0) {
+            bool sent = this->SendLabeled(*server, "NOTICE " + target + " :" + text);
+            if (sent && server->enabled_capabilities.count("echo-message") == 0) {
                 BufferMessage message;
                 message.timestamp = CurrentTimestamp();
                 message.sender = server->config.nickname;

@@ -267,18 +267,19 @@ void IrcClientFrame::ScheduleReconnect(Server &server) {
     server.reconnect_timer->StartOnce(delay * 1000);
 }
 
-void IrcClientFrame::Send(Server &server, const std::string &line) {
+bool IrcClientFrame::Send(Server &server, const std::string &line) {
     // Reject protocol overflow before handing the line to the transport worker.
     if (line.size() > 510) {
         this->Append(server, "", "IRC command exceeds the 512-byte protocol limit.");
-        return;
+        return false;
     }
     if (!server.transport_connected) {
         this->Append(server, "", "Not connected.");
-        return;
+        return false;
     }
     this->TraceProtocol(server, false, line);
     server.transport->Send(line, server.transport_generation);
+    return true;
 }
 
 void IrcClientFrame::TraceProtocol(Server &server, bool incoming, const std::string &line) {
@@ -319,16 +320,23 @@ void IrcClientFrame::TraceProtocol(Server &server, bool incoming, const std::str
     }
 }
 
-void IrcClientFrame::SendLabeled(Server &server, const std::string &line) {
+std::string IrcClientFrame::LabelLine(Server &server, const std::string &line) {
     if (server.enabled_capabilities.count("labeled-response") == 0) {
-        this->Send(server, line);
-        return;
+        return line;
     }
 
-    auto command_end = line.find(' ');
-    auto command = Lowercase(line.substr(0, command_end));
+    auto command_start = line.empty() || line[0] != '@' ? 0 : line.find(' ') + 1;
+    auto command_end = line.find(' ', command_start);
+    auto command = Lowercase(line.substr(command_start, command_end - command_start));
     auto label = command + "-" + std::to_string(++server.next_label);
-    this->Send(server, "@label=" + label + " " + line);
+    if (!line.empty() && line[0] == '@') {
+        return "@label=" + label + ";" + line.substr(1);
+    }
+    return "@label=" + label + " " + line;
+}
+
+bool IrcClientFrame::SendLabeled(Server &server, const std::string &line) {
+    return this->Send(server, this->LabelLine(server, line));
 }
 
 void IrcClientFrame::AppendLocalMessage(
@@ -367,11 +375,12 @@ void IrcClientFrame::AppendLocalMessage(
     this->Append(server, std::move(message));
 }
 
-void IrcClientFrame::SendSingleMessage(
+bool IrcClientFrame::SendSingleMessage(
             Server &server,
             const std::string &target,
             const std::string &text,
-            bool action) {
+            bool action,
+            const std::string &tags) {
     size_t start = 0;
     while (start < text.size()) {
         size_t end = std::min(start + 350, text.size());
@@ -381,17 +390,22 @@ void IrcClientFrame::SendSingleMessage(
         }
         auto chunk = text.substr(start, end - start);
         auto payload = action ? "\x01" "ACTION " + chunk + "\x01" : chunk;
-        this->SendLabeled(server, "PRIVMSG " + target + " :" + payload);
+        auto line = (tags.empty() ? "" : tags + " ") + "PRIVMSG " + target + " :" + payload;
+        if (!this->SendLabeled(server, line)) {
+            return false;
+        }
         this->AppendLocalMessage(server, target, chunk, action);
         start = end;
     }
+    return true;
 }
 
 bool IrcClientFrame::SendMultilineMessage(
             Server &server,
             const std::string &target,
             const std::string &text,
-            bool action) {
+            bool action,
+            const std::string &tags) {
     // Validate the complete IRC payload against the advertised byte limit.
     auto payload = action ? "\x01" "ACTION " + text + "\x01" : text;
     if (payload.size() > server.multiline_max_bytes) {
@@ -440,17 +454,33 @@ bool IrcClientFrame::SendMultilineMessage(
         return false;
     }
 
-    // Send the multiline batch and add a local echo when needed.
+    // Build and validate every complete wire line before opening the batch.
     auto batch = "multiline-" + std::to_string(++server.next_multiline_batch);
-    this->SendLabeled(server, "BATCH +" + batch + " draft/multiline " + target);
+    std::vector<std::string> lines;
+    lines.push_back(this->LabelLine(
+            server,
+            (tags.empty() ? "" : tags + " ") + "BATCH +" + batch + " draft/multiline " + target));
     for (auto &component : components) {
-        auto tags = "@batch=" + batch;
+        auto component_tags = "@batch=" + batch;
         if (component.second) {
-            tags += ";draft/multiline-concat";
+            component_tags += ";draft/multiline-concat";
         }
-        this->Send(server, tags + " PRIVMSG " + target + " :" + component.first);
+        lines.push_back(component_tags + " PRIVMSG " + target + " :" + component.first);
     }
-    this->Send(server, "BATCH -" + batch);
+    lines.push_back("BATCH -" + batch);
+    if (std::any_of(lines.begin(), lines.end(), [](const auto &line) {
+        return line.size() > 510;
+    })) {
+        this->Append(server, "", "IRC command exceeds the 512-byte protocol limit.");
+        return false;
+    }
+
+    // Enqueue the validated batch and echo only the fully accepted composition.
+    for (auto &line : lines) {
+        if (!this->Send(server, line)) {
+            return false;
+        }
+    }
     this->AppendLocalMessage(server, target, text, action);
     return true;
 }
@@ -459,15 +489,15 @@ bool IrcClientFrame::SendComposedMessage(
             Server &server,
             const std::string &target,
             std::string text,
-            bool action) {
+            bool action,
+            const std::string &tags) {
     // Use the simple path unless the composition contains line breaks.
     text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
     if (text.find('\n') == std::string::npos) {
-        this->SendSingleMessage(server, target, text, action);
-        return true;
+        return this->SendSingleMessage(server, target, text, action, tags);
     }
     if (server.enabled_capabilities.count("draft/multiline") != 0) {
-        return this->SendMultilineMessage(server, target, text, action);
+        return this->SendMultilineMessage(server, target, text, action, tags);
     }
 
     // Confirm a paste flood when the server cannot accept multiline batches.
@@ -487,7 +517,9 @@ bool IrcClientFrame::SendComposedMessage(
     std::string line;
     while (std::getline(lines, line)) {
         if (!line.empty()) {
-            this->SendSingleMessage(server, target, line, action);
+            if (!this->SendSingleMessage(server, target, line, action, tags)) {
+                return false;
+            }
         }
     }
     return true;
