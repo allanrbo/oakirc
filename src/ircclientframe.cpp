@@ -193,7 +193,6 @@ void IrcClientFrame::CreateContent() {
     // Keep the conversation and message entry in the center.
     auto *chat_sizer = new wxBoxSizer(wxVERTICAL);
     auto *topic_sizer = new wxBoxSizer(wxHORIZONTAL);
-    topic_sizer->Add(new wxStaticText(chat_panel, wxID_ANY, "Topic"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
     this->topic_ = new wxTextCtrl(chat_panel, wxID_ANY, wxEmptyString,
             wxDefaultPosition, wxDefaultSize, wxTE_READONLY);
     topic_sizer->Add(this->topic_, 1, wxEXPAND | wxRIGHT, 4);

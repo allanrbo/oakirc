@@ -9,6 +9,8 @@ Discuss native soju.im/bouncer-networks support. The client currently works with
 
 DONE
 ====
+Leave the topic field implicit without a redundant Topic label.
+
 Close the Protocol Trace window with Escape.
 
 Follow new Protocol Trace lines only when its native transcript is already at the bottom.
