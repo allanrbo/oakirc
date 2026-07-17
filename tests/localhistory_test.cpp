@@ -3,6 +3,7 @@
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <set>
 #include <string>
 
 namespace {
@@ -70,8 +71,57 @@ bool TestHistoryRoundTrip() {
     std::filesystem::remove_all(root);
     return result;
 }
+
+bool TestNewestHistoryRetention() {
+    //
+    // Arrange
+    //
+    auto root = std::filesystem::temp_directory_path() /
+            ("ircclient-localhistory-limit-" + std::to_string(
+                    std::chrono::steady_clock::now().time_since_epoch().count()));
+    LocalHistoryStore store(root.u8string());
+    ServerConfig server;
+    server.host = "irc.example";
+    server.port = 6697;
+    server.account = "alice";
+    BufferMessage message;
+    message.timestamp = "2026-07-17T12:00:00.000Z";
+    message.sender = "bob";
+    message.target = "#history";
+    message.type = MessageType::Chat;
+    message.text = "recent";
+    for (int index = 0; index < 30000; ++index) {
+        message.message_id = "recent-" + std::to_string(index);
+        store.Append(server, message);
+    }
+    message.message_id = "recent-0";
+    store.Append(server, message);
+    message.timestamp = "2020-01-01T00:00:00.000Z";
+    message.message_id = "old";
+    message.text = "older history fetched later";
+    store.Append(server, message);
+
+    //
+    // Act
+    //
+    auto loaded = store.Load(server, "#history");
+    std::set<std::string> message_ids;
+    for (auto &loaded_message : loaded) {
+        message_ids.insert(loaded_message.message_id);
+    }
+
+    //
+    // Assert
+    //
+    auto result = Check(loaded.size() == 30000, "history retention size changed") &&
+            Check(message_ids.size() == 30000, "duplicate history record was retained") &&
+            Check(message_ids.count("recent-0") == 1, "newer history record was discarded") &&
+            Check(message_ids.count("old") == 0, "old late-appended history record was retained");
+    std::filesystem::remove_all(root);
+    return result;
+}
 }  // namespace
 
 int main() {
-    return TestHistoryRoundTrip() ? 0 : 1;
+    return TestHistoryRoundTrip() && TestNewestHistoryRetention() ? 0 : 1;
 }

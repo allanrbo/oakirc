@@ -1,8 +1,8 @@
 #include "localhistory.h"
 
-#include <deque>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
 
 namespace {
@@ -209,6 +209,21 @@ bool ParseMessageType(const std::string &value, MessageType &type) {
 std::string JsonField(const std::string &name, const std::string &value) {
     return "\"" + name + "\":\"" + EscapeJson(value) + "\"";
 }
+
+std::string MessageIdentity(const BufferMessage &message) {
+    if (!message.message_id.empty()) {
+        return "id:" + message.message_id;
+    }
+    return "content:" + message.timestamp + '\0' + message.sender + '\0' +
+            message.target + '\0' + std::to_string(static_cast<int>(message.type)) + '\0' +
+            message.text;
+}
+
+struct RetainedHistoryRecord {
+    BufferMessage message;
+    size_t bytes = 0;
+    std::string identity;
+};
 }  // namespace
 
 LocalHistoryStore::LocalHistoryStore(const std::string &root) : root_(std::filesystem::u8path(root)) {}
@@ -267,8 +282,9 @@ std::vector<BufferMessage> LocalHistoryStore::Load(
         return {};
     }
 
-    // Retain only the newest records within the application's in-memory safety bounds.
-    std::deque<std::pair<BufferMessage, size_t>> retained;
+    // Retain the chronologically newest records even when older history was appended later.
+    std::multimap<std::string, RetainedHistoryRecord> retained;
+    std::set<std::string> retained_identities;
     size_t retained_bytes = 0;
     std::string line;
     while (std::getline(input, line)) {
@@ -293,19 +309,31 @@ std::vector<BufferMessage> LocalHistoryStore::Load(
         message.message_id = values["message_id"];
         message.reply_to = values["reply_to"];
         message.historical = true;
-        retained.push_back({std::move(message), line.size()});
+
+        // Ignore records already represented in the retained chronological window.
+        auto identity = MessageIdentity(message);
+        if (retained_identities.count(identity) != 0) {
+            continue;
+        }
+        auto timestamp = message.timestamp;
         retained_bytes += line.size();
+        retained_identities.insert(identity);
+        retained.emplace(std::move(timestamp),
+                RetainedHistoryRecord{std::move(message), line.size(), std::move(identity)});
+
+        // Discard the oldest records whenever either in-memory safety bound is exceeded.
         while (retained.size() > 30000 || retained_bytes > 100 * 1024 * 1024) {
-            retained_bytes -= retained.front().second;
-            retained.pop_front();
+            auto oldest = retained.begin();
+            retained_bytes -= oldest->second.bytes;
+            retained_identities.erase(oldest->second.identity);
+            retained.erase(oldest);
         }
     }
 
     std::vector<BufferMessage> result;
     result.reserve(retained.size());
-    while (!retained.empty()) {
-        result.push_back(std::move(retained.front().first));
-        retained.pop_front();
+    for (auto &entry : retained) {
+        result.push_back(std::move(entry.second.message));
     }
     return result;
 }
