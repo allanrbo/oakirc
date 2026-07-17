@@ -545,7 +545,8 @@ void IrcClientFrame::OnTreeMenu(wxTreeEvent &event) {
         auto target = selected->target;
         wxMenu menu;
         if (buffer->kind == BufferKind::Channel) {
-            if (buffer->desired_joined) {
+            if (buffer->channel_state == ChannelState::Joined ||
+                    buffer->channel_state == ChannelState::Joining) {
                 auto part_id = menu.Append(wxID_ANY, "Part")->GetId();
                 menu.Bind(wxEVT_MENU, [this, server, target](wxCommandEvent &event) {
                     auto buffer = this->FindBuffer(*server, target);
