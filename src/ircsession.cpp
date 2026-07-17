@@ -422,7 +422,7 @@ BufferMessage IrcSession::MessageFromIrc(
     } else if (!message.batch.empty()) {
         auto response = server.response_batches.find(message.batch);
         if (response != server.response_batches.end()) {
-            message.response_label = response->second;
+            message.response_label = response->second.label;
         }
     }
     auto reply = source.tags.find("+reply");

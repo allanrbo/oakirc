@@ -6,6 +6,7 @@ void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
     // Discard an incomplete discovery checkpoint before tearing down the transport.
     server.history_checkpoint_candidate.clear();
     server.history_targets_lower.clear();
+    server.history_targets_deadline = std::chrono::steady_clock::time_point();
     this->MarkPendingEchoesUnconfirmed(server);
     server.transport->Disconnect(++server.transport_generation);
 
@@ -222,6 +223,7 @@ void IrcClientFrame::StartConnection(Server &server) {
     server.history_batches.clear();
     server.history_targets_batches.clear();
     server.response_batches.clear();
+    server.expired_batches.clear();
 
     // Reset server-advertised protocol behavior to IRC defaults.
     server.case_mapping = "rfc1459";
@@ -281,6 +283,7 @@ void IrcClientFrame::Disconnect(Server &server, const wxString &reason) {
     server.reconnect_timer->Stop();
     server.history_checkpoint_candidate.clear();
     server.history_targets_lower.clear();
+    server.history_targets_deadline = std::chrono::steady_clock::time_point();
     this->MarkPendingEchoesUnconfirmed(server);
     if (server.saved && !registering) {
         this->SaveServers();
@@ -808,6 +811,15 @@ void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
                 this->Append(*server, entry.first, "Join timed out.");
                 this->UpdateBufferLabel(*server, entry.first, buffer);
             } else if (buffer.history_loading) {
+                for (auto batch = server->history_batches.begin();
+                        batch != server->history_batches.end();) {
+                    if (IrcEquals(batch->second.target, entry.first, server->case_mapping)) {
+                        server->expired_batches[batch->first] = now + std::chrono::seconds(60);
+                        batch = server->history_batches.erase(batch);
+                    } else {
+                        ++batch;
+                    }
+                }
                 buffer.history_loading = false;
                 buffer.history_catchup_reference.clear();
                 if (server->id == this->search_server_id_ &&
@@ -816,6 +828,45 @@ void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
                     this->search_anchor_.reset();
                 }
                 this->Append(*server, entry.first, "History request timed out.");
+            }
+        }
+
+        // Expire server-driven batches even when no buffer request owns them.
+        if (server->history_targets_deadline.time_since_epoch().count() != 0 &&
+                server->history_targets_deadline <= now) {
+            for (auto &batch : server->history_targets_batches) {
+                server->expired_batches[batch.first] = now + std::chrono::seconds(60);
+            }
+            server->history_targets_batches.clear();
+            server->history_targets_lower.clear();
+            server->history_checkpoint_candidate.clear();
+            server->history_targets_deadline = std::chrono::steady_clock::time_point();
+            this->Append(*server, "", "History target request timed out.");
+        }
+        for (auto batch = server->multiline_batches.begin();
+                batch != server->multiline_batches.end();) {
+            if (batch->second.deadline > now) {
+                ++batch;
+                continue;
+            }
+            server->expired_batches[batch->first] = now + std::chrono::seconds(60);
+            batch = server->multiline_batches.erase(batch);
+            this->Append(*server, "", "Discarded an incomplete multiline message.");
+        }
+        for (auto batch = server->response_batches.begin();
+                batch != server->response_batches.end();) {
+            if (batch->second.deadline > now) {
+                ++batch;
+                continue;
+            }
+            server->expired_batches[batch->first] = now + std::chrono::seconds(60);
+            batch = server->response_batches.erase(batch);
+        }
+        for (auto batch = server->expired_batches.begin(); batch != server->expired_batches.end();) {
+            if (batch->second <= now) {
+                batch = server->expired_batches.erase(batch);
+            } else {
+                ++batch;
             }
         }
         if (typing_changed && server.get() == this->SelectedServer()) {

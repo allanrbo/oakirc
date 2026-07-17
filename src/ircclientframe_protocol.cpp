@@ -296,15 +296,31 @@ void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &m
 }
 
 bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &message) {
+    // Ignore late components from a batch whose request already timed out.
+    auto tagged_batch = message.tags.find("batch");
+    if (tagged_batch != message.tags.end() &&
+            server.expired_batches.count(tagged_batch->second) != 0) {
+        return true;
+    }
+
     // Open or close history, multiline, and labeled-response batches.
     if (message.command == "BATCH" && !message.params.empty()) {
         auto reference = message.params[0];
         if (reference.empty()) {
             return true;
         }
+        auto batch_name = reference.substr(1);
+        auto now = std::chrono::steady_clock::now();
+        if (reference[0] == '+') {
+            server.expired_batches.erase(batch_name);
+        } else if (reference[0] == '-' && server.expired_batches.erase(batch_name) != 0) {
+            return true;
+        }
         if (reference[0] == '+' && message.params.size() >= 3 && message.params[1] == "chathistory") {
             auto buffer = this->FindBuffer(server, message.params[2]);
-            if (buffer == nullptr) {
+            if (buffer == nullptr || !buffer->history_loading ||
+                    buffer->request_deadline <= now) {
+                server.expired_batches[batch_name] = now + std::chrono::seconds(60);
                 return true;
             }
             if (server.history_batches.count(reference.substr(1)) == 0 &&
@@ -319,6 +335,9 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
             batch.mark_unread = buffer->history_request_unread;
             batch.can_mark_complete = buffer->history_request_prepend || buffer->history_request_initial;
             batch.end = message.tags.count("draft/chathistory-end") != 0;
+            batch.deadline = buffer->request_deadline.time_since_epoch().count() == 0 ?
+                    std::chrono::steady_clock::now() + std::chrono::seconds(30) :
+                    buffer->request_deadline;
             if (buffer->history_request_catchup) {
                 batch.catchup_reference = buffer->history_catchup_reference;
             }
@@ -330,6 +349,11 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
             server.history_batches[reference.substr(1)] = std::move(batch);
         } else if (reference[0] == '+' && message.params.size() >= 2 &&
                 message.params[1] == "draft/chathistory-targets") {
+            if (server.history_targets_deadline.time_since_epoch().count() == 0 ||
+                    server.history_targets_deadline <= now) {
+                server.expired_batches[batch_name] = now + std::chrono::seconds(60);
+                return true;
+            }
             if (server.history_targets_batches.count(reference.substr(1)) == 0 &&
                     server.history_targets_batches.size() >= 100) {
                 this->Disconnect(server, "Server exceeded the active history target batch limit.");
@@ -337,6 +361,9 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
             }
             HistoryTargetsBatch batch;
             batch.end = message.tags.count("draft/chathistory-end") != 0;
+            batch.deadline = server.history_targets_deadline.time_since_epoch().count() == 0 ?
+                    std::chrono::steady_clock::now() + std::chrono::seconds(30) :
+                    server.history_targets_deadline;
             server.history_targets_batches[reference.substr(1)] = std::move(batch);
         } else if (reference[0] == '+' && message.params.size() >= 3 &&
                 message.params[1] == "draft/multiline") {
@@ -348,6 +375,7 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
             MultilineBatch batch;
             batch.message = message;
             batch.target = message.params[2];
+            batch.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
             server.multiline_batches[reference.substr(1)] = std::move(batch);
         } else if (reference[0] == '+' && message.params.size() >= 2 &&
                 message.params[1] == "labeled-response") {
@@ -358,7 +386,10 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
                     this->Disconnect(server, "Server exceeded the active response batch limit.");
                     return true;
                 }
-                server.response_batches[reference.substr(1)] = label->second;
+                ResponseBatch batch;
+                batch.label = label->second;
+                batch.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+                server.response_batches[reference.substr(1)] = std::move(batch);
             }
         } else if (reference[0] == '-') {
             auto batch = server.history_batches.find(reference.substr(1));
@@ -378,6 +409,7 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
                     this->RequestHistoryTargets(server, completed.oldest_timestamp);
                 } else {
                     server.history_targets_lower.clear();
+                    server.history_targets_deadline = std::chrono::steady_clock::time_point();
                     if (!server.history_checkpoint_candidate.empty()) {
                         server.history_since = server.history_checkpoint_candidate;
                         server.history_checkpoint_candidate.clear();
@@ -1027,7 +1059,7 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
         auto response = batch == message.tags.end() ? server.response_batches.end() :
                 server.response_batches.find(batch->second);
         if (response != server.response_batches.end()) {
-            response_label = response->second;
+            response_label = response->second.label;
         }
     }
     bool numeric_error = message.command.size() == 3 &&

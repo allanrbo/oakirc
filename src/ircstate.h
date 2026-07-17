@@ -127,6 +127,7 @@ struct HistoryBatch {
     std::string oldest_reference;
     std::string oldest_timestamp;
     bool overlaps_catchup = false;
+    std::chrono::steady_clock::time_point deadline;
 };
 
 struct HistoryTargetsBatch {
@@ -135,6 +136,7 @@ struct HistoryTargetsBatch {
     size_t bytes = 0;
     bool end = false;
     bool runtime_changed = false;
+    std::chrono::steady_clock::time_point deadline;
 };
 
 struct MultilineBatch {
@@ -142,6 +144,12 @@ struct MultilineBatch {
     std::string target;
     std::string text;
     bool has_line = false;
+    std::chrono::steady_clock::time_point deadline;
+};
+
+struct ResponseBatch {
+    std::string label;
+    std::chrono::steady_clock::time_point deadline;
 };
 
 struct ProtocolTraceEntry {
@@ -191,8 +199,9 @@ struct ServerState {
     std::set<std::string> enabled_capabilities;
     std::map<std::string, HistoryBatch> history_batches;
     std::map<std::string, HistoryTargetsBatch> history_targets_batches;
-    std::map<std::string, std::string> response_batches;
+    std::map<std::string, ResponseBatch> response_batches;
     std::map<std::string, MultilineBatch> multiline_batches;
+    std::map<std::string, std::chrono::steady_clock::time_point> expired_batches;
     bool cap_ended = false;
 
     // Track reconnect and connection-health state.
@@ -222,6 +231,7 @@ struct ServerState {
     std::string history_since;
     std::string history_targets_lower;
     std::string history_checkpoint_candidate;
+    std::chrono::steady_clock::time_point history_targets_deadline;
     size_t multiline_max_bytes = 0;
     size_t multiline_max_lines = 0;
     unsigned long next_multiline_batch = 0;

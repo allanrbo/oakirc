@@ -84,8 +84,13 @@ void IrcClientFrame::RequestNewerHistory(Server &server, const std::string &targ
 
 void IrcClientFrame::RequestHistoryTargets(Server &server, const std::string &upper_timestamp) {
     auto line = this->session_.PrepareHistoryTargets(server, upper_timestamp);
-    if (line.has_value()) {
-        this->SendLabeled(server, *line);
+    if (line.has_value() && this->SendLabeled(server, *line)) {
+        server.history_targets_deadline =
+                std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    } else if (line.has_value()) {
+        server.history_targets_lower.clear();
+        server.history_checkpoint_candidate.clear();
+        server.history_targets_deadline = std::chrono::steady_clock::time_point();
     }
 }
 
