@@ -140,6 +140,7 @@ private:
             const std::string &target,
             const Buffer &buffer,
             const BufferMessage &message);
+    bool IsBufferAtBottom(const Buffer &buffer) const;
     void MarkBufferRead(Server &server, const std::string &target, Buffer &buffer);
     void RecalculateUnread(Server &server, const std::string &target, Buffer &buffer);
     void OnTreeSelection(wxTreeEvent &event);

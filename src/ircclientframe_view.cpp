@@ -748,7 +748,6 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
         this->session_.IndexMessage(server, buffer->messages.back());
         server.stored_message_bytes += this->session_.MessageStorageBytes(buffer->messages.back());
         ++server.stored_message_count;
-        this->RecalculateUnread(server, target, *buffer);
         this->MaybeShowNotification(server, target, *buffer, buffer->messages.back());
     }
 
@@ -765,11 +764,15 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
 
     // Follow live traffic only while the selected conversation is already at its newest edge.
     if (buffer == nullptr || !follow_new_message) {
+        if (buffer != nullptr) {
+            this->RecalculateUnread(server, target, *buffer);
+        }
         this->EnforceMessageLimit(server);
         return;
     }
     if (!buffer->view_initialized) {
         this->DisplaySelection();
+        this->RecalculateUnread(server, target, *buffer);
         this->EnforceMessageLimit(server);
         return;
     }
@@ -783,6 +786,7 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
     } else if (!this->ShouldHideMessage(server, buffer->messages.back())) {
         this->AppendRenderedMessage(buffer->messages.back());
     }
+    this->RecalculateUnread(server, target, *buffer);
     this->EnforceMessageLimit(server);
 }
 
@@ -935,6 +939,11 @@ void IrcClientFrame::MaybeShowNotification(
     }
 }
 
+bool IrcClientFrame::IsBufferAtBottom(const Buffer &buffer) const {
+    return buffer.view_initialized && buffer.view_follow_bottom &&
+            buffer.view_end == buffer.messages.size();
+}
+
 void IrcClientFrame::MarkBufferRead(Server &server, const std::string &target, Buffer &buffer) {
     // Advance the durable marker to the latest chat-like message.
     auto latest = this->HistoryBoundary(buffer, false);
@@ -991,13 +1000,18 @@ void IrcClientFrame::RecalculateUnread(Server &server, const std::string &target
         }
     }
 
-    // Immediately consume unread state when its buffer is active.
+    // Consume unread state only when the active buffer is showing its newest edge.
     auto selected = this->SelectedItem();
     if (this->IsActive() && selected != nullptr && selected->server == &server &&
-            IrcEquals(selected->target, target, server.case_mapping)) {
+            IrcEquals(selected->target, target, server.case_mapping) &&
+            this->IsBufferAtBottom(buffer)) {
         this->MarkBufferRead(server, target, buffer);
-        buffer.first_unread.reset();
     } else {
+        if (this->IsActive() && selected != nullptr && selected->server == &server &&
+                IrcEquals(selected->target, target, server.case_mapping) &&
+                !buffer.read_marker.has_value()) {
+            buffer.read_marker = buffer.first_unread;
+        }
         this->UpdateBufferLabel(server, target, buffer);
     }
 }
@@ -1019,19 +1033,26 @@ void IrcClientFrame::OnTreeSelection(wxTreeEvent &event) {
         }
     }
 
-    // Capture its previous read boundary before consuming the unread state.
+    // Restore the selected transcript before deciding whether its unread state is visible.
     auto selected = this->SelectedItem();
     if (selected != nullptr && !selected->target.empty()) {
         auto buffer = this->FindBuffer(*selected->server, selected->target);
         if (buffer != nullptr) {
             buffer->read_marker = buffer->first_unread;
+        }
+    }
+    this->DisplaySelection();
+
+    // Mark a newly selected buffer read only when it opens at the newest edge.
+    if (selected != nullptr && !selected->target.empty()) {
+        auto buffer = this->FindBuffer(*selected->server, selected->target);
+        if (buffer != nullptr && this->IsBufferAtBottom(*buffer)) {
             this->MarkBufferRead(*selected->server, selected->target, *buffer);
             if (selected->server->saved) {
                 this->SaveServers();
             }
         }
     }
-    this->DisplaySelection();
 }
 
 void IrcClientFrame::OnTreeKeyDown(wxKeyEvent &event) {
@@ -1052,7 +1073,7 @@ void IrcClientFrame::OnActivate(wxActivateEvent &event) {
         auto selected = this->SelectedItem();
         if (selected != nullptr && !selected->target.empty()) {
             auto buffer = this->FindBuffer(*selected->server, selected->target);
-            if (buffer != nullptr) {
+            if (buffer != nullptr && this->IsBufferAtBottom(*buffer)) {
                 buffer->read_marker = buffer->first_unread;
                 this->MarkBufferRead(*selected->server, selected->target, *buffer);
                 if (selected->server->saved) {
@@ -1124,6 +1145,16 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
         buffer->view_follow_bottom = false;
         this->DisplaySelection();
         return;
+    }
+
+    // Reaching the newest rendered edge consumes unread state for the active buffer.
+    if (this->IsActive() && at_bottom && buffer->view_end == buffer->messages.size() &&
+            buffer->unread_count > 0) {
+        buffer->view_follow_bottom = true;
+        this->MarkBufferRead(*selected->server, selected->target, *buffer);
+        if (selected->server->saved) {
+            this->SaveServers();
+        }
     }
 }
 

@@ -139,7 +139,7 @@ joined=1
 count=0
 """)
     config.close()
-    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(10)]
+    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(12)]
     for path in paths:
         path.close()
 
@@ -221,6 +221,28 @@ count=0
         subprocess.run(["xdotool", "windowfocus", window], check=True)
         time.sleep(0.5)
         activated_transcript, activated = capture(window, paths[5].name)
+
+        connection_holder["connection"].sendall(
+            b"@time=2026-07-17T00:38:00.000Z;msgid=unread1 "
+            b":alice!u@h PRIVMSG #autoscroll :UNREADTEST\r\n"
+        )
+        time.sleep(0.3)
+        unread_transcript, unread = capture(window, paths[10].name)
+        with open(config.name) as saved_config:
+            config_while_unread = saved_config.read()
+
+        subprocess.run(["xdotool", "mousemove", "--window", window, "500", "300", "click", "1"], check=True)
+        subprocess.run(["xdotool", "key", "ctrl+End"], check=True)
+        time.sleep(0.3)
+        subprocess.run(["xdotool", "click", "5"], check=True)
+        time.sleep(0.3)
+        subprocess.run(["xdotool", "click", "5"], check=True)
+        time.sleep(0.3)
+        subprocess.run(["xdotool", "key", "ctrl+End"], check=True)
+        time.sleep(0.3)
+        read_transcript, _ = capture(window, paths[11].name)
+        with open(config.name) as saved_config:
+            config_after_read = saved_config.read()
     finally:
         if focus_window is not None:
             focus_window.terminate()
@@ -262,6 +284,11 @@ count=0
     activated_first = first_message(activated_transcript)
     assert activated_first is not None, activated_transcript
     assert abs(resized_first - activated_first) <= 2, activated_transcript
+    assert unread & activated
+    assert abs(max(unread) - max(activated)) <= 3, unread_transcript
+    assert "message_id=unread1" not in config_while_unread
+    assert "unreadtest" in read_transcript.lower(), read_transcript
+    assert "message_id=unread1" in config_after_read
 
 
 if __name__ == "__main__":
