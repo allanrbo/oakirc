@@ -672,6 +672,11 @@ void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
             this->ConnectionFailed(*server, "Timed out during " + server->connection_stage + ".");
             continue;
         }
+        if (server->state == ConnectionState::Connected && !server->ping_token.empty() &&
+                now - server->ping_sent >= std::chrono::seconds(30)) {
+            this->ConnectionFailed(*server, "Server did not answer PING within 30 seconds.");
+            continue;
+        }
         bool typing_changed = false;
         for (auto &entry : server->buffers) {
             auto &typing = entry.second.typing;
