@@ -171,6 +171,7 @@ if(BUILD_TESTING)
         find_program(IMAGEMAGICK_IMPORT import)
         find_program(TESSERACT tesseract)
         if(Python3_Interpreter_FOUND AND XVFB_RUN AND XDOTOOL AND IMAGEMAGICK_IMPORT AND TESSERACT)
+            add_library(slow_resolver SHARED tests/slow_resolver.cpp)
             add_test(
                 NAME protocol_integration_test
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/protocol_integration_test.py
@@ -268,6 +269,14 @@ if(BUILD_TESTING)
                         $<TARGET_FILE:ircclient>
             )
             set_tests_properties(pong_timeout_integration_test PROPERTIES TIMEOUT 45)
+            add_test(
+                NAME dns_shutdown_integration_test
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/dns_shutdown_integration_test.py
+                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:slow_resolver>
+            )
+            set_tests_properties(dns_shutdown_integration_test PROPERTIES TIMEOUT 15)
             add_test(
                 NAME window_layout_integration_test
                 COMMAND ${Python3_EXECUTABLE}

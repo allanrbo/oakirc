@@ -1,6 +1,9 @@
 #ifdef _WIN32
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #else
+#include <arpa/inet.h>
+#include <netdb.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #endif
@@ -15,6 +18,7 @@
 #include <openssl/x509v3.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cctype>
@@ -117,6 +121,17 @@ struct IrcTransport::Connection {
     }
 };
 
+struct IrcTransport::ResolverRequest {
+    std::string host;
+    int family = AF_UNSPEC;
+    std::mutex mutex;
+    std::condition_variable condition;
+    bool done = false;
+    bool success = false;
+    uint32_t ipv4 = 0;
+    std::array<unsigned char, 16> ipv6 = {};
+};
+
 IrcTransport::IrcTransport(wxEvtHandler *event_target, int event_id, void *owner) :
         event_target_(event_target), event_id_(event_id), owner_(owner), thread_(&IrcTransport::Run, this) {}
 
@@ -210,27 +225,100 @@ void IrcTransport::Post(IrcTransportEvent event) {
     wxQueueEvent(this->event_target_, thread_event.Clone());
 }
 
+std::unique_ptr<wxSockAddress> IrcTransport::Resolve(
+        const Command &command,
+        std::string &error) {
+    auto family = command.config.host.find(':') == std::string::npos ? AF_INET : AF_INET6;
+
+    // Reuse one unresolved request so repeated reconnects cannot accumulate stuck threads.
+    bool start_request = this->resolver_ == nullptr || this->resolver_->host != command.config.host ||
+            this->resolver_->family != family;
+    if (!start_request) {
+        std::lock_guard<std::mutex> lock(this->resolver_->mutex);
+        start_request = this->resolver_->done;
+    }
+    if (start_request) {
+        this->resolver_ = std::make_shared<ResolverRequest>();
+        this->resolver_->host = command.config.host;
+        this->resolver_->family = family;
+        auto request = this->resolver_;
+        std::thread([request]() {
+            addrinfo hints = {};
+            hints.ai_family = request->family;
+            hints.ai_socktype = SOCK_STREAM;
+            addrinfo *addresses = nullptr;
+            auto result = getaddrinfo(request->host.c_str(), nullptr, &hints, &addresses);
+
+            // Copy the first resolved address before releasing resolver-owned storage.
+            if (result == 0 && addresses != nullptr) {
+                if (addresses->ai_family == AF_INET) {
+                    auto *address = reinterpret_cast<sockaddr_in *>(addresses->ai_addr);
+                    request->ipv4 = ntohl(address->sin_addr.s_addr);
+                    request->success = true;
+                } else if (addresses->ai_family == AF_INET6) {
+                    auto *address = reinterpret_cast<sockaddr_in6 *>(addresses->ai_addr);
+                    std::copy(
+                            std::begin(address->sin6_addr.s6_addr),
+                            std::end(address->sin6_addr.s6_addr),
+                            request->ipv6.begin());
+                    request->success = true;
+                }
+            }
+            if (addresses != nullptr) {
+                freeaddrinfo(addresses);
+            }
+            {
+                std::lock_guard<std::mutex> lock(request->mutex);
+                request->done = true;
+            }
+            request->condition.notify_all();
+        }).detach();
+    }
+
+    // Wait with cancellation and a hard deadline outside the uninterruptible resolver call.
+    auto request = this->resolver_;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    std::unique_lock<std::mutex> lock(request->mutex);
+    while (!request->done) {
+        if (this->Cancelled(command.generation)) {
+            error = "Connection cancelled.";
+            return nullptr;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            error = "DNS lookup timed out for " + command.config.host + ".";
+            return nullptr;
+        }
+        request->condition.wait_for(lock, std::chrono::milliseconds(100));
+    }
+    if (!request->success) {
+        error = "DNS lookup failed for " + command.config.host + ".";
+        return nullptr;
+    }
+
+    // Convert the copied native result without another hostname lookup.
+    if (family == AF_INET) {
+        auto address = std::make_unique<wxIPV4address>();
+        if (address->Hostname(request->ipv4) && address->Service(command.config.port)) {
+            return address;
+        }
+    }
+#if wxUSE_IPV6
+    if (family == AF_INET6) {
+        auto address = std::make_unique<wxIPV6address>();
+        if (address->Hostname(request->ipv6.data()) && address->Service(command.config.port)) {
+            return address;
+        }
+    }
+#endif
+    error = "Could not use the resolved address for " + command.config.host + ".";
+    return nullptr;
+}
+
 std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
         const Command &command,
         std::string &error) {
-    // Resolve the host entirely inside the transport thread.
-    std::unique_ptr<wxSockAddress> address;
-#if wxUSE_IPV6
-    if (command.config.host.find(':') != std::string::npos) {
-        auto ipv6 = std::make_unique<wxIPV6address>();
-        if (ipv6->Hostname(wxString::FromUTF8(command.config.host)) && ipv6->Service(command.config.port)) {
-            address = std::move(ipv6);
-        }
-    } else
-#endif
-    {
-        auto ipv4 = std::make_unique<wxIPV4address>();
-        if (ipv4->Hostname(wxString::FromUTF8(command.config.host)) && ipv4->Service(command.config.port)) {
-            address = std::move(ipv4);
-        }
-    }
+    auto address = this->Resolve(command, error);
     if (address == nullptr) {
-        error = "DNS lookup failed for " + command.config.host + ".";
         return nullptr;
     }
     if (this->Cancelled(command.generation)) {

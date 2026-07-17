@@ -22,6 +22,8 @@ struct IrcTransportConfig {
     std::string client_key;
 };
 
+class wxSockAddress;
+
 enum class IrcTransportEventType {
     Connected,
     Lines,
@@ -67,6 +69,7 @@ private:
     };
 
     struct Connection;
+    struct ResolverRequest;
 
     wxEvtHandler *event_target_;
     int event_id_;
@@ -77,11 +80,13 @@ private:
     bool stopping_ = false;
     std::atomic<bool> stop_requested_ = false;
     std::atomic<unsigned long> requested_generation_ = 0;
+    std::shared_ptr<ResolverRequest> resolver_;
     std::thread thread_;
 
     bool Cancelled(unsigned long generation) const;
     void Queue(Command command);
     void Post(IrcTransportEvent event);
+    std::unique_ptr<wxSockAddress> Resolve(const Command &command, std::string &error);
     std::unique_ptr<Connection> Open(const Command &command, std::string &error);
     bool Write(
             Connection &connection,
