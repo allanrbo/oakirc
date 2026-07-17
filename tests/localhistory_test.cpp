@@ -176,9 +176,43 @@ bool TestOversizedHistoryCompaction() {
     std::filesystem::remove_all(root);
     return result;
 }
+
+bool TestEraseAll() {
+    //
+    // Arrange
+    //
+    auto root = std::filesystem::temp_directory_path() /
+            ("ircclient-localhistory-erase-" + std::to_string(
+                    std::chrono::steady_clock::now().time_since_epoch().count()));
+    LocalHistoryStore store(root.u8string());
+    ServerConfig server;
+    server.host = "irc.example";
+    server.port = 6697;
+    server.account = "alice";
+    BufferMessage message;
+    message.timestamp = "2026-07-17T12:00:00.000Z";
+    message.sender = "bob";
+    message.target = "#history";
+    message.type = MessageType::Chat;
+    message.text = "private history";
+    store.Append(server, message);
+
+    //
+    // Act
+    //
+    auto erased = store.EraseAll();
+    auto loaded = store.Load(server, message.target);
+
+    //
+    // Assert
+    //
+    return Check(erased, "history directory could not be erased") &&
+            Check(!std::filesystem::exists(root), "history directory remained after erasing") &&
+            Check(loaded.empty(), "erased history could still be loaded");
+}
 }  // namespace
 
 int main() {
     return TestHistoryRoundTrip() && TestNewestHistoryRetention() &&
-            TestOversizedHistoryCompaction() ? 0 : 1;
+            TestOversizedHistoryCompaction() && TestEraseAll() ? 0 : 1;
 }

@@ -16,6 +16,7 @@ public:
     std::vector<BufferMessage> Load(
             const ServerConfig &server,
             const std::string &target) const;
+    bool EraseAll() const;
 
 private:
     std::filesystem::path root_;

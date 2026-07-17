@@ -134,10 +134,13 @@ def main():
     data_root = root / "data"
     enabled_config = root / "enabled.conf"
     disabled_config = root / "disabled.conf"
+    isolated_config = root / "isolated.conf"
     write_config(enabled_config, port, True, True)
     write_config(disabled_config, port, False, False)
+    write_config(isolated_config, port, True, False)
     enabled_screenshot = root / "enabled.png"
     disabled_screenshot = root / "disabled.png"
+    isolated_screenshot = root / "isolated.png"
     preferences_screenshot = root / "preferences.png"
     environment = os.environ.copy()
     environment["LC_ALL"] = "C"
@@ -192,6 +195,13 @@ def main():
         disabled_client.terminate()
         disabled_client.wait(timeout=5)
 
+    isolated_client, isolated_window = launch_client(sys.argv[1], str(isolated_config), environment)
+    try:
+        isolated_transcript = capture_channel(isolated_window, str(isolated_screenshot))
+    finally:
+        isolated_client.terminate()
+        isolated_client.wait(timeout=5)
+
     history_files = list(data_root.rglob("*.jsonl"))
     records = []
     if len(history_files) == 1:
@@ -205,9 +215,11 @@ def main():
     assert second_startup_elapsed < 2, second_startup_elapsed
     assert "local history restart message" in enabled_transcript.lower(), enabled_transcript
     assert "local history restart message" not in disabled_transcript.lower(), disabled_transcript
+    assert "local history restart message" not in isolated_transcript.lower(), isolated_transcript
     assert "store channel and direct-message history locally" in preferences_text.lower(), preferences_text
     assert len(history_files) == 1, history_files
     assert history_files[0].is_relative_to(data_root)
+    assert any(part.startswith("profile_") for part in history_files[0].parts)
     assert "server_127.0.0.1_" + str(port) in history_files[0].parts
     assert "identity_local_test" in history_files[0].parts
     assert history_files[0].name == "target_#local-history.jsonl"

@@ -50,6 +50,12 @@ void LocalHistoryWorker::Append(
     this->Queue(std::move(task));
 }
 
+void LocalHistoryWorker::EraseAll() {
+    Task task;
+    task.type = TaskType::EraseAll;
+    this->Queue(std::move(task));
+}
+
 void LocalHistoryWorker::Shutdown() {
     {
         std::lock_guard<std::mutex> lock(this->mutex_);
@@ -100,11 +106,17 @@ void LocalHistoryWorker::Run() {
             event.target = std::move(task.target);
             event.messages = this->store_->Load(task.server, event.target);
             this->Post(std::move(event));
-        } else if (!this->store_->Append(task.server, task.message)) {
+        } else if (task.type == TaskType::Append &&
+                !this->store_->Append(task.server, task.message)) {
             LocalHistoryEvent event;
             event.type = LocalHistoryEventType::WriteFailed;
             event.server_id = task.server_id;
             event.target = std::move(task.message.target);
+            this->Post(std::move(event));
+        } else if (task.type == TaskType::EraseAll) {
+            LocalHistoryEvent event;
+            event.type = this->store_->EraseAll() ?
+                    LocalHistoryEventType::Erased : LocalHistoryEventType::EraseFailed;
             this->Post(std::move(event));
         }
     }

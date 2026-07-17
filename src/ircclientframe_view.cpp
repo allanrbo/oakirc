@@ -348,6 +348,16 @@ void IrcClientFrame::ApplyMessagePreferences() {
     this->UpdateConnectionStatus(std::chrono::steady_clock::now());
 }
 
+void IrcClientFrame::EraseLocalHistory() {
+    if (wxMessageBox(
+                "Erase all local history for this profile? This cannot be undone.",
+                "Erase Local History",
+                wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,
+                this) == wxYES) {
+        this->local_history_worker_->EraseAll();
+    }
+}
+
 wxTextAttr IrcClientFrame::MessageStyle() const {
     wxTextAttr style;
     style.SetFont(this->chat_output_->GetFont());
@@ -807,6 +817,14 @@ void IrcClientFrame::LoadLocalHistory(
 
 void IrcClientFrame::OnLocalHistoryEvent(wxThreadEvent &thread_event) {
     auto event = thread_event.GetPayload<LocalHistoryEvent>();
+    if (event.type == LocalHistoryEventType::Erased) {
+        wxMessageBox("Local history was erased.", "Local History", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    if (event.type == LocalHistoryEventType::EraseFailed) {
+        wxMessageBox("Local history could not be erased.", "Local History", wxOK | wxICON_ERROR, this);
+        return;
+    }
     auto server_entry = std::find_if(this->servers_.begin(), this->servers_.end(), [&](const auto &server) {
         return server->id == event.server_id;
     });

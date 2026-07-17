@@ -4,7 +4,27 @@
 #include <wx/stdpaths.h>
 #include <wx/wx.h>
 
+#include <openssl/evp.h>
+
+#include <iomanip>
+#include <sstream>
+
 #include "ircclientframe.h"
+
+namespace {
+std::string ProfileHistoryDirectory(const std::string &config_path) {
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int length = 0;
+    EVP_Digest(
+            config_path.data(), config_path.size(), digest, &length, EVP_sha256(), nullptr);
+    std::ostringstream name;
+    name << "profile_" << std::hex << std::setfill('0');
+    for (unsigned int index = 0; index < length; ++index) {
+        name << std::setw(2) << static_cast<int>(digest[index]);
+    }
+    return name.str();
+}
+}  // namespace
 
 class IrcClientApp : public wxApp {
 public:
@@ -71,6 +91,8 @@ public:
         history_directory.AssignDir(wxStandardPaths::Get().GetUserDataDir());
 #endif
         history_directory.AppendDir("history");
+        history_directory.AppendDir(wxString::FromUTF8(ProfileHistoryDirectory(
+                config_file.GetFullPath().ToStdString(wxMBConvUTF8()))));
 
         // Create and show the application's main window.
         auto *frame = CreateIrcClientFrame(

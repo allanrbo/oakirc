@@ -609,6 +609,9 @@ void IrcClientFrame::OnSettings(wxCommandEvent &event) {
             this->local_history_.Root().u8string(),
             [this]() {
                 this->ApplyMessagePreferences();
+            },
+            [this]() {
+                this->EraseLocalHistory();
             }));
     editor->Show(this);
 }

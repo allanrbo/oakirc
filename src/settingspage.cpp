@@ -4,7 +4,8 @@ SettingsPanel::SettingsPanel(
         wxWindow *parent,
         wxConfigBase *config,
         const std::string &history_path,
-        std::function<void()> settings_changed) :
+        std::function<void()> settings_changed,
+        std::function<void()> erase_history) :
         wxPanel(parent), config_(config), settings_changed_(std::move(settings_changed)) {
     // Lay out the message and notification preferences.
     auto *sizer = new wxBoxSizer(wxVERTICAL);
@@ -15,6 +16,11 @@ SettingsPanel::SettingsPanel(
             this, wxID_ANY, "Stored in " + wxString::FromUTF8(history_path));
     history_location->Wrap(600);
     sizer->Add(history_location, 0, wxLEFT | wxRIGHT | wxTOP, 12);
+    auto *erase = new wxButton(this, wxID_ANY, "Erase Local History...");
+    erase->Bind(wxEVT_BUTTON, [erase_history](wxCommandEvent &event) {
+        erase_history();
+    });
+    sizer->Add(erase, 0, wxLEFT | wxRIGHT | wxTOP, 12);
     this->hide_histserv_events_ = new wxCheckBox(this, wxID_ANY, "Hide HistServ join and quit messages");
     sizer->Add(this->hide_histserv_events_, 0, wxLEFT | wxRIGHT | wxTOP, 12);
     this->notifications_ = new wxCheckBox(this, wxID_ANY, "Enable desktop notifications");
@@ -99,13 +105,19 @@ bool SettingsPanel::TransferDataFromWindow() {
 SettingsPage::SettingsPage(
         wxConfigBase *config,
         std::string history_path,
-        std::function<void()> settings_changed) :
+        std::function<void()> settings_changed,
+        std::function<void()> erase_history) :
         wxStockPreferencesPage(Kind_General),
         config_(config),
         history_path_(std::move(history_path)),
-        settings_changed_(std::move(settings_changed)) {}
+        settings_changed_(std::move(settings_changed)),
+        erase_history_(std::move(erase_history)) {}
 
 wxWindow *SettingsPage::CreateWindow(wxWindow *parent) {
     return new SettingsPanel(
-            parent, this->config_, this->history_path_, this->settings_changed_);
+            parent,
+            this->config_,
+            this->history_path_,
+            this->settings_changed_,
+            this->erase_history_);
 }

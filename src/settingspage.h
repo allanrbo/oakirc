@@ -15,7 +15,8 @@ public:
             wxWindow *parent,
             wxConfigBase *config,
             const std::string &history_path,
-            std::function<void()> settings_changed);
+            std::function<void()> settings_changed,
+            std::function<void()> erase_history);
 
     bool TransferDataToWindow() override;
     bool TransferDataFromWindow() override;
@@ -36,7 +37,8 @@ public:
     SettingsPage(
             wxConfigBase *config,
             std::string history_path,
-            std::function<void()> settings_changed);
+            std::function<void()> settings_changed,
+            std::function<void()> erase_history);
 
     wxWindow *CreateWindow(wxWindow *parent) override;
 
@@ -44,6 +46,7 @@ private:
     wxConfigBase *config_;
     std::string history_path_;
     std::function<void()> settings_changed_;
+    std::function<void()> erase_history_;
 };
 
 #endif  // SETTINGSPAGE_H

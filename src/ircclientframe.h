@@ -129,6 +129,7 @@ private:
     void UpdateTypingStatus(const Buffer *buffer);
     void RenderStatus();
     void ApplyMessagePreferences();
+    void EraseLocalHistory();
 
     // Render structured messages with IRC formatting.
     wxTextAttr MessageStyle() const;

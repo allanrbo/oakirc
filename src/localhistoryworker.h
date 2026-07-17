@@ -14,7 +14,9 @@
 
 enum class LocalHistoryEventType {
     Loaded,
-    WriteFailed
+    WriteFailed,
+    Erased,
+    EraseFailed
 };
 
 struct LocalHistoryEvent {
@@ -34,12 +36,14 @@ public:
 
     void Load(unsigned long server_id, ServerConfig server, std::string target);
     void Append(unsigned long server_id, ServerConfig server, BufferMessage message);
+    void EraseAll();
     void Shutdown();
 
 private:
     enum class TaskType {
         Load,
         Append,
+        EraseAll,
         Stop
     };
 

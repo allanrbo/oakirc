@@ -453,3 +453,9 @@ std::vector<BufferMessage> LocalHistoryStore::Load(
     }
     return result;
 }
+
+bool LocalHistoryStore::EraseAll() const {
+    std::error_code error;
+    std::filesystem::remove_all(this->root_, error);
+    return !error;
+}
