@@ -445,7 +445,7 @@ void IrcClientFrame::RenderMessages(const Server &server, const std::vector<Buff
     this->chat_output_->Freeze();
     this->chat_output_->Clear();
     this->rendered_date_.clear();
-    auto start = messages.size() > 500 ? messages.size() - 500 : 0;
+    auto start = messages.size() > 2000 ? messages.size() - 2000 : 0;
     for (size_t i = start; i < messages.size(); ++i) {
         auto &message = messages[i];
         if (!this->ShouldHideMessage(server, message)) {
@@ -459,14 +459,14 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
     // Initialize and clamp the buffer's bounded message window.
     if (!buffer.view_initialized) {
         buffer.view_end = buffer.messages.size();
-        buffer.view_start = buffer.view_end > 400 ? buffer.view_end - 400 : 0;
+        buffer.view_start = buffer.view_end > 1600 ? buffer.view_end - 1600 : 0;
         buffer.view_scroll = -1;
         buffer.view_initialized = true;
     }
     buffer.view_start = std::min(buffer.view_start, buffer.messages.size());
     buffer.view_end = std::min(std::max(buffer.view_end, buffer.view_start), buffer.messages.size());
-    if (buffer.view_end - buffer.view_start > 500) {
-        buffer.view_end = buffer.view_start + 500;
+    if (buffer.view_end - buffer.view_start > 2000) {
+        buffer.view_end = buffer.view_start + 2000;
     }
 
     // Retain an edge message while replacing one half of the rendered window.
@@ -754,7 +754,7 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
 
     // Keep selected server transcripts on the simple append-only path.
     if (target.empty() && selected_target && !this->ShouldHideMessage(server, server.messages.back())) {
-        if (server.messages.size() > 500) {
+        if (server.messages.size() > 2000) {
             this->RenderMessages(server, server.messages);
         } else {
             this->AppendRenderedMessage(server.messages.back());
@@ -776,9 +776,9 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
     ++buffer->view_end;
     buffer->view_scroll = -1;
     buffer->view_follow_bottom = true;
-    if (buffer->view_end - buffer->view_start > 500) {
+    if (buffer->view_end - buffer->view_start > 2000) {
         buffer->view_end = buffer->messages.size();
-        buffer->view_start = buffer->view_end > 400 ? buffer->view_end - 400 : 0;
+        buffer->view_start = buffer->view_end > 1600 ? buffer->view_end - 1600 : 0;
         this->DisplaySelection();
     } else if (!this->ShouldHideMessage(server, buffer->messages.back())) {
         this->AppendRenderedMessage(buffer->messages.back());
@@ -1089,8 +1089,8 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
         while (anchor < buffer->view_end && this->ShouldHideMessage(*selected->server, buffer->messages[anchor])) {
             ++anchor;
         }
-        buffer->view_start = buffer->view_start > 250 ? buffer->view_start - 250 : 0;
-        buffer->view_end = std::min(buffer->view_start + 500, buffer->messages.size());
+        buffer->view_start = buffer->view_start > 1000 ? buffer->view_start - 1000 : 0;
+        buffer->view_end = std::min(buffer->view_start + 2000, buffer->messages.size());
         if (anchor < buffer->view_end) {
             buffer->view_anchor = anchor;
         }
@@ -1115,8 +1115,8 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
                 this->ShouldHideMessage(*selected->server, buffer->messages[anchor - 1])) {
             --anchor;
         }
-        buffer->view_end = std::min(buffer->view_end + 250, buffer->messages.size());
-        buffer->view_start = buffer->view_end > 500 ? buffer->view_end - 500 : 0;
+        buffer->view_end = std::min(buffer->view_end + 1000, buffer->messages.size());
+        buffer->view_start = buffer->view_end > 2000 ? buffer->view_end - 2000 : 0;
         if (anchor > buffer->view_start) {
             buffer->view_anchor = anchor - 1;
         }

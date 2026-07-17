@@ -183,14 +183,14 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
     // Reveal half a window of newly prepended history without moving the old top message.
     bool reveal_older = batch.prepend && selected_target && buffer.view_scroll == 0 && anchor_index.has_value();
     if (reveal_older) {
-        buffer.view_start = *anchor_index > 250 ? *anchor_index - 250 : 0;
-        buffer.view_end = std::min(buffer.view_start + 500, buffer.messages.size());
+        buffer.view_start = *anchor_index > 1000 ? *anchor_index - 1000 : 0;
+        buffer.view_end = std::min(buffer.view_start + 2000, buffer.messages.size());
         buffer.view_anchor = anchor_index;
         buffer.view_anchor_at_bottom = false;
         buffer.view_follow_bottom = false;
     } else if (!batch.prepend && view_at_end && buffer.view_follow_bottom) {
         buffer.view_end = buffer.messages.size();
-        buffer.view_start = buffer.view_end > 400 ? buffer.view_end - 400 : 0;
+        buffer.view_start = buffer.view_end > 1600 ? buffer.view_end - 1600 : 0;
         buffer.view_scroll = -1;
     } else if (anchor_index.has_value()) {
         buffer.view_start = *anchor_index >= anchor_offset ? *anchor_index - anchor_offset : 0;

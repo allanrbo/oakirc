@@ -753,8 +753,8 @@ void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
     } else {
         auto buffer = this->FindBuffer(*result.server, result.target);
         if (buffer != nullptr) {
-            buffer->view_start = result.message_index > 200 ? result.message_index - 200 : 0;
-            buffer->view_end = std::min(buffer->view_start + 400, buffer->messages.size());
+            buffer->view_start = result.message_index > 1000 ? result.message_index - 1000 : 0;
+            buffer->view_end = std::min(buffer->view_start + 2000, buffer->messages.size());
             buffer->view_scroll = 0;
             buffer->view_initialized = true;
             buffer->view_follow_bottom = false;
