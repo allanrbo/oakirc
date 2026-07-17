@@ -12,13 +12,26 @@ bool IrcClientFrame::BufferMatchesFilter(const std::string &target) const {
 }
 
 wxTreeItemId IrcClientFrame::BufferTreeItem(const Server &server, const std::string &target) const {
-    auto item = server.buffer_tree_items.find(target);
+    auto item = std::find_if(
+            server.buffer_tree_items.begin(), server.buffer_tree_items.end(), [&](const auto &entry) {
+                return IrcEquals(entry.first, target, server.case_mapping);
+            });
     return item == server.buffer_tree_items.end() ? wxTreeItemId() : item->second;
 }
 
 void IrcClientFrame::AddBufferTreeItem(Server &server, const std::string &target, Buffer &buffer) {
+    auto existing = std::find_if(
+            server.buffer_tree_items.begin(), server.buffer_tree_items.end(), [&](const auto &entry) {
+                return IrcEquals(entry.first, target, server.case_mapping);
+            });
     if (!this->BufferMatchesFilter(target)) {
-        server.buffer_tree_items.erase(target);
+        if (existing != server.buffer_tree_items.end()) {
+            server.buffer_tree_items.erase(existing);
+        }
+        return;
+    }
+    if (existing != server.buffer_tree_items.end()) {
+        this->UpdateBufferLabel(server, target, buffer);
         return;
     }
     server.buffer_tree_items[target] = this->tree_->AppendItem(
@@ -187,10 +200,13 @@ void IrcClientFrame::DisplaySelection() {
     }
 
     // Buffer selections display the transcript and enriched people list.
-    auto &buffer = item->server->buffers[item->target];
-    this->RenderBuffer(*item->server, item->target, buffer);
-    this->UpdateTypingStatus(&buffer);
-    this->UpdatePeople(&buffer);
+    auto buffer = this->FindBuffer(*item->server, item->target);
+    if (buffer == nullptr) {
+        return;
+    }
+    this->RenderBuffer(*item->server, item->target, *buffer);
+    this->UpdateTypingStatus(buffer);
+    this->UpdatePeople(buffer);
 }
 
 void IrcClientFrame::UpdateTopic() {

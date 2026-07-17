@@ -309,13 +309,40 @@ bool TestPendingEchoCorrelation() {
     return Check(matched == 1, "response label matched the wrong identical pending echo") &&
            Check(!ambiguous.has_value(), "unlabeled echo matched labeled pending output");
 }
+
+bool TestBufferCaseMapping() {
+    //
+    // Arrange
+    //
+    IrcSession session;
+    ServerState server;
+    auto original = session.EnsureBuffer(server, "#Chat[", BufferKind::Channel).buffer;
+
+    //
+    // Act
+    //
+    auto rfc1459_match = session.EnsureBuffer(server, "#chat{", BufferKind::Channel);
+    session.ApplyISupport(server, IrcMessage::Parse(":test 005 me CASEMAPPING=ascii :supported"));
+    auto ascii_case_match = session.EnsureBuffer(server, "#CHAT[", BufferKind::Channel);
+    auto ascii_symbol_difference = session.EnsureBuffer(server, "#chat{", BufferKind::Channel);
+
+    //
+    // Assert
+    //
+    return Check(rfc1459_match.buffer == original && !rfc1459_match.created,
+                   "RFC1459-equivalent buffer created a duplicate") &&
+           Check(ascii_case_match.buffer == original && !ascii_case_match.created,
+                   "ASCII case variant created a duplicate") &&
+           Check(ascii_symbol_difference.created && ascii_symbol_difference.buffer != original,
+                   "ASCII CASEMAPPING treated distinct symbols as equivalent");
+}
 }  // namespace
 
 int main() {
     if (!TestCapabilityNegotiation() || !TestChannelStateAndModes() || !TestHistoryRequest() ||
             !TestHistoricalMessageRouting() || !TestSelfJoinVisibility() || !TestWhoxUserState() ||
             !TestPeopleRemainSorted() || !TestMalformedSaslFailure() || !TestMessageIndex() ||
-            !TestNewerHistoryRequest() || !TestPendingEchoCorrelation()) {
+            !TestNewerHistoryRequest() || !TestPendingEchoCorrelation() || !TestBufferCaseMapping()) {
         return 1;
     }
     return 0;

@@ -77,9 +77,16 @@ void IrcClientFrame::RenameNick(Server &server, const std::string &old_nick, con
         if (item.IsOk()) {
             auto data = static_cast<BufferTreeData *>(this->tree_->GetItemData(item));
             data->target = new_nick;
-            auto tree_node = server.buffer_tree_items.extract(old_name);
-            tree_node.key() = new_nick;
-            server.buffer_tree_items.insert(std::move(tree_node));
+            auto old_tree_node = std::find_if(
+                    server.buffer_tree_items.begin(), server.buffer_tree_items.end(),
+                    [&](const auto &entry) {
+                        return IrcEquals(entry.first, old_name, server.case_mapping);
+                    });
+            if (old_tree_node != server.buffer_tree_items.end()) {
+                auto tree_node = server.buffer_tree_items.extract(old_tree_node);
+                tree_node.key() = new_nick;
+                server.buffer_tree_items.insert(std::move(tree_node));
+            }
         }
         this->UpdateBufferLabel(server, new_nick, *this->FindBuffer(server, new_nick));
         this->RebuildMessageIndex(server);
