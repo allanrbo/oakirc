@@ -279,8 +279,11 @@ bool IrcClientFrame::Send(Server &server, const std::string &line) {
         this->Append(server, "", "Not connected.");
         return false;
     }
+    if (!server.transport->Send(line, server.transport_generation)) {
+        this->Append(server, "", "Outgoing message queue is full.");
+        return false;
+    }
     this->TraceProtocol(server, false, line);
-    server.transport->Send(line, server.transport_generation);
     return true;
 }
 
@@ -682,6 +685,7 @@ void IrcClientFrame::OnTransportEvent(wxThreadEvent &event) {
 
     // Parse complete IRC lines delivered by the worker without touching its socket.
     if (result.type == IrcTransportEventType::Lines) {
+        result.lines = server.transport->TakeLines(result.generation);
         server.last_received = std::chrono::steady_clock::now();
         for (auto &line : result.lines) {
             this->TraceProtocol(server, true, line);

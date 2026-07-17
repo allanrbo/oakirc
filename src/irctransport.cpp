@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cctype>
 #include <iomanip>
+#include <optional>
 #include <sstream>
 
 #include "ircmessage.h"
@@ -61,6 +62,30 @@ bool SocketWouldBlock() {
 #else
     return errno == EAGAIN || errno == EWOULDBLOCK;
 #endif
+}
+
+std::string CommandName(const std::string &line) {
+    auto command_start = line.empty() || line[0] != '@' ? 0 : line.find(' ');
+    if (command_start == std::string::npos) {
+        return "";
+    }
+    if (command_start != 0) {
+        ++command_start;
+    }
+    auto command_end = line.find(' ', command_start);
+    return Lowercase(line.substr(command_start, command_end - command_start));
+}
+
+bool IsChatCommand(const std::string &line) {
+    auto command = CommandName(line);
+    return command == "privmsg" || command == "notice" || command == "tagmsg" ||
+            command == "batch";
+}
+
+bool IsPriorityCommand(const std::string &line) {
+    auto command = CommandName(line);
+    return command == "ping" || command == "pong" || command == "cap" ||
+            command == "authenticate";
 }
 
 std::string CertificateDetails(X509 *certificate) {
@@ -143,15 +168,23 @@ bool IrcTransport::Cancelled(unsigned long generation) const {
     return this->stop_requested_.load() || this->requested_generation_.load() != generation;
 }
 
-void IrcTransport::Queue(Command command) {
+bool IrcTransport::Queue(Command command) {
     {
         std::lock_guard<std::mutex> lock(this->mutex_);
         if (this->stopping_) {
-            return;
+            return false;
         }
+        auto command_limit = command.chat ? 1000 : 1100;
+        auto byte_limit = command.chat ? 1024 * 1024 : 2 * 1024 * 1024;
+        if (this->commands_.size() >= command_limit ||
+                this->queued_bytes_ + command.line.size() > byte_limit) {
+            return false;
+        }
+        this->queued_bytes_ += command.line.size();
         this->commands_.push_back(std::move(command));
     }
     this->condition_.notify_one();
+    return true;
 }
 
 void IrcTransport::Connect(IrcTransportConfig config, unsigned long generation) {
@@ -163,12 +196,14 @@ void IrcTransport::Connect(IrcTransportConfig config, unsigned long generation) 
     this->Queue(std::move(command));
 }
 
-void IrcTransport::Send(std::string line, unsigned long generation) {
+bool IrcTransport::Send(std::string line, unsigned long generation) {
     Command command;
     command.type = CommandType::Send;
     command.generation = generation;
     command.line = std::move(line);
-    this->Queue(std::move(command));
+    command.chat = IsChatCommand(command.line);
+    command.priority = IsPriorityCommand(command.line);
+    return this->Queue(std::move(command));
 }
 
 void IrcTransport::Disconnect(unsigned long generation) {
@@ -204,6 +239,7 @@ void IrcTransport::Shutdown() {
         if (!this->stopping_) {
             this->stopping_ = true;
             this->commands_.clear();
+            this->queued_bytes_ = 0;
             Command command;
             command.type = CommandType::Shutdown;
             this->commands_.push_back(std::move(command));
@@ -223,6 +259,56 @@ void IrcTransport::Post(IrcTransportEvent event) {
     wxThreadEvent thread_event(wxEVT_THREAD, this->event_id_);
     thread_event.SetPayload(std::move(event));
     wxQueueEvent(this->event_target_, thread_event.Clone());
+}
+
+bool IrcTransport::QueueLines(
+        std::vector<std::string> lines,
+        unsigned long generation) {
+    bool post_event = false;
+    {
+        std::lock_guard<std::mutex> lock(this->pending_lines_mutex_);
+        if (this->pending_lines_generation_ != generation) {
+            this->pending_lines_.clear();
+            this->pending_line_bytes_ = 0;
+            this->pending_lines_generation_ = generation;
+            this->lines_event_pending_ = false;
+        }
+        size_t bytes = 0;
+        for (auto &line : lines) {
+            bytes += line.size();
+        }
+        if (this->pending_lines_.size() + lines.size() > 5000 ||
+                this->pending_line_bytes_ + bytes > 5 * 1024 * 1024) {
+            return false;
+        }
+        this->pending_line_bytes_ += bytes;
+        for (auto &line : lines) {
+            this->pending_lines_.push_back(std::move(line));
+        }
+        if (!this->lines_event_pending_) {
+            this->lines_event_pending_ = true;
+            post_event = true;
+        }
+    }
+    if (post_event) {
+        IrcTransportEvent event;
+        event.generation = generation;
+        event.type = IrcTransportEventType::Lines;
+        this->Post(std::move(event));
+    }
+    return true;
+}
+
+std::vector<std::string> IrcTransport::TakeLines(unsigned long generation) {
+    std::lock_guard<std::mutex> lock(this->pending_lines_mutex_);
+    if (this->pending_lines_generation_ != generation) {
+        return {};
+    }
+    std::vector<std::string> lines;
+    lines.swap(this->pending_lines_);
+    this->pending_line_bytes_ = 0;
+    this->lines_event_pending_ = false;
+    return lines;
 }
 
 std::unique_ptr<wxSockAddress> IrcTransport::Resolve(
@@ -616,10 +702,12 @@ bool IrcTransport::Read(
 void IrcTransport::Run() {
     std::unique_ptr<Connection> connection;
     unsigned long generation = 0;
+    double chat_tokens = 5.0;
+    auto token_update = std::chrono::steady_clock::now();
 
     while (true) {
-        // Wait for commands when idle and briefly collect them when connected.
-        std::deque<Command> commands;
+        // Select one command so large outgoing bursts cannot starve socket reads.
+        std::optional<Command> command;
         {
             std::unique_lock<std::mutex> lock(this->mutex_);
             if (connection == nullptr) {
@@ -631,34 +719,55 @@ void IrcTransport::Run() {
                     return !this->commands_.empty();
                 });
             }
-            commands.swap(this->commands_);
+
+            // Refill one chat token every 750 ms, up to a five-message burst.
+            auto now = std::chrono::steady_clock::now();
+            auto elapsed = std::chrono::duration<double>(now - token_update).count();
+            chat_tokens = std::min(5.0, chat_tokens + elapsed / 0.75);
+            token_update = now;
+
+            // Let PING/CAP/SASL control traffic pass a throttled chat command.
+            auto selected = this->commands_.end();
+            if (!this->commands_.empty() &&
+                    (connection == nullptr || !this->commands_.front().chat || chat_tokens >= 1.0)) {
+                selected = this->commands_.begin();
+            } else {
+                selected = std::find_if(this->commands_.begin(), this->commands_.end(),
+                        [](const Command &queued) {
+                            return queued.priority;
+                        });
+            }
+            if (selected != this->commands_.end()) {
+                if (selected->chat && connection != nullptr) {
+                    chat_tokens -= 1.0;
+                }
+                this->queued_bytes_ -= selected->line.size();
+                command.emplace(std::move(*selected));
+                this->commands_.erase(selected);
+            }
         }
 
-        // Apply commands serially so the worker exclusively owns the connection.
-        for (auto &command : commands) {
-            if (command.type == CommandType::Shutdown) {
-                if (command.notify && !this->stop_requested_.load()) {
-                    IrcTransportEvent event;
-                    event.generation = command.generation;
-                    event.type = IrcTransportEventType::Stopped;
-                    this->Post(std::move(event));
-                }
-                return;
+        // Apply the selected command while the worker exclusively owns the connection.
+        if (command.has_value() && command->type == CommandType::Shutdown) {
+            if (command->notify && !this->stop_requested_.load()) {
+                IrcTransportEvent event;
+                event.generation = command->generation;
+                event.type = IrcTransportEventType::Stopped;
+                this->Post(std::move(event));
             }
-            if (command.type == CommandType::Disconnect) {
-                generation = command.generation;
+            return;
+        }
+        if (command.has_value() && command->type == CommandType::Disconnect) {
+            generation = command->generation;
+            connection.reset();
+        } else if (command.has_value() && command->type == CommandType::Connect) {
+            generation = command->generation;
+            connection.reset();
+            std::string error;
+            connection = this->Open(*command, error);
+            if (this->Cancelled(generation)) {
                 connection.reset();
-                continue;
-            }
-            if (command.type == CommandType::Connect) {
-                generation = command.generation;
-                connection.reset();
-                std::string error;
-                connection = this->Open(command, error);
-                if (this->Cancelled(generation)) {
-                    connection.reset();
-                    continue;
-                }
+            } else {
                 IrcTransportEvent event;
                 event.generation = generation;
                 if (connection == nullptr) {
@@ -669,28 +778,26 @@ void IrcTransport::Run() {
                     event.certificate_details = connection->certificate_details;
                 }
                 this->Post(std::move(event));
-                continue;
             }
-            if (command.type == CommandType::Send && connection != nullptr &&
-                    command.generation == generation) {
-                std::string error;
-                if (!this->Write(*connection, command.line, generation, error)) {
-                    connection.reset();
-                    if (!this->Cancelled(generation)) {
-                        IrcTransportEvent event;
-                        event.generation = generation;
-                        event.type = IrcTransportEventType::Closed;
-                        event.message = std::move(error);
-                        this->Post(std::move(event));
-                    }
+        } else if (command.has_value() && command->type == CommandType::Send &&
+                connection != nullptr && command->generation == generation) {
+            std::string error;
+            if (!this->Write(*connection, command->line, generation, error)) {
+                connection.reset();
+                if (!this->Cancelled(generation)) {
+                    IrcTransportEvent event;
+                    event.generation = generation;
+                    event.type = IrcTransportEventType::Closed;
+                    event.message = std::move(error);
+                    this->Post(std::move(event));
                 }
             }
-            if (command.type == CommandType::Send) {
-                std::fill(command.line.begin(), command.line.end(), '\0');
-            }
+        }
+        if (command.has_value() && command->type == CommandType::Send) {
+            std::fill(command->line.begin(), command->line.end(), '\0');
         }
 
-        // Deliver complete IRC lines in batches to the wx event loop.
+        // Coalesce complete IRC lines into one bounded pending UI event.
         if (connection != nullptr) {
             std::vector<std::string> lines;
             std::string error;
@@ -703,11 +810,12 @@ void IrcTransport::Run() {
                     event.message = std::move(error);
                     this->Post(std::move(event));
                 }
-            } else if (!lines.empty()) {
+            } else if (!lines.empty() && !this->QueueLines(std::move(lines), generation)) {
+                connection.reset();
                 IrcTransportEvent event;
                 event.generation = generation;
-                event.type = IrcTransportEventType::Lines;
-                event.lines = std::move(lines);
+                event.type = IrcTransportEventType::Closed;
+                event.message = "Incoming event queue exceeded its safety limit.";
                 this->Post(std::move(event));
             }
         }

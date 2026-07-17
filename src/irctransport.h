@@ -47,10 +47,11 @@ public:
     ~IrcTransport();
 
     void Connect(IrcTransportConfig config, unsigned long generation);
-    void Send(std::string line, unsigned long generation);
+    bool Send(std::string line, unsigned long generation);
     void Disconnect(unsigned long generation);
     void ShutdownAfterPendingWrites();
     void Shutdown();
+    std::vector<std::string> TakeLines(unsigned long generation);
 
 private:
     enum class CommandType {
@@ -65,6 +66,8 @@ private:
         unsigned long generation = 0;
         IrcTransportConfig config;
         std::string line;
+        bool chat = false;
+        bool priority = false;
         bool notify = false;
     };
 
@@ -77,6 +80,12 @@ private:
     std::mutex mutex_;
     std::condition_variable condition_;
     std::deque<Command> commands_;
+    size_t queued_bytes_ = 0;
+    std::mutex pending_lines_mutex_;
+    std::vector<std::string> pending_lines_;
+    size_t pending_line_bytes_ = 0;
+    unsigned long pending_lines_generation_ = 0;
+    bool lines_event_pending_ = false;
     bool stopping_ = false;
     std::atomic<bool> stop_requested_ = false;
     std::atomic<unsigned long> requested_generation_ = 0;
@@ -84,8 +93,9 @@ private:
     std::thread thread_;
 
     bool Cancelled(unsigned long generation) const;
-    void Queue(Command command);
+    bool Queue(Command command);
     void Post(IrcTransportEvent event);
+    bool QueueLines(std::vector<std::string> lines, unsigned long generation);
     std::unique_ptr<wxSockAddress> Resolve(const Command &command, std::string &error);
     std::unique_ptr<Connection> Open(const Command &command, std::string &error);
     bool Write(

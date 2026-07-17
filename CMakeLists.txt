@@ -207,6 +207,13 @@ if(BUILD_TESTING)
             )
             set_tests_properties(large_channel_integration_test PROPERTIES TIMEOUT 30)
             add_test(
+                NAME flood_control_integration_test
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/flood_control_integration_test.py
+                        $<TARGET_FILE:ircclient>
+            )
+            set_tests_properties(flood_control_integration_test PROPERTIES TIMEOUT 20)
+            add_test(
                 NAME local_history_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/local_history_integration_test.py
