@@ -1083,6 +1083,10 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
         return;
     }
     if (route == IrcMessageRoute::ListBoundary) {
+        if (message.command == "323" && this->join_dialog_ != nullptr &&
+                this->join_dialog_server_ == &server) {
+            this->join_dialog_->FinishChannels();
+        }
         return;
     }
 

@@ -7,7 +7,7 @@ import threading
 import time
 
 
-def run_server(listener, wire, registered, joined, list_sent):
+def run_server(listener, wire, registered, joined, list_sent, pong_received):
     connection, address = listener.accept()
     registration_complete = False
     pending = b""
@@ -30,12 +30,23 @@ def run_server(listener, wire, registered, joined, list_sent):
                     connection.sendall(b":test 001 integration :Welcome\r\n")
                     registered.set()
                 elif "LIST" in line:
-                    connection.sendall(b":test 321 integration Channel :Users Name\r\n")
-                    connection.sendall(b":test 322 integration #small 9 :Small channel\r\n")
-                    connection.sendall(b":test 322 integration #largest 100 :Largest channel\r\n")
-                    connection.sendall(b":test 322 integration #middle 12 :Middle channel\r\n")
-                    connection.sendall(b":test 323 integration :End of LIST\r\n")
+                    rows = [":test 321 integration Channel :Users Name\r\n"]
+                    for index in range(4000):
+                        rows.append(
+                            f":test 322 integration #channel-{index:04d} {index % 50 + 1} "
+                            f":Generated channel {index}\r\n"
+                        )
+                    rows.extend([
+                        ":test 322 integration #small 9 :Small channel\r\n",
+                        ":test 322 integration #largest 100 :Largest channel\r\n",
+                        ":test 322 integration #middle 12 :Middle channel\r\n",
+                        ":test 323 integration :End of LIST\r\n",
+                        "PING :channel-list-responsive\r\n",
+                    ])
+                    connection.sendall("".join(rows).encode())
                     list_sent.set()
+                elif "PONG :channel-list-responsive" in line:
+                    pong_received.set()
                 elif "JOIN #largest" in line:
                     connection.sendall(b":integration!u@h JOIN #largest\r\n")
                     joined.set()
@@ -74,7 +85,11 @@ def main():
     registered = threading.Event()
     joined = threading.Event()
     list_sent = threading.Event()
-    server = threading.Thread(target=run_server, args=(listener, wire, registered, joined, list_sent))
+    pong_received = threading.Event()
+    server = threading.Thread(
+        target=run_server,
+        args=(listener, wire, registered, joined, list_sent, pong_received),
+    )
     server.start()
 
     config = tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False)
@@ -109,7 +124,8 @@ count=0
         dialog = wait_for_window("Join Channel - Channel List Test")
         subprocess.run(["xdotool", "key", "alt+l"], check=True)
         assert list_sent.wait(5)
-        time.sleep(0.2)
+        assert pong_received.wait(5), "the GUI did not process PING during the large channel list"
+        time.sleep(0.4)
         subprocess.run(
             ["xdotool", "mousemove", "--window", dialog, "200", "71", "click", "1"],
             check=True,

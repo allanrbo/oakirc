@@ -15,6 +15,7 @@ public:
     std::string GetChannel() const;
     void AddChannel(const std::string &channel, const std::string &users, const std::string &topic);
     void ClearChannels();
+    void FinishChannels();
     bool TransferDataFromWindow() override;
 
 private:
@@ -25,14 +26,30 @@ private:
         long user_count = 0;
     };
 
-    static int wxCALLBACK CompareChannels(wxIntPtr left, wxIntPtr right, wxIntPtr data);
+    class ChannelList : public wxListCtrl {
+    public:
+        ChannelList(JoinChannelDialog *dialog);
+
+        wxString OnGetItemText(long item, long column) const override;
+
+    private:
+        JoinChannelDialog *dialog_;
+    };
 
     wxTextCtrl *channel_;
-    wxListCtrl *channels_;
+    ChannelList *channels_;
+    wxButton *list_button_;
+    wxStaticText *list_status_;
     std::vector<ChannelRow> channel_rows_;
     size_t channel_bytes_ = 0;
+    size_t published_rows_ = 0;
     int sort_column_ = -1;
     bool sort_ascending_ = true;
+    bool accepting_rows_ = false;
+    bool publish_pending_ = false;
+
+    void PublishRows();
+    void SortRows();
 };
 
 #endif  // JOINCHANNELDIALOG_H
