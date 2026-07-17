@@ -139,7 +139,7 @@ joined=1
 count=0
 """)
     config.close()
-    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(13)]
+    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(14)]
     for path in paths:
         path.close()
 
@@ -247,6 +247,17 @@ count=0
         subprocess.run(["xdotool", "windowsize", window, "1000", "700"], check=True)
         time.sleep(0.5)
         bottom_resize_transcript, _ = capture(window, paths[12].name)
+
+        subprocess.run(["xdotool", "mousemove", "--window", window, "100", "80", "click", "1"], check=True)
+        time.sleep(0.2)
+        connection_holder["connection"].sendall(
+            b"@time=2026-07-17T00:39:00.000Z;msgid=selected1 "
+            b":alice!u@h PRIVMSG #autoscroll :SELECTEDUNREAD\r\n"
+        )
+        time.sleep(0.2)
+        subprocess.run(["xdotool", "mousemove", "--window", window, "100", "106", "click", "1"], check=True)
+        time.sleep(0.5)
+        selected_unread_transcript, selected_unread = capture(window, paths[13].name)
     finally:
         if focus_window is not None:
             focus_window.terminate()
@@ -294,6 +305,12 @@ count=0
     assert "unreadtest" in read_transcript.lower(), read_transcript
     assert "message_id=unread1" in config_after_read
     assert "unreadtest" in bottom_resize_transcript.lower(), bottom_resize_transcript
+    assert 599 in selected_unread, selected_unread_transcript
+    selected_unread_text = selected_unread_transcript.lower()
+    assert "new messages" in selected_unread_text, selected_unread_transcript
+    assert "selectedunread" in selected_unread_text, selected_unread_transcript
+    assert selected_unread_text.index("unreadtest") < selected_unread_text.index("new messages")
+    assert selected_unread_text.index("new messages") < selected_unread_text.index("selectedunread")
 
 
 if __name__ == "__main__":

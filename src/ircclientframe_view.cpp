@@ -1033,12 +1033,24 @@ void IrcClientFrame::OnTreeSelection(wxTreeEvent &event) {
         }
     }
 
-    // Restore the selected transcript before deciding whether its unread state is visible.
+    // Open unread conversations at the newest edge while retaining their divider.
     auto selected = this->SelectedItem();
     if (selected != nullptr && !selected->target.empty()) {
         auto buffer = this->FindBuffer(*selected->server, selected->target);
         if (buffer != nullptr) {
             buffer->read_marker = buffer->first_unread;
+            bool has_read_boundary = !buffer->last_read_message_id.empty() ||
+                    !buffer->last_read_timestamp.empty();
+            if (buffer->read_marker.has_value() &&
+                    (buffer->view_initialized || has_read_boundary)) {
+                buffer->view_initialized = true;
+                buffer->view_end = buffer->messages.size();
+                buffer->view_start = buffer->view_end > 2000 ? buffer->view_end - 2000 : 0;
+                buffer->view_anchor.reset();
+                buffer->view_anchor_at_bottom = false;
+                buffer->view_follow_bottom = true;
+                buffer->view_scroll = -1;
+            }
         }
     }
     this->DisplaySelection();
