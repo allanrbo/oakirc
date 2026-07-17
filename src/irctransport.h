@@ -72,6 +72,7 @@ private:
     };
 
     struct Connection;
+    struct ResolvedAddress;
     struct ResolverRequest;
 
     wxEvtHandler *event_target_;
@@ -96,7 +97,9 @@ private:
     bool Queue(Command command);
     void Post(IrcTransportEvent event);
     bool QueueLines(std::vector<std::string> lines, unsigned long generation);
-    std::unique_ptr<wxSockAddress> Resolve(const Command &command, std::string &error);
+    std::vector<std::unique_ptr<wxSockAddress>> Resolve(
+            const Command &command,
+            std::string &error);
     std::unique_ptr<Connection> Open(const Command &command, std::string &error);
     bool Write(
             Connection &connection,

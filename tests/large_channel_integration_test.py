@@ -109,7 +109,7 @@ def main():
 count=1
 [servers/0]
 name=Large Channel
-host=127.0.0.1
+host=localhost
 port={port}
 nickname=large_test
 account=
