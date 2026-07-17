@@ -9,6 +9,8 @@ Discuss native soju.im/bouncer-networks support. The client currently works with
 
 DONE
 ====
+Keep the read-only topic field enabled so its text can be selected and copied.
+
 Exclude IRCv3 history replay from unread counts while retaining unread state for later live messages.
 
 Show labeled topic-change failures, including standard numeric 482, in a warning dialog.
