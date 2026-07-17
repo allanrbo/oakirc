@@ -197,8 +197,8 @@ private:
     void RegisterWithIrc(Server &server);
     void SendNickServSetting(Server &server, const std::string &name);
     wxString PasswordKey(const ServerConfig &server) const;
-    void SaveAuthenticationPassword(Server &server);
-    void DeleteAuthenticationPassword(const ServerConfig &server);
+    bool SaveAuthenticationPassword(Server &server);
+    bool DeleteAuthenticationPassword(const ServerConfig &server);
     bool GetAuthenticationPassword(Server &server);
     void Connect(Server &server);
     void StartConnection(Server &server);

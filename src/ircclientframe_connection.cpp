@@ -54,24 +54,58 @@ wxString IrcClientFrame::PasswordKey(const ServerConfig &server) const {
             wxString::FromUTF8(server.account);
 }
 
-void IrcClientFrame::SaveAuthenticationPassword(Server &server) {
+bool IrcClientFrame::SaveAuthenticationPassword(Server &server) {
     if (server.config.account.empty() || server.password.GetSize() == 0) {
-        return;
+        return true;
     }
     auto store = wxSecretStore::GetDefault();
-    if (store.IsOk()) {
-        store.Save(this->PasswordKey(server.config), wxString::FromUTF8(server.config.account), server.password);
+    wxString error;
+    if (!store.IsOk(&error)) {
+        wxMessageBox(
+                "The account password could not be stored in the OS keyring. " + error,
+                "Password Not Saved",
+                wxOK | wxICON_ERROR,
+                this);
+        return false;
     }
+    if (!store.Save(
+                this->PasswordKey(server.config),
+                wxString::FromUTF8(server.config.account),
+                server.password)) {
+        wxMessageBox(
+                "The OS keyring rejected the account password. You will be prompted again next time.",
+                "Password Not Saved",
+                wxOK | wxICON_ERROR,
+                this);
+        return false;
+    }
+    return true;
 }
 
-void IrcClientFrame::DeleteAuthenticationPassword(const ServerConfig &server) {
+bool IrcClientFrame::DeleteAuthenticationPassword(const ServerConfig &server) {
     if (server.account.empty()) {
-        return;
+        return true;
     }
     auto store = wxSecretStore::GetDefault();
-    if (store.IsOk()) {
-        store.Delete(this->PasswordKey(server));
+    wxString error;
+    if (!store.IsOk(&error)) {
+        wxMessageBox(
+                "The saved account password could not be removed from the OS keyring. " + error,
+                "Password Not Removed",
+                wxOK | wxICON_ERROR,
+                this);
+        return false;
     }
+    if (!store.Delete(this->PasswordKey(server))) {
+        wxMessageBox(
+                "The OS keyring did not remove the saved account password. The entry may not exist, "
+                "or the keyring may have rejected the operation.",
+                "Password Not Removed",
+                wxOK | wxICON_WARNING,
+                this);
+        return false;
+    }
+    return true;
 }
 
 bool IrcClientFrame::GetAuthenticationPassword(Server &server) {
@@ -90,8 +124,17 @@ bool IrcClientFrame::GetAuthenticationPassword(Server &server) {
     // Reuse a stored password before asking the user.
     auto store = wxSecretStore::GetDefault();
     wxString username;
-    if (store.IsOk() && store.Load(this->PasswordKey(server.config), username, server.password)) {
+    wxString store_error;
+    bool store_available = store.IsOk(&store_error);
+    if (store_available && store.Load(
+            this->PasswordKey(server.config), username, server.password)) {
         return true;
+    }
+    if (!store_available) {
+        this->Append(
+                server,
+                "",
+                "OS password keyring unavailable: " + store_error + " The password will not be saved.");
     }
 
     // Prompt only when the account password is unavailable.
@@ -106,7 +149,9 @@ bool IrcClientFrame::GetAuthenticationPassword(Server &server) {
         return false;
     }
     server.password = wxSecretValue(dialog.GetValue());
-    this->SaveAuthenticationPassword(server);
+    if (store_available) {
+        this->SaveAuthenticationPassword(server);
+    }
     return true;
 }
 

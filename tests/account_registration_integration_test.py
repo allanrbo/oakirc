@@ -74,6 +74,19 @@ def wait_for_window(title):
     raise RuntimeError(f"window did not appear: {title}")
 
 
+def find_window(title, attempts=20):
+    for attempt in range(attempts):
+        result = subprocess.run(
+            ["xdotool", "search", "--onlyvisible", "--name", title],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.splitlines()[-1]
+        time.sleep(0.1)
+    return None
+
+
 def wait_for_window_to_close(title):
     for attempt in range(100):
         result = subprocess.run(
@@ -201,6 +214,10 @@ count=0
         add_dialog = wait_for_window("Add IRC Server")
         subprocess.run(["xdotool", "windowfocus", add_dialog], check=True)
         subprocess.run(["xdotool", "key", "Return"], check=True)
+        password_error = find_window("Password Not Saved")
+        if password_error is not None:
+            subprocess.run(["xdotool", "windowfocus", password_error], check=True)
+            subprocess.run(["xdotool", "key", "Return"], check=True)
         assert connected_after_registration.wait(5)
     finally:
         client.terminate()
