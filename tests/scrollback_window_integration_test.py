@@ -76,7 +76,7 @@ def wait_for_window(title):
 def capture_messages(window, path):
     subprocess.run(["import", "-window", window, path], check=True)
     transcript = subprocess.run(
-        ["tesseract", path, "stdout"],
+        ["tesseract", path, "stdout", "--psm", "4"],
         capture_output=True,
         text=True,
         check=True,
@@ -168,6 +168,14 @@ count=0
         for step in range(20):
             subprocess.run(["xdotool", "click", "--repeat", "40", "--delay", "5", "5"], check=True)
             time.sleep(0.05)
+        for step in range(50):
+            subprocess.run(["xdotool", "click", "5"], check=True)
+            time.sleep(0.03)
+
+        # Rapidly shrink a bottom-positioned transcript without repairing it afterward.
+        for height in range(700, 579, -4):
+            subprocess.run(["xdotool", "windowsize", window, "1000", str(height)], check=True)
+        time.sleep(0.5)
         newest = capture_messages(window, newest_path.name)
     finally:
         older_release.set()
@@ -189,7 +197,7 @@ count=0
     assert before & after
     assert max(after) < 1500
     assert newest
-    assert max(newest) > 1900
+    assert 1999 in newest, sorted(newest)
 
 
 if __name__ == "__main__":

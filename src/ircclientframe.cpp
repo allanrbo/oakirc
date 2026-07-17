@@ -192,7 +192,7 @@ void IrcClientFrame::CreateContent() {
 
     // Keep the conversation and message entry in the center.
     auto *chat_sizer = new wxBoxSizer(wxVERTICAL);
-    this->chat_output_ = new wxTextCtrl(
+    this->chat_output_ = new TranscriptTextCtrl(
             chat_panel,
             wxID_ANY,
             wxEmptyString,

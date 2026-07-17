@@ -13,6 +13,10 @@
 
 #include <openssl/evp.h>
 
+#if defined(__WXGTK__)
+#include <gtk/gtk.h>
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -71,6 +75,61 @@ public:
 
     Server *server;
     std::string target;
+};
+
+class TranscriptTextCtrl : public wxTextCtrl {
+public:
+    TranscriptTextCtrl(
+            wxWindow *parent,
+            wxWindowID id,
+            const wxString &value,
+            const wxPoint &position,
+            const wxSize &size,
+            long style) : wxTextCtrl(parent, id, value, position, size, style) {
+#if defined(__WXGTK__)
+        this->adjustment_ = gtk_scrolled_window_get_vadjustment(
+                GTK_SCROLLED_WINDOW(this->GetHandle()));
+        this->adjustment_handler_ = g_signal_connect(
+                this->adjustment_, "changed", G_CALLBACK(OnAdjustmentChanged), this);
+#endif
+    }
+
+    ~TranscriptTextCtrl() override {
+#if defined(__WXGTK__)
+        g_signal_handler_disconnect(this->adjustment_, this->adjustment_handler_);
+#endif
+    }
+
+    void SetBottomFollowing(bool follow) {
+        this->follow_bottom_ = follow;
+#if defined(__WXGTK__)
+        if (this->follow_bottom_) {
+            this->PinBottom();
+        }
+#endif
+    }
+
+private:
+#if defined(__WXGTK__)
+    static void OnAdjustmentChanged(GtkAdjustment *, gpointer data) {
+        auto *transcript = static_cast<TranscriptTextCtrl *>(data);
+        if (transcript->follow_bottom_) {
+            transcript->PinBottom();
+        }
+    }
+
+    void PinBottom() {
+        auto bottom = gtk_adjustment_get_upper(this->adjustment_) -
+                gtk_adjustment_get_page_size(this->adjustment_);
+        gtk_adjustment_set_value(
+                this->adjustment_,
+                std::max(gtk_adjustment_get_lower(this->adjustment_), bottom));
+    }
+
+    GtkAdjustment *adjustment_ = nullptr;
+    gulong adjustment_handler_ = 0;
+#endif
+    bool follow_bottom_ = true;
 };
 
 class SubtleSplitterWindow : public wxSplitterWindow {

@@ -380,6 +380,12 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
     auto muted = normal;
     size_t prefix_width = 0;
     muted.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+
+    // Separate this message from existing content without leaving a trailing blank line.
+    auto position = this->chat_output_->GetLastPosition();
+    if (position > 0 && this->chat_output_->GetRange(position - 1, position) != "\n") {
+        this->AppendStyledText("\n", normal);
+    }
     if (valid_timestamp) {
         auto date = local_timestamp.FormatISODate().ToStdString(wxMBConvUTF8());
         if (date != this->rendered_date_) {
@@ -437,7 +443,6 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
         }
         this->AppendStyledText(" [" + reaction.first + " " + senders + "]", muted);
     }
-    this->AppendStyledText("\n", normal);
 }
 
 void IrcClientFrame::RenderMessages(const Server &server, const std::vector<BufferMessage> &messages) {
@@ -468,6 +473,7 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
     if (buffer.view_end - buffer.view_start > 2000) {
         buffer.view_end = buffer.view_start + 2000;
     }
+    this->chat_output_->SetBottomFollowing(buffer.view_follow_bottom);
 
     // Retain an edge message while replacing one half of the rendered window.
     auto anchor_index = buffer.view_anchor;
@@ -506,6 +512,10 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
             scroll_marker_position = this->chat_output_->GetLastPosition();
         }
         if (buffer.read_marker.has_value() && *buffer.read_marker == i) {
+            auto position = this->chat_output_->GetLastPosition();
+            if (position > 0 && this->chat_output_->GetRange(position - 1, position) != "\n") {
+                this->AppendStyledText("\n", muted);
+            }
             this->AppendStyledText("[New messages]\n", muted);
         }
         this->AppendRenderedMessage(buffer.messages[i]);
@@ -1105,6 +1115,14 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
     bool at_bottom = scroll + this->chat_output_->GetScrollThumb(wxVERTICAL) >=
             this->chat_output_->GetScrollRange(wxVERTICAL) - 1;
     buffer->view_follow_bottom = buffer->view_end == buffer->messages.size() && at_bottom;
+    this->chat_output_->SetBottomFollowing(buffer->view_follow_bottom);
+
+    // Treat a directionless scrollbar release at either edge as pagination intent.
+    if (direction == 0 && scroll == 0) {
+        direction = -1;
+    } else if (direction == 0 && at_bottom) {
+        direction = 1;
+    }
 
     // Replace the older half of the widget while retaining its first visible message.
     if (direction < 0 && scroll == 0 && buffer->view_start > 0) {
@@ -1183,18 +1201,21 @@ void IrcClientFrame::OnChatScroll(wxScrollWinEvent &event) {
 }
 
 void IrcClientFrame::OnChatSize(wxSizeEvent &event) {
-    // Capture bottom-following state before native layout changes the scrollbar.
+    // Keep native layout changes pinned only when the transcript was already at bottom.
     auto selected = this->SelectedItem();
     auto buffer = selected != nullptr && !selected->target.empty() ?
             this->FindBuffer(*selected->server, selected->target) : nullptr;
     bool follow_bottom = buffer != nullptr && this->IsBufferAtBottom(*buffer);
-    auto generation = buffer != nullptr ? buffer->view_generation : 0;
-    auto *server = selected != nullptr ? selected->server : nullptr;
-    auto target = selected != nullptr ? selected->target : std::string();
+    this->chat_output_->SetBottomFollowing(follow_bottom);
     event.Skip();
+
+#if !defined(__WXGTK__)
     if (!follow_bottom) {
         return;
     }
+    auto generation = buffer->view_generation;
+    auto *server = selected->server;
+    auto target = selected->target;
 
     // Pin the newest line after wxWidgets has completed the resize layout.
     this->CallAfter([this, server, target, generation]() {
@@ -1211,6 +1232,7 @@ void IrcClientFrame::OnChatSize(wxSizeEvent &event) {
         this->chat_output_->SetInsertionPointEnd();
         buffer->view_scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
     });
+#endif
 }
 
 void IrcClientFrame::OnChatCharacter(wxKeyEvent &event) {

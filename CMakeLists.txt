@@ -136,6 +136,11 @@ add_executable(ircclient
 )
 
 target_link_libraries(ircclient PRIVATE ircprotocol wx::core wx::base wx::net OpenSSL::SSL)
+if(UNIX AND NOT APPLE)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
+    target_link_libraries(ircclient PRIVATE PkgConfig::GTK3)
+endif()
 
 # Add headless protocol tests and the optional Linux GUI integration tests.
 include(CTest)

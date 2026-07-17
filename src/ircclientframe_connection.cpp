@@ -337,6 +337,26 @@ void IrcClientFrame::AppendLocalMessage(
             const std::string &target,
             const std::string &text,
             bool action) {
+    // Sending in the selected conversation explicitly returns its view to the newest edge.
+    auto selected = this->SelectedItem();
+    auto buffer = this->FindBuffer(server, target);
+    if (selected != nullptr && selected->server == &server && buffer != nullptr &&
+            IrcEquals(selected->target, target, server.case_mapping)) {
+        bool render_newest_window = buffer->view_initialized && buffer->view_end < buffer->messages.size();
+        buffer->view_end = buffer->messages.size();
+        if (render_newest_window) {
+            buffer->view_start = buffer->view_end > 1600 ? buffer->view_end - 1600 : 0;
+        }
+        buffer->view_scroll = -1;
+        buffer->view_anchor.reset();
+        buffer->view_anchor_at_bottom = false;
+        buffer->view_follow_bottom = true;
+        this->chat_output_->SetBottomFollowing(true);
+        if (render_newest_window) {
+            this->DisplaySelection();
+        }
+    }
+
     // Display sent text immediately even when the server cannot deliver or echo it.
     BufferMessage message;
     message.timestamp = CurrentTimestamp();

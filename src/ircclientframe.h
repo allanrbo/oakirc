@@ -14,6 +14,7 @@
 #include "ircsession.h"
 
 class BufferTreeData;
+class TranscriptTextCtrl;
 class JoinChannelDialog;
 class AccountRegistrationDialog;
 class UserInformationDialog;
@@ -30,7 +31,7 @@ private:
     std::string config_path_;
     wxTreeCtrl *tree_;
     wxSearchCtrl *buffer_filter_;
-    wxTextCtrl *chat_output_;
+    TranscriptTextCtrl *chat_output_;
     wxTextCtrl *input_;
     wxListBox *people_;
     wxSplitterWindow *channel_splitter_;
