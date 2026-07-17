@@ -137,6 +137,10 @@ history_since=2026-07-13T09:00:00.000Z
 """)
     screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     screenshot.close()
+    unread_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    unread_screenshot.close()
+    unread_crop = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    unread_crop.close()
 
     #
     # Act
@@ -150,6 +154,17 @@ history_since=2026-07-13T09:00:00.000Z
         ):
             time.sleep(0.05)
         time.sleep(1)
+        subprocess.run(["import", "-window", window, unread_screenshot.name], check=True)
+        subprocess.run(
+            ["convert", unread_screenshot.name, "-crop", "230x150+0+20", unread_crop.name],
+            check=True,
+        )
+        unread_tree = subprocess.run(
+            ["tesseract", unread_crop.name, "stdout", "--psm", "6"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
         subprocess.run(["xdotool", "windowsize", window, "1000", "700"], check=True)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
         subprocess.run(
@@ -169,6 +184,8 @@ history_since=2026-07-13T09:00:00.000Z
         os.unlink(config.name)
         os.unlink(state_path)
         os.unlink(screenshot.name)
+        os.unlink(unread_screenshot.name)
+        os.unlink(unread_crop.name)
 
     #
     # Assert
@@ -177,6 +194,7 @@ history_since=2026-07-13T09:00:00.000Z
     assert len(latest) == 2
     assert all("CHATHISTORY LATEST #integration * 1000" in line for line in latest)
     assert sum("CHATHISTORY BEFORE #integration msgid=new-2" in line for line in wire) == 1
+    assert "[3]" in unread_tree, unread_tree
     assert "retained boundary" in transcript
     assert "new message one" in transcript
     assert "new message two" in transcript

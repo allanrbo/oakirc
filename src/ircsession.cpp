@@ -788,6 +788,7 @@ HistoryRequestResult IrcSession::PrepareLatestHistory(
     ensured.buffer->history_request_initial = reference.empty();
     ensured.buffer->history_request_catchup = !reference.empty();
     ensured.buffer->history_request_newer = false;
+    ensured.buffer->history_request_unread = !reference.empty();
     ensured.buffer->history_catchup_reference = reference;
     result.state_changed = true;
     result.line = "CHATHISTORY LATEST " + target + " * " + std::to_string(server.history_limit);
@@ -812,6 +813,7 @@ HistoryRequestResult IrcSession::PrepareCatchupHistory(
     result.buffer->history_request_initial = false;
     result.buffer->history_request_catchup = true;
     result.buffer->history_request_newer = false;
+    result.buffer->history_request_unread = true;
     result.state_changed = true;
     result.line = "CHATHISTORY BEFORE " + target + " " + reference + " " +
             std::to_string(server.history_limit);
@@ -835,6 +837,7 @@ HistoryRequestResult IrcSession::PrepareHistorySince(
     ensured.buffer->history_request_initial = false;
     ensured.buffer->history_request_catchup = false;
     ensured.buffer->history_request_newer = false;
+    ensured.buffer->history_request_unread = false;
     ensured.buffer->history_catchup_reference.clear();
     result.state_changed = true;
     result.line = "CHATHISTORY LATEST " + target + " timestamp=" + timestamp + " " +
@@ -867,6 +870,7 @@ HistoryRequestResult IrcSession::PrepareOlderHistory(
     result.buffer->history_request_initial = false;
     result.buffer->history_request_catchup = false;
     result.buffer->history_request_newer = false;
+    result.buffer->history_request_unread = false;
     result.buffer->history_catchup_reference.clear();
     result.state_changed = true;
     result.line = "CHATHISTORY BEFORE " + target + " " + reference + " " +
@@ -899,6 +903,7 @@ HistoryRequestResult IrcSession::PrepareNewerHistory(
     result.buffer->history_request_initial = false;
     result.buffer->history_request_catchup = false;
     result.buffer->history_request_newer = true;
+    result.buffer->history_request_unread = false;
     result.buffer->history_catchup_reference.clear();
     result.state_changed = true;
     result.line = "CHATHISTORY AFTER " + target + " " + reference + " " +

@@ -991,6 +991,8 @@ void IrcClientFrame::SetChannelsOffline(Server &server) {
         entry.second.history_request_prepend = false;
         entry.second.history_request_initial = false;
         entry.second.history_request_catchup = false;
+        entry.second.history_request_newer = false;
+        entry.second.history_request_unread = false;
         entry.second.history_catchup_reference.clear();
         this->UpdateBufferLabel(server, entry.first, entry.second);
     }
@@ -1162,7 +1164,7 @@ void IrcClientFrame::RecalculateUnread(Server &server, const std::string &target
                 (!buffer.last_read_timestamp.empty() && message.timestamp <= buffer.last_read_timestamp);
         bool relevant_type = message.type == MessageType::Chat || message.type == MessageType::Notice ||
                 message.type == MessageType::Action;
-        if (already_read || message.historical || !relevant_type ||
+        if (already_read || (message.historical && !message.unread_replay) || !relevant_type ||
                 this->ShouldHideMessage(server, message) ||
                 IrcEquals(message.sender, server.config.nickname, server.case_mapping)) {
             continue;

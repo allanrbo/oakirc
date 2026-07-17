@@ -52,6 +52,7 @@ void IrcClientFrame::RequestHistorySince(
         this->tree_->Expand(server.tree_item);
     }
     if (request.state_changed) {
+        request.buffer->history_request_unread = !server.history_since.empty();
         this->DisplaySelection();
     }
     if (request.line.has_value()) {
@@ -161,6 +162,7 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
         if (this->HasMessage(server, message)) {
             continue;
         }
+        message.unread_replay = batch.mark_unread;
         buffer.messages.push_back(std::move(message));
         this->session_.IndexMessage(server, buffer.messages.back());
         server.stored_message_bytes += this->session_.MessageStorageBytes(buffer.messages.back());

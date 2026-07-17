@@ -198,6 +198,7 @@ void IrcClientFrame::StartConnection(Server &server) {
         entry.second.history_request_prepend = false;
         entry.second.history_request_initial = false;
         entry.second.history_request_catchup = false;
+        entry.second.history_request_unread = false;
         entry.second.history_catchup_reference.clear();
     }
 
