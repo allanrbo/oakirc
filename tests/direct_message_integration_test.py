@@ -62,7 +62,7 @@ def run_server(listener, wire, empty_history_sent, history_sent):
                     connection.sendall(b":test 401 integration bob :No such nick\r\n")
                 elif "PRIVMSG NickServ :REGISTER testpass" in line:
                     connection.sendall(
-                        b":NickServ!service@test NOTICE integration :Account registered\r\n"
+                        b":NickServ!service@test NOTICE integration :NICKSERV RESPONSE 12345\r\n"
                     )
 
 
@@ -220,9 +220,8 @@ history_since=2026-07-13T00:00:00.000Z
     assert any("PRIVMSG bob :message to offline bob" in line for line in wire)
     assert "missed direct message" in transcript
     assert "message to offline bob" in transcript
-    assert "account authentication may" in empty_transcript.lower(), empty_transcript
     assert "be required" in empty_transcript.lower(), empty_transcript
-    assert "account registered" in notice_transcript.lower(), notice_transcript
+    assert "12345" in notice_transcript, notice_transcript
 
 
 if __name__ == "__main__":

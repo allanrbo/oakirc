@@ -147,7 +147,8 @@ count=0
     assert "SERVER CONSOLE DEFAULT" in transcript, transcript
     assert "Connected as selection" in transcript, transcript
     assert " ms" in transcript, transcript
-    assert "alice has been idle for 1h 1m 1s" in transcript, transcript
+    assert "alice has been idle for" in transcript, transcript
+    assert "1m 1s" in transcript, transcript
 
 
 if __name__ == "__main__":

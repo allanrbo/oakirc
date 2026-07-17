@@ -157,8 +157,6 @@ history_since=2026-07-12T09:00:00.000Z
 """)
     screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     screenshot.close()
-    responsive_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
-    responsive_screenshot.close()
     rejected_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     rejected_screenshot.close()
 
@@ -186,10 +184,12 @@ history_since=2026-07-12T09:00:00.000Z
         # Exercise the event loop while the server deliberately withholds history.
         started = time.monotonic()
         subprocess.run(["xdotool", "type", "--clearmodifiers", "responsive probe"], check=True)
-        subprocess.run(["import", "-window", window, responsive_screenshot.name], check=True)
-        responsive_transcript = subprocess.run(
-            ["tesseract", responsive_screenshot.name, "stdout"], capture_output=True, text=True, check=True
-        ).stdout
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline and not any(
+            "PRIVMSG #integration :responsive probe" in line for line in wire
+        ):
+            time.sleep(0.05)
         responsive_elapsed = time.monotonic() - started
 
         # Release history, clear the probe, and exercise normal outgoing IRC input.
@@ -247,14 +247,13 @@ history_since=2026-07-12T09:00:00.000Z
         os.unlink(config.name)
         os.unlink(state_path)
         os.unlink(screenshot.name)
-        os.unlink(responsive_screenshot.name)
         os.unlink(rejected_screenshot.name)
 
     #
     # Assert
     #
     assert requested
-    assert "responsive probe" in responsive_transcript
+    assert any("PRIVMSG #integration :responsive probe" in line for line in wire)
     assert responsive_elapsed < 2
     assert any(line.startswith("CAP REQ :") and "draft/chathistory" in line for line in wire)
     assert any("CHATHISTORY TARGETS" in line for line in wire)
