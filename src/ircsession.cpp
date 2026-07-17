@@ -5,6 +5,14 @@
 #include <cctype>
 #include <sstream>
 
+namespace {
+std::string MessageContentKey(const ServerState &server, const BufferMessage &message) {
+    return message.timestamp + '\0' + message.sender + '\0' +
+            IrcCasefold(message.target, server.case_mapping) + '\0' +
+            std::to_string(static_cast<int>(message.type)) + '\0' + message.text;
+}
+}  // namespace
+
 bool IrcSession::IsChannel(const ServerState &server, const std::string &target) const {
     return !target.empty() && server.channel_types.find(target[0]) != std::string::npos;
 }
@@ -183,7 +191,7 @@ void IrcSession::ApplyISupport(ServerState &server, const IrcMessage &message) c
             long limit;
             auto parsed = std::from_chars(value.data(), value.data() + value.size(), limit);
             if (parsed.ec == std::errc() && parsed.ptr == value.data() + value.size() && limit >= 0) {
-                server.history_limit = limit == 0 ? 1000 : limit;
+                server.history_limit = limit == 0 ? 1000 : std::min<long>(limit, 30000);
             }
         } else if (name == "MSGREFTYPES") {
             std::istringstream types(value);
@@ -343,6 +351,9 @@ NickRenameResult IrcSession::RenameNick(
     });
     if (query != server.buffers.end()) {
         auto old_name = query->first;
+        for (auto &message : query->second.messages) {
+            message.target = new_nick;
+        }
         auto node = server.buffers.extract(query);
         node.key() = new_nick;
         server.buffers.insert(std::move(node));
@@ -419,28 +430,61 @@ BufferMessage IrcSession::MessageFromIrc(
 bool IrcSession::HasMessage(
         const ServerState &server,
         const BufferMessage &candidate) const {
-    auto matches = [&](const BufferMessage &message) {
-        bool same_content = message.timestamp == candidate.timestamp &&
-                message.sender == candidate.sender &&
-                IrcEquals(message.target, candidate.target, server.case_mapping) &&
-                message.type == candidate.type && message.text == candidate.text;
-        if (!candidate.message_id.empty()) {
-            return message.message_id == candidate.message_id ||
-                    (message.message_id.empty() && same_content);
-        }
-        return message.message_id.empty() && same_content;
-    };
-
-    if (std::find_if(server.messages.begin(), server.messages.end(), matches) != server.messages.end()) {
+    auto content = MessageContentKey(server, candidate);
+    if (!candidate.message_id.empty() && server.message_ids.count(candidate.message_id) != 0) {
         return true;
     }
-    for (auto &entry : server.buffers) {
-        if (std::find_if(entry.second.messages.begin(), entry.second.messages.end(), matches) !=
-                entry.second.messages.end()) {
-            return true;
+    return server.untagged_message_content.count(content) != 0;
+}
+
+size_t IrcSession::MessageStorageBytes(const BufferMessage &message) const {
+    size_t bytes = sizeof(message) + message.timestamp.size() + message.sender.size() +
+            message.source.size() + message.account.size() + message.target.size() +
+            message.text.size() + message.message_id.size() + message.batch.size() +
+            message.response_label.size() + message.reply_to.size();
+    for (auto &tag : message.tags) {
+        bytes += sizeof(tag) + tag.first.size() + tag.second.size();
+    }
+    for (auto &reaction : message.reactions) {
+        bytes += sizeof(reaction) + reaction.first.size();
+        for (auto &sender : reaction.second) {
+            bytes += sizeof(sender) + sender.size();
         }
     }
-    return false;
+    return bytes;
+}
+
+void IrcSession::IndexMessage(ServerState &server, const BufferMessage &message) const {
+    if (message.message_id.empty()) {
+        ++server.untagged_message_content[MessageContentKey(server, message)];
+    } else {
+        ++server.message_ids[message.message_id];
+    }
+}
+
+void IrcSession::UnindexMessage(ServerState &server, const BufferMessage &message) const {
+    auto &index = message.message_id.empty() ? server.untagged_message_content : server.message_ids;
+    auto key = message.message_id.empty() ? MessageContentKey(server, message) : message.message_id;
+    auto found = index.find(key);
+    if (found == index.end()) {
+        return;
+    }
+    if (--found->second == 0) {
+        index.erase(found);
+    }
+}
+
+void IrcSession::RebuildMessageIndex(ServerState &server) const {
+    server.message_ids.clear();
+    server.untagged_message_content.clear();
+    for (auto &message : server.messages) {
+        this->IndexMessage(server, message);
+    }
+    for (auto &entry : server.buffers) {
+        for (auto &message : entry.second.messages) {
+            this->IndexMessage(server, message);
+        }
+    }
 }
 
 IrcMessageRoute IrcSession::RouteMessage(
@@ -455,7 +499,8 @@ IrcMessageRoute IrcSession::RouteMessage(
                     !message.params.empty() && message.params[0] == "+") ||
             (message.command == "903" && server.sasl_in_progress) ||
             ((message.command == "902" || message.command == "904" || message.command == "905" ||
-                    message.command == "906" || message.command == "907") && server.sasl_in_progress) ||
+                    message.command == "906" || message.command == "907") && server.sasl_in_progress &&
+                    !message.params.empty()) ||
             message.command == "001";
     if (connection) {
         return IrcMessageRoute::Connection;
@@ -570,9 +615,9 @@ IrcSessionActions IrcSession::FinishCapabilityList(ServerState &server) const {
                 continue;
             }
             if (name == "max-bytes") {
-                server.multiline_max_bytes = limit;
+                server.multiline_max_bytes = std::min<size_t>(limit, 1024 * 1024);
             } else if (name == "max-lines") {
-                server.multiline_max_lines = limit;
+                server.multiline_max_lines = std::min<size_t>(limit, 10000);
             }
         }
         if (server.multiline_max_bytes != 0) {

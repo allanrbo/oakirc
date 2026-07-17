@@ -441,11 +441,13 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
 }
 
 void IrcClientFrame::RenderMessages(const Server &server, const std::vector<BufferMessage> &messages) {
-    // Avoid relayout and repaint after every styled fragment in a large transcript.
+    // Bound server-console rendering independently from retained in-memory messages.
     this->chat_output_->Freeze();
     this->chat_output_->Clear();
     this->rendered_date_.clear();
-    for (auto &message : messages) {
+    auto start = messages.size() > 500 ? messages.size() - 500 : 0;
+    for (size_t i = start; i < messages.size(); ++i) {
+        auto &message = messages[i];
         if (!this->ShouldHideMessage(server, message)) {
             this->AppendRenderedMessage(message);
         }
@@ -562,6 +564,90 @@ bool IrcClientFrame::HasMessage(const Server &server, const BufferMessage &candi
     return this->session_.HasMessage(server, candidate);
 }
 
+void IrcClientFrame::RebuildMessageIndex(Server &server) {
+    // Rebuild identities and accounting after a bulk mutation or removal.
+    this->session_.RebuildMessageIndex(server);
+    server.stored_message_count = server.messages.size();
+    server.stored_message_bytes = 0;
+    for (auto &message : server.messages) {
+        server.stored_message_bytes += this->session_.MessageStorageBytes(message);
+    }
+    for (auto &entry : server.buffers) {
+        server.stored_message_count += entry.second.messages.size();
+        for (auto &message : entry.second.messages) {
+            server.stored_message_bytes += this->session_.MessageStorageBytes(message);
+        }
+    }
+}
+
+void IrcClientFrame::EnforceMessageLimit(Server &server) {
+    if (server.stored_message_count <= 30000 &&
+            server.stored_message_bytes <= 100 * 1024 * 1024) {
+        return;
+    }
+
+    // Treat the server transcript and each conversation as chronological containers.
+    struct MessageContainer {
+        std::vector<BufferMessage> *messages;
+        Buffer *buffer;
+        std::string target;
+        size_t remove = 0;
+    };
+    std::vector<MessageContainer> containers = {{&server.messages, nullptr, ""}};
+    for (auto &entry : server.buffers) {
+        containers.push_back({&entry.second.messages, &entry.second, entry.first});
+    }
+
+    // Select the globally oldest retained messages without repeatedly erasing vectors.
+    while (server.stored_message_count > 30000 ||
+            server.stored_message_bytes > 100 * 1024 * 1024) {
+        MessageContainer *oldest = nullptr;
+        for (auto &container : containers) {
+            if (container.remove >= container.messages->size()) {
+                continue;
+            }
+            if (oldest == nullptr ||
+                    (*container.messages)[container.remove].timestamp <
+                            (*oldest->messages)[oldest->remove].timestamp) {
+                oldest = &container;
+            }
+        }
+        if (oldest == nullptr) {
+            break;
+        }
+
+        auto &message = (*oldest->messages)[oldest->remove++];
+        this->session_.UnindexMessage(server, message);
+        server.stored_message_bytes -= this->session_.MessageStorageBytes(message);
+        --server.stored_message_count;
+    }
+
+    // Erase each selected prefix once and shift its in-memory view coordinates.
+    for (auto &container : containers) {
+        if (container.remove == 0) {
+            continue;
+        }
+        container.messages->erase(
+                container.messages->begin(), container.messages->begin() + container.remove);
+        if (container.buffer == nullptr) {
+            continue;
+        }
+        auto shift = [&](size_t value) {
+            return value > container.remove ? value - container.remove : 0;
+        };
+        container.buffer->view_start = shift(container.buffer->view_start);
+        container.buffer->view_end = shift(container.buffer->view_end);
+        if (container.buffer->view_anchor.has_value()) {
+            if (*container.buffer->view_anchor < container.remove) {
+                container.buffer->view_anchor.reset();
+            } else {
+                *container.buffer->view_anchor -= container.remove;
+            }
+        }
+        this->RecalculateUnread(server, container.target, *container.buffer);
+    }
+}
+
 void IrcClientFrame::Append(Server &server, BufferMessage message) {
     // Replace an immediate local echo with the server-confirmed copy and metadata.
     if (IrcEquals(message.sender, server.config.nickname, server.case_mapping)) {
@@ -572,7 +658,12 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
                         candidate.text == message.text;
             });
             if (pending != buffer->messages.end()) {
+                this->session_.UnindexMessage(server, *pending);
+                server.stored_message_bytes -= this->session_.MessageStorageBytes(*pending);
                 *pending = std::move(message);
+                this->session_.IndexMessage(server, *pending);
+                server.stored_message_bytes += this->session_.MessageStorageBytes(*pending);
+                this->EnforceMessageLimit(server);
                 auto selected = this->SelectedItem();
                 if (selected != nullptr && selected->server == &server &&
                         IrcEquals(selected->target, pending->target, server.case_mapping)) {
@@ -602,6 +693,14 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
                 batch->second.oldest_timestamp = message.timestamp;
             }
             if (!this->ShouldIgnore(server, message)) {
+                auto bytes = this->session_.MessageStorageBytes(message);
+                if (batch->second.messages.size() >= 30000 ||
+                        batch->second.bytes + bytes > 100 * 1024 * 1024) {
+                    server.history_batches.erase(batch);
+                    this->Disconnect(server, "Server exceeded the history batch safety limit.");
+                    return;
+                }
+                batch->second.bytes += bytes;
                 batch->second.messages.push_back(std::move(message));
             }
             return;
@@ -627,6 +726,9 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
     // Store server messages directly and conversation messages in a buffer.
     if (target.empty()) {
         server.messages.push_back(std::move(message));
+        this->session_.IndexMessage(server, server.messages.back());
+        server.stored_message_bytes += this->session_.MessageStorageBytes(server.messages.back());
+        ++server.stored_message_count;
     } else {
         buffer = &this->EnsureBuffer(
                 server,
@@ -636,22 +738,32 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
                 (!buffer->view_initialized ||
                         (buffer->view_end == buffer->messages.size() && buffer->view_follow_bottom));
         buffer->messages.push_back(std::move(message));
+        this->session_.IndexMessage(server, buffer->messages.back());
+        server.stored_message_bytes += this->session_.MessageStorageBytes(buffer->messages.back());
+        ++server.stored_message_count;
         this->RecalculateUnread(server, target, *buffer);
         this->MaybeShowNotification(server, target, *buffer, buffer->messages.back());
     }
 
     // Keep selected server transcripts on the simple append-only path.
     if (target.empty() && selected_target && !this->ShouldHideMessage(server, server.messages.back())) {
-        this->AppendRenderedMessage(server.messages.back());
+        if (server.messages.size() > 500) {
+            this->RenderMessages(server, server.messages);
+        } else {
+            this->AppendRenderedMessage(server.messages.back());
+        }
+        this->EnforceMessageLimit(server);
         return;
     }
 
     // Follow live traffic only while the selected conversation is already at its newest edge.
     if (buffer == nullptr || !follow_new_message) {
+        this->EnforceMessageLimit(server);
         return;
     }
     if (!buffer->view_initialized) {
         this->DisplaySelection();
+        this->EnforceMessageLimit(server);
         return;
     }
     ++buffer->view_end;
@@ -664,6 +776,7 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
     } else if (!this->ShouldHideMessage(server, buffer->messages.back())) {
         this->AppendRenderedMessage(buffer->messages.back());
     }
+    this->EnforceMessageLimit(server);
 }
 
 void IrcClientFrame::Append(Server &server, const std::string &target, const wxString &text) {
@@ -728,15 +841,23 @@ void IrcClientFrame::OnNotificationClick(wxCommandEvent &event) {
         return;
     }
     // Defer UI changes until the native notification callback returns.
-    auto *server = this->notification_server_;
+    auto server_id = this->notification_server_->id;
     auto target = this->notification_target_;
-    this->CallAfter([this, server, target]() {
-        auto buffer = this->FindBuffer(*server, target);
+    this->CallAfter([this, server_id, target]() {
+        // Resolve the notification destination through its stable server identity.
+        auto found = std::find_if(this->servers_.begin(), this->servers_.end(), [&](const auto &candidate) {
+            return candidate->id == server_id;
+        });
+        if (found == this->servers_.end()) {
+            return;
+        }
+
+        auto buffer = this->FindBuffer(**found, target);
         if (buffer != nullptr) {
             this->Show();
             this->Raise();
             this->buffer_filter_->SetValue("");
-            this->tree_->SelectItem(this->BufferTreeItem(*server, target));
+            this->tree_->SelectItem(this->BufferTreeItem(**found, target));
             this->input_->SetFocus();
         }
     });

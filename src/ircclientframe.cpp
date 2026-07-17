@@ -494,6 +494,7 @@ void IrcClientFrame::SaveServers() {
 Server *IrcClientFrame::CreateServer(const ServerConfig &config, bool saved) {
     // Create owned connection state and bind its reconnect timer.
     auto server = std::make_unique<Server>();
+    server->id = ++this->next_server_id_;
     server->config = config;
     server->saved = saved;
     auto result = server.get();

@@ -15,10 +15,12 @@
 
 struct Server : ServerState {
     // Own wxWidgets transport, credential, timer, and tree resources.
+    unsigned long id = 0;
     std::unique_ptr<IrcTransport> transport;
     wxSecretValue password;
     wxSecretValue registration_password;
     std::unique_ptr<wxTimer> reconnect_timer;
+    bool delete_after_transport_shutdown = false;
     wxTreeItemId tree_item;
     std::map<std::string, wxTreeItemId> buffer_tree_items;
 

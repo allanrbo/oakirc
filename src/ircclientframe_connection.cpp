@@ -284,38 +284,8 @@ void IrcClientFrame::Send(Server &server, const std::string &line) {
 }
 
 void IrcClientFrame::TraceProtocol(Server &server, bool incoming, const std::string &line) {
-    // Hide registration passwords while retaining useful command context.
-    auto displayed = line;
-    if (!incoming) {
-        auto lowered = Lowercase(displayed);
-        auto command_start = lowered.empty() || lowered[0] != '@' ? 0 : lowered.find(' ') + 1;
-        if (lowered.compare(command_start, 9, "register ") == 0) {
-            auto email_end = displayed.find(' ', command_start + 9);
-            auto password_start = email_end == std::string::npos ? email_end :
-                    displayed.find(' ', email_end + 1);
-            if (password_start != std::string::npos) {
-                displayed.replace(password_start + 1, std::string::npos, "[redacted]");
-            }
-        }
-        auto nickserv_registration = lowered.find("privmsg nickserv :register ");
-        if (nickserv_registration != std::string::npos) {
-            auto password_start = nickserv_registration + 27;
-            displayed.replace(password_start, std::string::npos, "[redacted]");
-        }
-
-        // Hide the password required by Ergo's account-setting commands.
-        for (auto setting : {"always-on", "auto-away"}) {
-            auto prefix = "privmsg nickserv :set " + std::string(setting) + " ";
-            auto setting_start = lowered.find(prefix);
-            if (setting_start == std::string::npos) {
-                continue;
-            }
-            auto password_start = displayed.find(' ', setting_start + prefix.size());
-            if (password_start != std::string::npos) {
-                displayed.replace(password_start + 1, std::string::npos, "[redacted]");
-            }
-        }
-    }
+    // Remove authentication secrets before retaining either wire direction.
+    auto displayed = RedactIrcLine(line);
 
     // Escape control and non-ASCII bytes using Python-style hexadecimal notation.
     std::ostringstream escaped;
@@ -605,6 +575,14 @@ void IrcClientFrame::OnTransportEvent(wxThreadEvent &event) {
         return;
     }
     auto &server = **found;
+
+    // Release a temporary account-registration server after its queued settings were sent.
+    if (result.type == IrcTransportEventType::Stopped) {
+        if (server.delete_after_transport_shutdown) {
+            this->servers_.erase(found);
+        }
+        return;
+    }
 
     // Begin IRC registration only after the worker has completed TCP and TLS.
     if (result.type == IrcTransportEventType::Connected) {

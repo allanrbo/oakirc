@@ -82,6 +82,7 @@ void IrcClientFrame::RenameNick(Server &server, const std::string &old_nick, con
             server.buffer_tree_items.insert(std::move(tree_node));
         }
         this->UpdateBufferLabel(server, new_nick, *this->FindBuffer(server, new_nick));
+        this->RebuildMessageIndex(server);
     }
 
     // Persist identity changes and refresh the selected people list.
@@ -282,29 +283,44 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
             return true;
         }
         if (reference[0] == '+' && message.params.size() >= 3 && message.params[1] == "chathistory") {
-            auto &buffer = this->EnsureBuffer(
-                    server,
-                    message.params[2],
-                    this->IsChannel(server, message.params[2]) ? BufferKind::Channel : BufferKind::Query);
+            auto buffer = this->FindBuffer(server, message.params[2]);
+            if (buffer == nullptr) {
+                return true;
+            }
+            if (server.history_batches.count(reference.substr(1)) == 0 &&
+                    server.history_batches.size() >= 100) {
+                this->Disconnect(server, "Server exceeded the active history batch limit.");
+                return true;
+            }
             HistoryBatch batch;
             batch.target = message.params[2];
-            batch.prepend = buffer.history_request_prepend;
-            batch.can_mark_complete = buffer.history_request_prepend || buffer.history_request_initial;
+            batch.prepend = buffer->history_request_prepend;
+            batch.can_mark_complete = buffer->history_request_prepend || buffer->history_request_initial;
             batch.end = message.tags.count("draft/chathistory-end") != 0;
-            if (buffer.history_request_catchup) {
-                batch.catchup_reference = buffer.history_catchup_reference;
+            if (buffer->history_request_catchup) {
+                batch.catchup_reference = buffer->history_catchup_reference;
             }
-            buffer.history_request_prepend = false;
-            buffer.history_request_initial = false;
-            buffer.history_request_catchup = false;
+            buffer->history_request_prepend = false;
+            buffer->history_request_initial = false;
+            buffer->history_request_catchup = false;
             server.history_batches[reference.substr(1)] = std::move(batch);
         } else if (reference[0] == '+' && message.params.size() >= 2 &&
                 message.params[1] == "draft/chathistory-targets") {
+            if (server.history_targets_batches.count(reference.substr(1)) == 0 &&
+                    server.history_targets_batches.size() >= 100) {
+                this->Disconnect(server, "Server exceeded the active history target batch limit.");
+                return true;
+            }
             HistoryTargetsBatch batch;
             batch.end = message.tags.count("draft/chathistory-end") != 0;
             server.history_targets_batches[reference.substr(1)] = std::move(batch);
         } else if (reference[0] == '+' && message.params.size() >= 3 &&
                 message.params[1] == "draft/multiline") {
+            if (server.multiline_batches.count(reference.substr(1)) == 0 &&
+                    server.multiline_batches.size() >= 100) {
+                this->Disconnect(server, "Server exceeded the active multiline batch limit.");
+                return true;
+            }
             MultilineBatch batch;
             batch.message = message;
             batch.target = message.params[2];
@@ -313,6 +329,11 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
                 message.params[1] == "labeled-response") {
             auto label = message.tags.find("label");
             if (label != message.tags.end()) {
+                if (server.response_batches.count(reference.substr(1)) == 0 &&
+                        server.response_batches.size() >= 100) {
+                    this->Disconnect(server, "Server exceeded the active response batch limit.");
+                    return true;
+                }
                 server.response_batches[reference.substr(1)] = label->second;
             }
         } else if (reference[0] == '-') {
@@ -326,6 +347,9 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
             if (targets != server.history_targets_batches.end()) {
                 auto completed = std::move(targets->second);
                 server.history_targets_batches.erase(targets);
+                if (completed.config_changed) {
+                    this->SaveServers();
+                }
                 if (!completed.end && !completed.oldest_timestamp.empty()) {
                     this->RequestHistoryTargets(server, completed.oldest_timestamp);
                 } else {
@@ -352,6 +376,13 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
         if (batch_tag != message.tags.end()) {
             auto batch = server.multiline_batches.find(batch_tag->second);
             if (batch != server.multiline_batches.end()) {
+                auto separator = batch->second.has_line &&
+                        message.tags.count("draft/multiline-concat") == 0 ? 1 : 0;
+                if (batch->second.text.size() + separator + message.params[1].size() > 1024 * 1024) {
+                    server.multiline_batches.erase(batch);
+                    this->Disconnect(server, "Server exceeded the multiline message safety limit.");
+                    return true;
+                }
                 if (batch->second.has_line && message.tags.count("draft/multiline-concat") == 0) {
                     batch->second.text += "\n";
                 }
@@ -374,6 +405,15 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
         if (batch == server.history_targets_batches.end()) {
             return true;
         }
+        auto row_bytes = message.params[1].size() + message.params[2].size();
+        if (++batch->second.targets > 30000 ||
+                batch->second.bytes + row_bytes > 100 * 1024 * 1024 ||
+                message.params[1].size() > 1024 || server.buffers.size() >= 30000) {
+            server.history_targets_batches.erase(batch);
+            this->Disconnect(server, "Server exceeded the history target safety limit.");
+            return true;
+        }
+        batch->second.bytes += row_bytes;
         batch->second.oldest_timestamp = message.params[2];
         auto target = message.params[1];
         if (this->IsChannel(server, target)) {
@@ -383,10 +423,10 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
         auto saved = std::find_if(
                 server.config.queries.begin(), server.config.queries.end(), [&](const auto &query) {
                     return IrcEquals(query, target, server.case_mapping);
-                });
+        });
         if (server.saved && saved == server.config.queries.end()) {
             server.config.queries.push_back(target);
-            this->SaveServers();
+            batch->second.config_changed = true;
         }
         this->EnsureBuffer(server, target, BufferKind::Query);
         this->RequestHistorySince(server, target, server.history_targets_lower);
@@ -731,6 +771,7 @@ void IrcClientFrame::HandleModernMessage(Server &server, const IrcMessage &messa
                 return item.message_id == reply->second;
             });
             if (original != buffer->messages.end()) {
+                auto previous_bytes = this->session_.MessageStorageBytes(*original);
                 auto &senders = original->reactions[reaction->second];
                 if (!senders.erase(message.Nick())) {
                     senders.insert(message.Nick());
@@ -738,6 +779,9 @@ void IrcClientFrame::HandleModernMessage(Server &server, const IrcMessage &messa
                 if (senders.empty()) {
                     original->reactions.erase(reaction->second);
                 }
+                server.stored_message_bytes -= previous_bytes;
+                server.stored_message_bytes += this->session_.MessageStorageBytes(*original);
+                this->EnforceMessageLimit(server);
                 this->DisplaySelection();
             }
         }
@@ -752,9 +796,14 @@ void IrcClientFrame::HandleModernMessage(Server &server, const IrcMessage &messa
                 return item.message_id == message.params[1];
             });
             if (original != buffer->messages.end()) {
+                this->session_.UnindexMessage(server, *original);
+                server.stored_message_bytes -= this->session_.MessageStorageBytes(*original);
                 original->text = "[message redacted by " + message.Nick() +
                         (message.params.size() >= 3 ? ": " + message.params[2] : "") + "]";
                 original->reactions.clear();
+                this->session_.IndexMessage(server, *original);
+                server.stored_message_bytes += this->session_.MessageStorageBytes(*original);
+                this->EnforceMessageLimit(server);
                 this->DisplaySelection();
             }
         }
@@ -780,6 +829,7 @@ void IrcClientFrame::HandleModernMessage(Server &server, const IrcMessage &messa
             auto node = server.buffers.extract(found);
             node.key() = new_name;
             server.buffers.insert(std::move(node));
+            this->RebuildMessageIndex(server);
             this->SaveServers();
             this->RebuildTree();
             auto renamed = this->FindBuffer(server, new_name);

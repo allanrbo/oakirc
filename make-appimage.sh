@@ -36,12 +36,21 @@ arch="$(uname -m)"
 case "${arch}" in
     x86_64|amd64)
         arch="x86_64"
+        linuxdeploy_arch="x86_64"
+        linuxdeploy_sha256="c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d"
+        runtime_sha256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
         ;;
     aarch64|arm64)
         arch="aarch64"
+        linuxdeploy_arch="aarch64"
+        linuxdeploy_sha256="620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff"
+        runtime_sha256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
         ;;
     i386|i686)
         arch="i686"
+        linuxdeploy_arch="i386"
+        linuxdeploy_sha256="a2a88d142aac42db779483ca07c10dbf318b27f514691107fc88a202faae17b5"
+        runtime_sha256="e72ea0b140a0a16e680713238a6f30aad278b62c4ca17919c554864124515498"
         ;;
     *)
         echo "Unsupported architecture: ${arch}" >&2
@@ -49,7 +58,7 @@ case "${arch}" in
         ;;
 esac
 
-tool_path="${tool_dir}/linuxdeploy-${arch}.AppImage"
+tool_path="${tool_dir}/linuxdeploy-${linuxdeploy_arch}.AppImage"
 runtime_file="${tool_dir}/runtime-${arch}"
 
 # Require curl only when a missing packaging tool must be downloaded.
@@ -71,15 +80,18 @@ if ! command -v linuxdeploy >/dev/null 2>&1; then
     if [ ! -f "${tool_path}" ]; then
         echo "Downloading linuxdeploy to ${tool_path}..."
         curl -fL -o "${tool_path}" \
-            "https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-${arch}.AppImage"
+            "https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-${linuxdeploy_arch}.AppImage"
         chmod +x "${tool_path}"
     else
         chmod +x "${tool_path}"
     fi
-    extract_dir="${tool_dir}/squashfs-root"
-    if [ ! -d "${extract_dir}" ]; then
-        (cd "${tool_dir}" && "${tool_path}" --appimage-extract >/dev/null)
+    if ! printf '%s  %s\n' "${linuxdeploy_sha256}" "${tool_path}" | sha256sum --check --status; then
+        echo "linuxdeploy checksum mismatch: ${tool_path}" >&2
+        exit 1
     fi
+    extract_dir="${tool_dir}/squashfs-root"
+    rm -rf "${extract_dir}"
+    (cd "${tool_dir}" && "${tool_path}" --appimage-extract >/dev/null)
     linuxdeploy_cmd="${extract_dir}/AppRun"
 fi
 
@@ -89,6 +101,10 @@ if [ ! -f "${runtime_file}" ]; then
     echo "Downloading AppImage runtime to ${runtime_file}..."
     curl -fL -o "${runtime_file}" \
         "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-${arch}"
+fi
+if ! printf '%s  %s\n' "${runtime_sha256}" "${runtime_file}" | sha256sum --check --status; then
+    echo "AppImage runtime checksum mismatch: ${runtime_file}" >&2
+    exit 1
 fi
 
 # Install the project into a fresh AppDir staging tree.
@@ -122,7 +138,7 @@ fi
         --output appimage
 )
 
-appimage_src="${script_dir}/ircclient-${arch}.AppImage"
+appimage_src="${script_dir}/IRC_Client-${arch}.AppImage"
 if [ ! -f "${appimage_src}" ]; then
     echo "Expected AppImage not found: ${appimage_src}" >&2
     exit 1

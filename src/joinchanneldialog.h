@@ -21,6 +21,7 @@ private:
     wxTextCtrl *channel_;
     wxListCtrl *channels_;
     std::vector<std::string> channel_names_;
+    size_t channel_bytes_ = 0;
 };
 
 #endif  // JOINCHANNELDIALOG_H

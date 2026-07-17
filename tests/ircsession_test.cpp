@@ -166,11 +166,69 @@ bool TestWhoxUserState() {
            Check(buffer->people[0].hostname == "hostname", "WHOX hostname field was incorrect") &&
            Check(!buffer->people[0].away, "WHOX here flag was treated as away");
 }
+
+bool TestMalformedSaslFailure() {
+    //
+    // Arrange
+    //
+    IrcSession session;
+    ServerState server;
+    server.sasl_in_progress = true;
+    auto malformed = IrcMessage::Parse(":server 904");
+
+    //
+    // Act
+    //
+    auto route = session.RouteMessage(server, malformed);
+
+    //
+    // Assert
+    //
+    return Check(route == IrcMessageRoute::None,
+            "parameterless SASL failure was routed to a handler requiring parameters");
+}
+
+bool TestMessageIndex() {
+    //
+    // Arrange
+    //
+    IrcSession session;
+    ServerState server;
+    BufferMessage identified;
+    identified.message_id = "message-1";
+    identified.timestamp = "2026-07-16T12:00:00.000Z";
+    identified.sender = "alice";
+    identified.target = "#chat";
+    identified.text = "identified";
+    server.messages.push_back(identified);
+    BufferMessage untagged;
+    untagged.timestamp = "2026-07-16T12:01:00.000Z";
+    untagged.sender = "bob";
+    untagged.target = "#chat";
+    untagged.text = "untagged";
+    server.buffers["#chat"].messages.push_back(untagged);
+
+    //
+    // Act
+    //
+    session.RebuildMessageIndex(server);
+    auto has_identified = session.HasMessage(server, identified);
+    auto has_untagged = session.HasMessage(server, untagged);
+    session.UnindexMessage(server, untagged);
+
+    //
+    // Assert
+    //
+    return Check(has_identified, "message ID was not indexed") &&
+           Check(has_untagged, "untagged message content was not indexed") &&
+           Check(!session.HasMessage(server, untagged), "removed message remained indexed");
+}
 }  // namespace
 
 int main() {
     if (!TestCapabilityNegotiation() || !TestChannelStateAndModes() || !TestHistoryRequest() ||
-            !TestHistoricalMessageRouting() || !TestSelfJoinVisibility() || !TestWhoxUserState()) {
+            !TestHistoricalMessageRouting() || !TestSelfJoinVisibility() || !TestWhoxUserState() ||
+            !TestMalformedSaslFailure() || !TestMessageIndex()) {
         return 1;
     }
     return 0;

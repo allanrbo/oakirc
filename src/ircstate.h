@@ -112,6 +112,7 @@ struct Buffer {
 struct HistoryBatch {
     std::string target;
     std::vector<BufferMessage> messages;
+    size_t bytes = 0;
     bool prepend = false;
     bool can_mark_complete = false;
     bool end = false;
@@ -123,7 +124,10 @@ struct HistoryBatch {
 
 struct HistoryTargetsBatch {
     std::string oldest_timestamp;
+    size_t targets = 0;
+    size_t bytes = 0;
     bool end = false;
+    bool config_changed = false;
 };
 
 struct MultilineBatch {
@@ -158,6 +162,10 @@ struct ServerState {
     std::vector<BufferMessage> messages;
     std::map<std::string, Buffer> buffers;
     std::deque<ProtocolTraceEntry> protocol_trace;
+    std::map<std::string, size_t> message_ids;
+    std::map<std::string, size_t> untagged_message_content;
+    size_t stored_message_count = 0;
+    size_t stored_message_bytes = 0;
 
     // Track an interactive account-registration request.
     bool registration_requested = false;

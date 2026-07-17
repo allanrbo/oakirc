@@ -3,6 +3,7 @@
 
 #include <wx/event.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <memory>
@@ -25,7 +26,8 @@ enum class IrcTransportEventType {
     Connected,
     Lines,
     Failed,
-    Closed
+    Closed,
+    Stopped
 };
 
 struct IrcTransportEvent {
@@ -61,6 +63,7 @@ private:
         unsigned long generation = 0;
         IrcTransportConfig config;
         std::string line;
+        bool notify = false;
     };
 
     struct Connection;
@@ -72,13 +75,24 @@ private:
     std::condition_variable condition_;
     std::deque<Command> commands_;
     bool stopping_ = false;
+    std::atomic<bool> stop_requested_ = false;
+    std::atomic<unsigned long> requested_generation_ = 0;
     std::thread thread_;
 
+    bool Cancelled(unsigned long generation) const;
     void Queue(Command command);
     void Post(IrcTransportEvent event);
     std::unique_ptr<Connection> Open(const Command &command, std::string &error);
-    bool Write(Connection &connection, const std::string &line, std::string &error);
-    bool Read(Connection &connection, std::vector<std::string> &lines, std::string &error);
+    bool Write(
+            Connection &connection,
+            const std::string &line,
+            unsigned long generation,
+            std::string &error);
+    bool Read(
+            Connection &connection,
+            unsigned long generation,
+            std::vector<std::string> &lines,
+            std::string &error);
     void Run();
 };
 

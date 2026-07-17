@@ -225,13 +225,43 @@ bool TestCaseMapping() {
            Check(strict == "alice{|^", "strict RFC1459 case mapping was incorrect") &&
            Check(rfc1459 == "alice{|~", "RFC1459 case mapping was incorrect");
 }
+
+bool TestProtocolSecretRedaction() {
+    //
+    // Arrange
+    //
+    std::vector<std::pair<std::string, std::string>> lines = {
+            {"AUTHENTICATE dGVzdAB0ZXN0AHNlY3JldA==", "AUTHENTICATE [redacted]"},
+            {"AUTHENTICATE +", "AUTHENTICATE +"},
+            {"@label=one REGISTER account * secret", "@label=one REGISTER account * [redacted]"},
+            {"OPER alice secret", "OPER alice [redacted]"},
+            {"PASS :secret", "PASS [redacted]"},
+            {":alice!u@h PRIVMSG NickServ :IDENTIFY account secret",
+                    ":alice!u@h PRIVMSG NickServ :IDENTIFY [redacted]"},
+            {"NICKSERV IDENTIFY account secret", "NICKSERV IDENTIFY [redacted]"},
+            {"@time=now :alice!u@h PRIVMSG NickServ :SET always-on true secret",
+                    "@time=now :alice!u@h PRIVMSG NickServ :SET [redacted]"},
+            {":alice!u@h PRIVMSG #chat :ordinary message",
+                    ":alice!u@h PRIVMSG #chat :ordinary message"}};
+
+    //
+    // Act and assert
+    //
+    for (auto &line : lines) {
+        if (!Check(RedactIrcLine(line.first) == line.second, "protocol secret redaction was incorrect")) {
+            return false;
+        }
+    }
+    return true;
+}
 }  // namespace
 
 int main() {
     if (!TestPrivmsg() || !TestMessageTags() || !TestPartialLines() || !TestMalformedMessage() ||
             !TestFormattingRemoval() || !TestMultilineFormattingRemoval() ||
             !TestMultilineIndentation() || !TestFormattingSpans() ||
-            !TestStructuredMessageFormatting() || !TestCaseMapping()) {
+            !TestStructuredMessageFormatting() || !TestCaseMapping() ||
+            !TestProtocolSecretRedaction()) {
         return 1;
     }
     return 0;

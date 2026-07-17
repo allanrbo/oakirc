@@ -107,12 +107,8 @@ bool IrcClientFrame::RegisterAccount(
     // Stop callbacks before releasing the temporary server state.
     server->desired_connected = false;
     server->reconnect_timer->Stop();
+    server->delete_after_transport_shutdown = true;
     server->transport->ShutdownAfterPendingWrites();
-    this->servers_.erase(
-            std::remove_if(this->servers_.begin(), this->servers_.end(), [&](const auto &candidate) {
-                return candidate.get() == server;
-            }),
-            this->servers_.end());
     return registered;
 }
 
@@ -211,6 +207,14 @@ void IrcClientFrame::OnDeleteServer(wxCommandEvent &event) {
             wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
     if (dialog.ShowModal() != wxID_YES) {
         return;
+    }
+
+    // Close a native notification before its server destination disappears.
+    if (this->notification_ != nullptr && this->notification_server_ == server) {
+        this->notification_->Close();
+        this->notification_.reset();
+        this->notification_server_ = nullptr;
+        this->notification_target_.clear();
     }
 
     // Disconnect and remove the complete server subtree.
@@ -347,6 +351,7 @@ void IrcClientFrame::CloseBuffer(Server &server, const std::string &target) {
         return IrcEquals(entry.first, target, server.case_mapping);
     });
     server.buffers.erase(found);
+    this->RebuildMessageIndex(server);
     this->SaveServers();
     this->RebuildTree();
     this->tree_->SelectItem(server.tree_item);
@@ -654,6 +659,7 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
             entry.second.view_initialized = false;
             this->RecalculateUnread(*server, entry.first, entry.second);
         }
+        this->RebuildMessageIndex(*server);
     }
     this->DisplaySelection();
 }

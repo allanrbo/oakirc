@@ -87,6 +87,10 @@ public:
             const IrcMessage &source,
             const std::string &text,
             const std::string &current_timestamp) const;
+    size_t MessageStorageBytes(const BufferMessage &message) const;
+    void IndexMessage(ServerState &server, const BufferMessage &message) const;
+    void UnindexMessage(ServerState &server, const BufferMessage &message) const;
+    void RebuildMessageIndex(ServerState &server) const;
     bool HasMessage(const ServerState &server, const BufferMessage &candidate) const;
     IrcMessageRoute RouteMessage(const ServerState &server, const IrcMessage &message) const;
     bool ShouldDisplayJoin(const ServerState &server, const IrcMessage &message) const;

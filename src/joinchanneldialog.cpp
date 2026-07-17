@@ -64,16 +64,24 @@ void JoinChannelDialog::AddChannel(
         const std::string &channel,
         const std::string &users,
         const std::string &topic) {
+    auto row_bytes = channel.size() + users.size() + topic.size();
+    if (this->channels_->GetItemCount() >= 30000 ||
+            this->channel_bytes_ + row_bytes > 100 * 1024 * 1024) {
+        return;
+    }
+
     // Append the row and retain its exact channel name independently of display text.
     auto row = this->channels_->InsertItem(this->channels_->GetItemCount(), wxString::FromUTF8(channel));
     this->channels_->SetItem(row, 1, wxString::FromUTF8(users));
     this->channels_->SetItem(row, 2, wxString::FromUTF8(topic));
     this->channel_names_.push_back(channel);
+    this->channel_bytes_ += row_bytes;
 }
 
 void JoinChannelDialog::ClearChannels() {
     this->channels_->DeleteAllItems();
     this->channel_names_.clear();
+    this->channel_bytes_ = 0;
 }
 
 bool JoinChannelDialog::TransferDataFromWindow() {

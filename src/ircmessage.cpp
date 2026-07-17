@@ -1,5 +1,6 @@
 #include "ircmessage.h"
 
+#include <algorithm>
 #include <cctype>
 #include <sstream>
 
@@ -39,6 +40,13 @@ std::string UnescapeTag(const std::string &value) {
     }
 
     return result;
+}
+
+std::string Lowercase(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
+        return std::tolower(c);
+    });
+    return value;
 }
 }  // namespace
 
@@ -115,6 +123,98 @@ std::string FormatBufferMessage(const BufferMessage &message) {
         return timestamp + "* " + message.sender + " " + StripIrcFormatting(message.text);
     }
     return timestamp + StripIrcFormatting(message.text);
+}
+
+std::string RedactIrcLine(const std::string &line) {
+    auto redacted = line;
+
+    // Locate the command after optional IRCv3 tags and a source prefix.
+    size_t command_start = 0;
+    if (!redacted.empty() && redacted[0] == '@') {
+        command_start = redacted.find(' ');
+        if (command_start == std::string::npos) {
+            return redacted;
+        }
+        ++command_start;
+    }
+    while (command_start < redacted.size() && redacted[command_start] == ' ') {
+        ++command_start;
+    }
+    if (command_start < redacted.size() && redacted[command_start] == ':') {
+        command_start = redacted.find(' ', command_start);
+        if (command_start == std::string::npos) {
+            return redacted;
+        }
+        ++command_start;
+    }
+    auto command_end = redacted.find(' ', command_start);
+    auto command = Lowercase(redacted.substr(command_start, command_end - command_start));
+    if (command_end == std::string::npos) {
+        return redacted;
+    }
+
+    // Hide commands whose complete argument is an authentication secret.
+    auto argument_start = redacted.find_first_not_of(' ', command_end);
+    if (argument_start == std::string::npos) {
+        return redacted;
+    }
+    if ((command == "authenticate" && redacted.substr(argument_start) != "+") || command == "pass") {
+        redacted.replace(argument_start, std::string::npos, "[redacted]");
+        return redacted;
+    }
+
+    // Preserve the OPER name and REGISTER identity while hiding their passwords.
+    if (command == "oper") {
+        auto password_start = redacted.find(' ', argument_start);
+        if (password_start != std::string::npos) {
+            password_start = redacted.find_first_not_of(' ', password_start);
+            redacted.replace(password_start, std::string::npos, "[redacted]");
+        }
+        return redacted;
+    }
+    if (command == "register") {
+        auto email_start = redacted.find(' ', argument_start);
+        auto password_start = email_start == std::string::npos ? email_start :
+                redacted.find(' ', redacted.find_first_not_of(' ', email_start));
+        if (password_start != std::string::npos) {
+            password_start = redacted.find_first_not_of(' ', password_start);
+            redacted.replace(password_start, std::string::npos, "[redacted]");
+        }
+        return redacted;
+    }
+
+    // Locate a NickServ command sent through PRIVMSG or a direct service alias.
+    size_t message_start = std::string::npos;
+    if (command == "privmsg") {
+        auto target_end = redacted.find(' ', argument_start);
+        if (target_end == std::string::npos ||
+                Lowercase(redacted.substr(argument_start, target_end - argument_start)) != "nickserv") {
+            return redacted;
+        }
+        message_start = redacted.find_first_not_of(' ', target_end);
+    } else if (command == "nickserv" || command == "ns") {
+        message_start = argument_start;
+    } else {
+        return redacted;
+    }
+    if (message_start == std::string::npos) {
+        return redacted;
+    }
+    if (redacted[message_start] == ':') {
+        ++message_start;
+    }
+    auto nickserv_command_end = redacted.find(' ', message_start);
+    auto nickserv_command = Lowercase(
+            redacted.substr(message_start, nickserv_command_end - message_start));
+    static const std::set<std::string> password_commands = {
+            "ghost", "id", "identify", "login", "recover", "register", "release", "set"};
+    if (nickserv_command_end != std::string::npos && password_commands.count(nickserv_command) != 0) {
+        auto secret_start = redacted.find_first_not_of(' ', nickserv_command_end);
+        if (secret_start != std::string::npos) {
+            redacted.replace(secret_start, std::string::npos, "[redacted]");
+        }
+    }
+    return redacted;
 }
 
 std::string IndentContinuationLines(const std::string &text, size_t width) {

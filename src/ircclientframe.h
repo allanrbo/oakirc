@@ -40,6 +40,7 @@ private:
     // Retain connection health, server, view, and input state.
     wxTimer health_timer_;
     std::vector<std::unique_ptr<Server>> servers_;
+    unsigned long next_server_id_ = 0;
     std::vector<Person> displayed_people_;
     IrcSession session_;
     InputHistory input_history_;
@@ -118,6 +119,8 @@ private:
             const IrcMessage &source,
             const std::string &text) const;
     bool HasMessage(const Server &server, const BufferMessage &candidate) const;
+    void RebuildMessageIndex(Server &server);
+    void EnforceMessageLimit(Server &server);
     void Append(Server &server, BufferMessage message);
     void Append(Server &server, const std::string &target, const wxString &text);
     void SetChannelsOffline(Server &server);

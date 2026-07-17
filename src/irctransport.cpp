@@ -124,6 +124,10 @@ IrcTransport::~IrcTransport() {
     this->Shutdown();
 }
 
+bool IrcTransport::Cancelled(unsigned long generation) const {
+    return this->stop_requested_.load() || this->requested_generation_.load() != generation;
+}
+
 void IrcTransport::Queue(Command command) {
     {
         std::lock_guard<std::mutex> lock(this->mutex_);
@@ -136,6 +140,7 @@ void IrcTransport::Queue(Command command) {
 }
 
 void IrcTransport::Connect(IrcTransportConfig config, unsigned long generation) {
+    this->requested_generation_.store(generation);
     Command command;
     command.type = CommandType::Connect;
     command.generation = generation;
@@ -152,6 +157,7 @@ void IrcTransport::Send(std::string line, unsigned long generation) {
 }
 
 void IrcTransport::Disconnect(unsigned long generation) {
+    this->requested_generation_.store(generation);
     Command command;
     command.type = CommandType::Disconnect;
     command.generation = generation;
@@ -159,7 +165,7 @@ void IrcTransport::Disconnect(unsigned long generation) {
 }
 
 void IrcTransport::ShutdownAfterPendingWrites() {
-    // Place shutdown behind queued sends so a short-lived connection can finish cleanly.
+    // Place shutdown behind queued sends and report completion without blocking the UI.
     {
         std::lock_guard<std::mutex> lock(this->mutex_);
         if (this->stopping_) {
@@ -168,27 +174,30 @@ void IrcTransport::ShutdownAfterPendingWrites() {
         this->stopping_ = true;
         Command command;
         command.type = CommandType::Shutdown;
+        command.generation = this->requested_generation_.load();
+        command.notify = true;
         this->commands_.push_back(std::move(command));
     }
     this->condition_.notify_one();
-    if (this->thread_.joinable()) {
-        this->thread_.join();
-    }
 }
 
 void IrcTransport::Shutdown() {
+    this->stop_requested_.store(true);
+    bool notify = false;
     {
         std::lock_guard<std::mutex> lock(this->mutex_);
-        if (this->stopping_) {
-            return;
+        if (!this->stopping_) {
+            this->stopping_ = true;
+            this->commands_.clear();
+            Command command;
+            command.type = CommandType::Shutdown;
+            this->commands_.push_back(std::move(command));
+            notify = true;
         }
-        this->stopping_ = true;
-        this->commands_.clear();
-        Command command;
-        command.type = CommandType::Shutdown;
-        this->commands_.push_back(std::move(command));
     }
-    this->condition_.notify_one();
+    if (notify) {
+        this->condition_.notify_one();
+    }
     if (this->thread_.joinable()) {
         this->thread_.join();
     }
@@ -224,13 +233,33 @@ std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
         error = "DNS lookup failed for " + command.config.host + ".";
         return nullptr;
     }
+    if (this->Cancelled(command.generation)) {
+        error = "Connection cancelled.";
+        return nullptr;
+    }
 
-    // Connect in worker-safe mode, which keeps wx socket events out of the GUI loop.
+    // Connect in short nonblocking waits so shutdown and replacement attempts remain responsive.
     auto connection = std::make_unique<Connection>();
     connection->socket = std::make_unique<wxSocketClient>(wxSOCKET_BLOCK);
-    if (!connection->socket->Connect(*address, true) || !connection->socket->IsConnected()) {
+    if (!connection->socket->Connect(*address, false) &&
+            connection->socket->LastError() != wxSOCKET_WOULDBLOCK) {
         error = "TCP connection failed.";
         return nullptr;
+    }
+    auto connect_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (!connection->socket->IsConnected()) {
+        if (this->Cancelled(command.generation)) {
+            error = "Connection cancelled.";
+            return nullptr;
+        }
+        if (std::chrono::steady_clock::now() >= connect_deadline) {
+            error = "TCP connection timed out.";
+            return nullptr;
+        }
+        if (connection->socket->WaitOnConnect(0, 100) && !connection->socket->IsConnected()) {
+            error = "TCP connection failed.";
+            return nullptr;
+        }
     }
 
     // Keep subsequent plain and TLS IO nonblocking without registering GTK events.
@@ -279,6 +308,10 @@ std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
     }
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
     while (true) {
+        if (this->Cancelled(command.generation)) {
+            error = "Connection cancelled.";
+            return nullptr;
+        }
         int result = SSL_connect(connection->ssl);
         if (result == 1) {
             break;
@@ -354,10 +387,27 @@ std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
     return connection;
 }
 
-bool IrcTransport::Write(Connection &connection, const std::string &line, std::string &error) {
+bool IrcTransport::Write(
+        Connection &connection,
+        const std::string &line,
+        unsigned long generation,
+        std::string &error) {
     auto data = line + "\r\n";
+    auto finish = [&](bool result) {
+        std::fill(data.begin(), data.end(), '\0');
+        return result;
+    };
     size_t offset = 0;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
     while (offset < data.size()) {
+        if (this->Cancelled(generation)) {
+            error = "Connection cancelled.";
+            return finish(false);
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            error = "Connection write timed out.";
+            return finish(false);
+        }
         int count;
         if (connection.tls) {
             count = SSL_write(connection.ssl, data.data() + offset, data.size() - offset);
@@ -372,7 +422,7 @@ bool IrcTransport::Write(Connection &connection, const std::string &line, std::s
                     continue;
                 }
                 error = OpenSslError("TLS write failed");
-                return false;
+                return finish(false);
             }
         } else {
             count = static_cast<int>(::send(
@@ -386,15 +436,24 @@ bool IrcTransport::Write(Connection &connection, const std::string &line, std::s
                     continue;
                 }
                 error = "TCP write failed.";
-                return false;
+                return finish(false);
             }
         }
         offset += count;
     }
-    return true;
+    return finish(true);
 }
 
-bool IrcTransport::Read(Connection &connection, std::vector<std::string> &lines, std::string &error) {
+bool IrcTransport::Read(
+        Connection &connection,
+        unsigned long generation,
+        std::vector<std::string> &lines,
+        std::string &error) {
+    if (this->Cancelled(generation)) {
+        error = "Connection cancelled.";
+        return false;
+    }
+
     // Wait briefly so commands remain responsive without polling continuously.
     if ((!connection.tls || SSL_pending(connection.ssl) == 0) &&
             !connection.socket->WaitForRead(0, 25)) {
@@ -408,6 +467,10 @@ bool IrcTransport::Read(Connection &connection, std::vector<std::string> &lines,
     // Drain all currently available bytes from the socket.
     char buffer[4096];
     while (true) {
+        if (this->Cancelled(generation)) {
+            error = "Connection cancelled.";
+            return false;
+        }
         int count;
         if (connection.tls) {
             count = SSL_read(connection.ssl, buffer, sizeof(buffer));
@@ -437,12 +500,28 @@ bool IrcTransport::Read(Connection &connection, std::vector<std::string> &lines,
         }
         connection.received.append(buffer, count);
 
+        // Extract incrementally so complete traffic cannot inflate the fragment buffer.
+        auto complete = ExtractIrcLines(connection.received);
+        for (auto &line : complete) {
+            if (line.size() > 65536) {
+                error = "IRC line exceeds the 64 KiB safety limit.";
+                return false;
+            }
+            lines.push_back(std::move(line));
+        }
+        if (connection.received.size() > 65536) {
+            error = "IRC line exceeds the 64 KiB safety limit.";
+            return false;
+        }
+        if (lines.size() >= 1000) {
+            break;
+        }
+
         // TLS records may be short, so only stop when SSL_read reports WANT_READ.
         if (!connection.tls && count < static_cast<int>(sizeof(buffer))) {
             break;
         }
     }
-    lines = ExtractIrcLines(connection.received);
     return true;
 }
 
@@ -470,6 +549,12 @@ void IrcTransport::Run() {
         // Apply commands serially so the worker exclusively owns the connection.
         for (auto &command : commands) {
             if (command.type == CommandType::Shutdown) {
+                if (command.notify && !this->stop_requested_.load()) {
+                    IrcTransportEvent event;
+                    event.generation = command.generation;
+                    event.type = IrcTransportEventType::Stopped;
+                    this->Post(std::move(event));
+                }
                 return;
             }
             if (command.type == CommandType::Disconnect) {
@@ -482,6 +567,10 @@ void IrcTransport::Run() {
                 connection.reset();
                 std::string error;
                 connection = this->Open(command, error);
+                if (this->Cancelled(generation)) {
+                    connection.reset();
+                    continue;
+                }
                 IrcTransportEvent event;
                 event.generation = generation;
                 if (connection == nullptr) {
@@ -497,14 +586,19 @@ void IrcTransport::Run() {
             if (command.type == CommandType::Send && connection != nullptr &&
                     command.generation == generation) {
                 std::string error;
-                if (!this->Write(*connection, command.line, error)) {
+                if (!this->Write(*connection, command.line, generation, error)) {
                     connection.reset();
-                    IrcTransportEvent event;
-                    event.generation = generation;
-                    event.type = IrcTransportEventType::Closed;
-                    event.message = std::move(error);
-                    this->Post(std::move(event));
+                    if (!this->Cancelled(generation)) {
+                        IrcTransportEvent event;
+                        event.generation = generation;
+                        event.type = IrcTransportEventType::Closed;
+                        event.message = std::move(error);
+                        this->Post(std::move(event));
+                    }
                 }
+            }
+            if (command.type == CommandType::Send) {
+                std::fill(command.line.begin(), command.line.end(), '\0');
             }
         }
 
@@ -512,13 +606,15 @@ void IrcTransport::Run() {
         if (connection != nullptr) {
             std::vector<std::string> lines;
             std::string error;
-            if (!this->Read(*connection, lines, error)) {
+            if (!this->Read(*connection, generation, lines, error)) {
                 connection.reset();
-                IrcTransportEvent event;
-                event.generation = generation;
-                event.type = IrcTransportEventType::Closed;
-                event.message = std::move(error);
-                this->Post(std::move(event));
+                if (!this->Cancelled(generation)) {
+                    IrcTransportEvent event;
+                    event.generation = generation;
+                    event.type = IrcTransportEventType::Closed;
+                    event.message = std::move(error);
+                    this->Post(std::move(event));
+                }
             } else if (!lines.empty()) {
                 IrcTransportEvent event;
                 event.generation = generation;
