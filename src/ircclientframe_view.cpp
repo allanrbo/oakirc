@@ -1009,7 +1009,8 @@ void IrcClientFrame::RecalculateUnread(Server &server, const std::string &target
                 (!buffer.last_read_timestamp.empty() && message.timestamp <= buffer.last_read_timestamp);
         bool relevant_type = message.type == MessageType::Chat || message.type == MessageType::Notice ||
                 message.type == MessageType::Action;
-        if (already_read || !relevant_type || this->ShouldHideMessage(server, message) ||
+        if (already_read || message.historical || !relevant_type ||
+                this->ShouldHideMessage(server, message) ||
                 IrcEquals(message.sender, server.config.nickname, server.case_mapping)) {
             continue;
         }
