@@ -131,6 +131,18 @@ count=0
         connection_holder["connection"].sendall(b":test 372 trace_test :BOTTOMFOLLOW\r\n")
         time.sleep(0.5)
         bottom_transcript, _ = capture(trace_window, paths[2].name)
+
+        subprocess.run(["xdotool", "key", "Escape"], check=True)
+        trace_closed = False
+        for attempt in range(30):
+            visible = subprocess.run(
+                ["xdotool", "search", "--onlyvisible", "--name", "Trace Test - Protocol Trace"],
+                capture_output=True,
+            )
+            if visible.returncode != 0:
+                trace_closed = True
+                break
+            time.sleep(0.1)
     finally:
         client.terminate()
         client.wait(timeout=5)
@@ -148,6 +160,7 @@ count=0
     assert abs(max(before) - max(after)) <= 2, after_transcript
     assert 300 not in after, after_transcript
     assert "bottomfollow" in bottom_transcript.lower(), bottom_transcript
+    assert trace_closed
 
 
 if __name__ == "__main__":

@@ -344,6 +344,13 @@ void IrcClientFrame::ShowProtocolTrace(Server &server) {
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(output, 1, wxEXPAND);
     window->SetSizer(sizer);
+    window->Bind(wxEVT_CHAR_HOOK, [window](wxKeyEvent &event) {
+        if (event.GetKeyCode() == WXK_ESCAPE) {
+            window->Close();
+            return;
+        }
+        event.Skip();
+    });
 
     // Populate retained history and continue appending while the window remains open.
     server.protocol_trace_window = window;
