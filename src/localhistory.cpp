@@ -1,5 +1,11 @@
 #include "localhistory.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+#include <algorithm>
+#include <cstdio>
 #include <fstream>
 #include <map>
 #include <set>
@@ -219,6 +225,95 @@ std::string MessageIdentity(const BufferMessage &message) {
             message.text;
 }
 
+bool WriteRecord(std::ostream &output, const BufferMessage &message) {
+    output << '{' << JsonField("version", "1") << ','
+           << JsonField("timestamp", message.timestamp) << ','
+           << JsonField("sender", message.sender) << ','
+           << JsonField("source", message.source) << ','
+           << JsonField("account", message.account) << ','
+           << JsonField("target", message.target) << ','
+           << JsonField("type", MessageTypeName(message.type)) << ','
+           << JsonField("text", message.text) << ','
+           << JsonField("message_id", message.message_id) << ','
+           << JsonField("reply_to", message.reply_to) << "}\n";
+    return output.good();
+}
+
+bool ReplaceFile(
+        const std::filesystem::path &temporary,
+        const std::filesystem::path &destination) {
+#ifdef _WIN32
+    return MoveFileExW(
+            temporary.c_str(),
+            destination.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    return std::rename(temporary.c_str(), destination.c_str()) == 0;
+#endif
+}
+
+bool CompactFile(
+        const std::filesystem::path &path,
+        const std::vector<BufferMessage> &messages) {
+    auto temporary = path;
+    temporary += ".tmp";
+    std::ofstream compacted(temporary, std::ios::binary | std::ios::trunc);
+    for (auto &message : messages) {
+        if (!WriteRecord(compacted, message)) {
+            break;
+        }
+    }
+    compacted.close();
+    if (compacted && ReplaceFile(temporary, path)) {
+        return true;
+    }
+    std::error_code error;
+    std::filesystem::remove(temporary, error);
+    return false;
+}
+
+bool LastRecordMatches(
+        const std::filesystem::path &path,
+        const BufferMessage &message) {
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    if (!input) {
+        return false;
+    }
+    auto position = static_cast<std::streamoff>(input.tellg());
+    std::string tail;
+    while (position > 0 && tail.size() <= 1024 * 1024) {
+        auto start = std::max<std::streamoff>(0, position - 4096);
+        std::string chunk(static_cast<size_t>(position - start), '\0');
+        input.seekg(start);
+        input.read(chunk.data(), chunk.size());
+        tail.insert(0, chunk);
+        position = start;
+
+        auto content_end = tail.size();
+        while (content_end != 0 && (tail[content_end - 1] == '\n' || tail[content_end - 1] == '\r')) {
+            --content_end;
+        }
+        auto last_line = content_end == 0 ? std::string::npos : tail.rfind('\n', content_end - 1);
+        if (last_line != std::string::npos || position == 0) {
+            tail = tail.substr(
+                    last_line == std::string::npos ? 0 : last_line + 1,
+                    content_end - (last_line == std::string::npos ? 0 : last_line + 1));
+            break;
+        }
+    }
+
+    std::map<std::string, std::string> values;
+    if (!ParseJsonObject(tail, values)) {
+        return false;
+    }
+    if (!message.message_id.empty()) {
+        return values["message_id"] == message.message_id;
+    }
+    return values["timestamp"] == message.timestamp && values["sender"] == message.sender &&
+            values["target"] == message.target && values["type"] == MessageTypeName(message.type) &&
+            values["text"] == message.text;
+}
+
 struct RetainedHistoryRecord {
     BufferMessage message;
     size_t bytes = 0;
@@ -255,23 +350,35 @@ bool LocalHistoryStore::Append(
     if (error) {
         return false;
     }
+    if (LastRecordMatches(path, message)) {
+        return true;
+    }
 
     // Append one self-contained record so an interrupted final write is disposable.
     std::ofstream output(path, std::ios::binary | std::ios::app);
     if (!output) {
         return false;
     }
-    output << '{' << JsonField("version", "1") << ','
-           << JsonField("timestamp", message.timestamp) << ','
-           << JsonField("sender", message.sender) << ','
-           << JsonField("source", message.source) << ','
-           << JsonField("account", message.account) << ','
-           << JsonField("target", message.target) << ','
-           << JsonField("type", MessageTypeName(message.type)) << ','
-           << JsonField("text", message.text) << ','
-           << JsonField("message_id", message.message_id) << ','
-           << JsonField("reply_to", message.reply_to) << "}\n";
-    return output.good();
+    if (!WriteRecord(output, message)) {
+        return false;
+    }
+    output.close();
+    if (!output) {
+        return false;
+    }
+
+    // Compact oversized logs to the same bounds used for retained memory.
+    auto size = std::filesystem::file_size(path, error);
+    if (error || size <= 110 * 1024 * 1024) {
+        return !error;
+    }
+    auto retained = this->Load(server, message.target);
+    error.clear();
+    auto compacted_size = std::filesystem::file_size(path, error);
+    if (!error && compacted_size <= 110 * 1024 * 1024) {
+        return true;
+    }
+    return CompactFile(path, retained);
 }
 
 std::vector<BufferMessage> LocalHistoryStore::Load(
@@ -334,6 +441,15 @@ std::vector<BufferMessage> LocalHistoryStore::Load(
     result.reserve(retained.size());
     for (auto &entry : retained) {
         result.push_back(std::move(entry.second.message));
+    }
+
+    // Compact an oversized pre-existing log after retaining its bounded window.
+    auto read_failed = input.bad();
+    input.close();
+    std::error_code error;
+    auto size = std::filesystem::file_size(this->ConversationPath(server, target), error);
+    if (!read_failed && !error && size > 110 * 1024 * 1024) {
+        CompactFile(this->ConversationPath(server, target), result);
     }
     return result;
 }

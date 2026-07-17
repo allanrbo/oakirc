@@ -13,6 +13,7 @@
 #include "clientstate.h"
 #include "ircsession.h"
 #include "localhistory.h"
+#include "localhistoryworker.h"
 
 class BufferTreeData;
 class TranscriptTextCtrl;
@@ -37,7 +38,9 @@ private:
     std::string config_path_;
     std::unique_ptr<wxConfigBase> state_;
     LocalHistoryStore local_history_;
+    std::unique_ptr<LocalHistoryWorker> local_history_worker_;
     bool local_history_enabled_;
+    bool local_history_error_reported_ = false;
     wxTreeCtrl *tree_;
     wxSearchCtrl *buffer_filter_;
     wxTextCtrl *topic_;
@@ -147,6 +150,7 @@ private:
     void EnforceMessageLimit(Server &server);
     void LoadLocalHistory(Server &server, const std::string &target, Buffer &buffer);
     void StoreLocalHistory(const Server &server, const BufferMessage &message);
+    void OnLocalHistoryEvent(wxThreadEvent &event);
     void Append(Server &server, BufferMessage message);
     void Append(Server &server, const std::string &target, const wxString &text);
     void SetChannelsOffline(Server &server);

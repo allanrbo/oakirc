@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <set>
 #include <string>
@@ -120,8 +121,64 @@ bool TestNewestHistoryRetention() {
     std::filesystem::remove_all(root);
     return result;
 }
+
+bool TestOversizedHistoryCompaction() {
+    //
+    // Arrange
+    //
+    auto root = std::filesystem::temp_directory_path() /
+            ("ircclient-localhistory-compaction-" + std::to_string(
+                    std::chrono::steady_clock::now().time_since_epoch().count()));
+    LocalHistoryStore store(root.u8string());
+    ServerConfig server;
+    server.host = "irc.example";
+    server.port = 6697;
+    server.account = "alice";
+    BufferMessage message;
+    message.timestamp = "2026-07-17T12:00:00.000Z";
+    message.sender = "bob";
+    message.target = "#history";
+    message.type = MessageType::Chat;
+    message.message_id = "first";
+    message.text = "first retained message";
+    store.Append(server, message);
+
+    std::filesystem::path history_path;
+    for (auto &entry : std::filesystem::recursive_directory_iterator(root)) {
+        if (entry.is_regular_file()) {
+            history_path = entry.path();
+        }
+    }
+    std::filesystem::resize_file(history_path, 111 * 1024 * 1024);
+    std::fstream oversized(history_path, std::ios::binary | std::ios::in | std::ios::out);
+    oversized.seekp(-1, std::ios::end);
+    oversized.put('\n');
+    oversized.close();
+
+    //
+    // Act
+    //
+    message.timestamp = "2026-07-17T12:01:00.000Z";
+    message.message_id = "second";
+    message.text = "second retained message";
+    auto appended = store.Append(server, message);
+    auto loaded = store.Load(server, message.target);
+
+    //
+    // Assert
+    //
+    auto result = Check(appended, "append did not compact the oversized log") &&
+            Check(std::filesystem::file_size(history_path) < 1024 * 1024,
+                    "compacted history remained oversized") &&
+            Check(loaded.size() == 2, "compaction did not retain valid records") &&
+            Check(loaded[0].message_id == "first", "first compacted record changed") &&
+            Check(loaded[1].message_id == "second", "second compacted record changed");
+    std::filesystem::remove_all(root);
+    return result;
+}
 }  // namespace
 
 int main() {
-    return TestHistoryRoundTrip() && TestNewestHistoryRetention() ? 0 : 1;
+    return TestHistoryRoundTrip() && TestNewestHistoryRetention() &&
+            TestOversizedHistoryCompaction() ? 0 : 1;
 }

@@ -66,7 +66,8 @@ enum
     ID_FindPrevious,
     ID_FindAllBuffers,
     ID_IgnoreRules,
-    ID_TransportEvent
+    ID_TransportEvent,
+    ID_LocalHistoryEvent
 };
 
 class BufferTreeData : public wxTreeItemData {

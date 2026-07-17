@@ -758,25 +758,62 @@ void IrcClientFrame::LoadLocalHistory(
         Server &server,
         const std::string &target,
         Buffer &buffer) {
+    if (!this->local_history_enabled_ || buffer.local_history_loading || buffer.local_history_loaded) {
+        return;
+    }
+    buffer.local_history_loading = true;
+    this->local_history_worker_->Load(server.id, server.config, target);
+}
+
+void IrcClientFrame::OnLocalHistoryEvent(wxThreadEvent &thread_event) {
+    auto event = thread_event.GetPayload<LocalHistoryEvent>();
+    auto server_entry = std::find_if(this->servers_.begin(), this->servers_.end(), [&](const auto &server) {
+        return server->id == event.server_id;
+    });
+    if (server_entry == this->servers_.end()) {
+        return;
+    }
+    auto &server = **server_entry;
+
+    // Leave one persistent transcript error instead of silently losing enabled logging.
+    if (event.type == LocalHistoryEventType::WriteFailed) {
+        if (!this->local_history_error_reported_) {
+            this->local_history_error_reported_ = true;
+            this->Append(server, "", "Local history could not be written to disk.");
+        }
+        return;
+    }
+    auto buffer = this->FindBuffer(server, event.target);
+    if (buffer == nullptr) {
+        return;
+    }
+    buffer->local_history_loading = false;
     if (!this->local_history_enabled_) {
         return;
     }
+    buffer->local_history_loaded = true;
 
     // Merge retained records through the same identity index used for server history.
-    for (auto &message : this->local_history_.Load(server.config, target)) {
+    for (auto &message : event.messages) {
         if (this->ShouldIgnore(server, message) || this->HasMessage(server, message)) {
             continue;
         }
-        buffer.messages.push_back(std::move(message));
-        this->session_.IndexMessage(server, buffer.messages.back());
-        server.stored_message_bytes += this->session_.MessageStorageBytes(buffer.messages.back());
+        buffer->messages.push_back(std::move(message));
+        this->session_.IndexMessage(server, buffer->messages.back());
+        server.stored_message_bytes += this->session_.MessageStorageBytes(buffer->messages.back());
         ++server.stored_message_count;
     }
-    std::stable_sort(buffer.messages.begin(), buffer.messages.end(), [](const auto &left, const auto &right) {
+    std::stable_sort(buffer->messages.begin(), buffer->messages.end(), [](const auto &left, const auto &right) {
         return left.timestamp < right.timestamp;
     });
-    buffer.view_initialized = false;
+    buffer->view_initialized = false;
     this->EnforceMessageLimit(server);
+
+    auto selected = this->SelectedItem();
+    if (selected != nullptr && selected->server == &server &&
+            IrcEquals(selected->target, event.target, server.case_mapping)) {
+        this->DisplaySelection();
+    }
 }
 
 void IrcClientFrame::StoreLocalHistory(
@@ -787,7 +824,7 @@ void IrcClientFrame::StoreLocalHistory(
     }
     if (message.type == MessageType::Chat || message.type == MessageType::Notice ||
             message.type == MessageType::Action) {
-        this->local_history_.Append(server.config, message);
+        this->local_history_worker_->Append(server.id, server.config, message);
     }
 }
 

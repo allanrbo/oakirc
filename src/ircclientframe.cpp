@@ -23,6 +23,8 @@ IrcClientFrame::IrcClientFrame(
                     wxEmptyString,
                     wxCONFIG_USE_LOCAL_FILE)),
             local_history_(std::move(history_path)),
+            local_history_worker_(std::make_unique<LocalHistoryWorker>(
+                    &this->local_history_, this, ID_LocalHistoryEvent)),
             local_history_enabled_(config->ReadBool("/local_history", false)) {
     // Build and size the native frame before loading application state.
     this->CreateMenus();
@@ -45,6 +47,7 @@ IrcClientFrame::IrcClientFrame(
 
     // Start the transport response and connection health event loops.
     this->Bind(wxEVT_THREAD, &IrcClientFrame::OnTransportEvent, this, ID_TransportEvent);
+    this->Bind(wxEVT_THREAD, &IrcClientFrame::OnLocalHistoryEvent, this, ID_LocalHistoryEvent);
     this->Bind(wxEVT_ACTIVATE, &IrcClientFrame::OnActivate, this);
     this->health_timer_.Bind(wxEVT_TIMER, &IrcClientFrame::OnHealthTimer, this);
     this->health_timer_.Start(1000);
@@ -76,6 +79,7 @@ IrcClientFrame::IrcClientFrame(
 IrcClientFrame::~IrcClientFrame() {
     // Stop callbacks before saving or releasing server resources.
     this->health_timer_.Stop();
+    this->local_history_worker_->Shutdown();
 
     // Save the frame geometry and both user-resizable sidebar widths.
     auto position = this->GetPosition();

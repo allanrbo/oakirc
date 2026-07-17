@@ -133,6 +133,8 @@ add_executable(ircclient
     src/ircclientframe_view.cpp
     src/irctransport.cpp
     src/irctransport.h
+    src/localhistoryworker.cpp
+    src/localhistoryworker.h
     src/joinchanneldialog.cpp
     src/joinchanneldialog.h
     src/main.cpp

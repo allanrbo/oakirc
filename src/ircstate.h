@@ -105,6 +105,8 @@ struct Buffer {
     std::optional<size_t> view_anchor;
     bool view_anchor_at_bottom = false;
     unsigned long view_generation = 0;
+    bool local_history_loading = false;
+    bool local_history_loaded = false;
 
     // Track local and remote typing state for this conversation.
     std::map<std::string, std::chrono::steady_clock::time_point> typing;

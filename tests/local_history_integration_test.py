@@ -154,7 +154,16 @@ def main():
         first_client.terminate()
         first_client.wait(timeout=5)
 
+    history_files = list(data_root.rglob("*.jsonl"))
+    assert len(history_files) == 1, history_files
+    os.truncate(history_files[0], 111 * 1024 * 1024)
+    with open(history_files[0], "r+b") as oversized_history:
+        oversized_history.seek(-1, os.SEEK_END)
+        oversized_history.write(b"\n")
+
+    second_started = time.monotonic()
     second_client, second_window = launch_client(sys.argv[1], str(enabled_config), environment)
+    second_startup_elapsed = time.monotonic() - second_started
     try:
         assert message_events[1].wait(5)
         time.sleep(0.3)
@@ -193,6 +202,7 @@ def main():
     # Assert
     #
     assert not server.is_alive()
+    assert second_startup_elapsed < 2, second_startup_elapsed
     assert "local history restart message" in enabled_transcript.lower(), enabled_transcript
     assert "local history restart message" not in disabled_transcript.lower(), disabled_transcript
     assert "store channel and direct-message history locally" in preferences_text.lower(), preferences_text
