@@ -73,6 +73,37 @@ bool TestReadMarkers() {
                    "latest server timestamp was not selected for MARKREAD");
 }
 
+bool TestCapabilityChanges() {
+    //
+    // Arrange
+    //
+    IrcSession session;
+    ServerState server;
+    server.enabled_capabilities = {"echo-message"};
+    auto acknowledgement = IrcMessage::Parse(":server cap nick ack :-echo-message batch");
+    auto added = IrcMessage::Parse(":server CAP nick NEW :draft/example=value");
+    auto removed = IrcMessage::Parse(":server CAP nick DEL :draft/example");
+
+    //
+    // Act
+    //
+    session.HandleCapabilityMessage(server, acknowledgement);
+    session.HandleCapabilityMessage(server, added);
+    auto offered_value = server.offered_capability_values["draft/example"];
+    session.HandleCapabilityMessage(server, removed);
+
+    //
+    // Assert
+    //
+    return Check(server.enabled_capabilities.count("echo-message") == 0,
+                   "disabled capability remained enabled") &&
+           Check(server.enabled_capabilities.count("batch") == 1,
+                   "acknowledged capability was not enabled") &&
+           Check(offered_value == "value", "new capability value was not retained") &&
+           Check(server.offered_capabilities.count("draft/example") == 0,
+                   "withdrawn capability remained offered");
+}
+
 bool TestChannelStateAndModes() {
     //
     // Arrange
@@ -376,7 +407,7 @@ int main() {
             !TestHistoricalMessageRouting() || !TestSelfJoinVisibility() || !TestWhoxUserState() ||
             !TestPeopleRemainSorted() || !TestMalformedSaslFailure() || !TestMessageIndex() ||
             !TestNewerHistoryRequest() || !TestPendingEchoCorrelation() || !TestBufferCaseMapping() ||
-            !TestReadMarkers()) {
+            !TestReadMarkers() || !TestCapabilityChanges()) {
         return 1;
     }
     return 0;

@@ -729,6 +729,9 @@ IrcSessionActions IrcSession::HandleCapabilityMessage(
 
     // Accumulate a possibly multiline capability listing.
     auto subcommand = message.params[1];
+    std::transform(subcommand.begin(), subcommand.end(), subcommand.begin(), [](unsigned char c) {
+        return std::toupper(c);
+    });
     if (subcommand == "LS") {
         bool continued = message.params.size() >= 4 && message.params[2] == "*";
         std::istringstream capabilities(message.params.back());
@@ -758,9 +761,25 @@ IrcSessionActions IrcSession::HandleCapabilityMessage(
         std::string capability;
         while (capabilities >> capability) {
             auto equals = capability.find('=');
-            if (capability.substr(0, equals) == "sts" && equals != std::string::npos) {
+            auto name = capability.substr(0, equals);
+            server.offered_capabilities.insert(name);
+            server.offered_capability_values[name] =
+                    equals == std::string::npos ? "" : capability.substr(equals + 1);
+            if (name == "sts" && equals != std::string::npos) {
                 result.sts_policy = capability.substr(equals + 1);
             }
+        }
+        return result;
+    }
+
+    // Stop capability-specific behavior as soon as CAP 302 withdraws support.
+    if (subcommand == "DEL") {
+        std::istringstream capabilities(message.params.back());
+        std::string capability;
+        while (capabilities >> capability) {
+            server.offered_capabilities.erase(capability);
+            server.offered_capability_values.erase(capability);
+            server.enabled_capabilities.erase(capability);
         }
         return result;
     }
@@ -770,7 +789,11 @@ IrcSessionActions IrcSession::HandleCapabilityMessage(
         std::istringstream capabilities(message.params.back());
         std::string capability;
         while (capabilities >> capability) {
-            server.enabled_capabilities.insert(capability.substr(0, capability.find('=')));
+            if (!capability.empty() && capability[0] == '-') {
+                server.enabled_capabilities.erase(capability.substr(1));
+            } else {
+                server.enabled_capabilities.insert(capability);
+            }
         }
         if (server.enabled_capabilities.count("sasl") != 0 && !server.config.account.empty()) {
             server.sasl_in_progress = true;

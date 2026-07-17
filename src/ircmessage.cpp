@@ -80,6 +80,9 @@ IrcMessage IrcMessage::Parse(const std::string &line) {
     // Parse the command and parameters.
     auto command_end = remaining.find(' ');
     message.command = remaining.substr(0, command_end);
+    std::transform(message.command.begin(), message.command.end(), message.command.begin(), [](unsigned char c) {
+        return std::toupper(c);
+    });
     remaining = command_end == std::string::npos ? "" : remaining.substr(command_end + 1);
     while (!remaining.empty()) {
         if (remaining[0] == ':') {

@@ -16,7 +16,7 @@ bool TestPrivmsg() {
     //
     // Arrange
     //
-    std::string line = ":alice!user@example.com PRIVMSG #chat :hello there";
+    std::string line = ":alice!user@example.com privmsg #chat :hello there";
 
     //
     // Act
@@ -27,7 +27,7 @@ bool TestPrivmsg() {
     // Assert
     //
     return Check(message.Nick() == "alice", "nick was not parsed") &&
-           Check(message.command == "PRIVMSG", "command was not parsed") &&
+           Check(message.command == "PRIVMSG", "case-insensitive command was not normalized") &&
            Check(message.params.size() == 2, "parameter count was incorrect") &&
            Check(message.params[0] == "#chat", "target was not parsed") &&
            Check(message.params[1] == "hello there", "trailing parameter was not parsed");
