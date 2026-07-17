@@ -9,6 +9,8 @@ Discuss native soju.im/bouncer-networks support. The client currently works with
 
 DONE
 ====
+Use the native disabled appearance to make the read-only topic field visually distinct.
+
 Leave the topic field implicit without a redundant Topic label.
 
 Close the Protocol Trace window with Escape.

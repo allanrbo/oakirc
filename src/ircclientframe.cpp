@@ -195,6 +195,7 @@ void IrcClientFrame::CreateContent() {
     auto *topic_sizer = new wxBoxSizer(wxHORIZONTAL);
     this->topic_ = new wxTextCtrl(chat_panel, wxID_ANY, wxEmptyString,
             wxDefaultPosition, wxDefaultSize, wxTE_READONLY);
+    this->topic_->Enable(false);
     topic_sizer->Add(this->topic_, 1, wxEXPAND | wxRIGHT, 4);
     this->topic_button_ = new wxButton(chat_panel, wxID_ANY, "&Change...");
     this->topic_button_->Enable(false);
