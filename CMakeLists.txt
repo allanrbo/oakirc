@@ -200,6 +200,13 @@ if(BUILD_TESTING)
             )
             set_tests_properties(channel_list_integration_test PROPERTIES TIMEOUT 20)
             add_test(
+                NAME topic_integration_test
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/topic_integration_test.py
+                        $<TARGET_FILE:ircclient>
+            )
+            set_tests_properties(topic_integration_test PROPERTIES TIMEOUT 20)
+            add_test(
                 NAME autoscroll_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/autoscroll_integration_test.py

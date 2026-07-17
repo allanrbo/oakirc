@@ -616,6 +616,7 @@ void IrcClientFrame::HandleChannelStateMessage(Server &server, const IrcMessage 
     if (message.command == "332" && message.params.size() >= 3) {
         auto &buffer = this->EnsureBuffer(server, message.params[1], BufferKind::Channel);
         buffer.topic = message.params[2];
+        this->UpdateTopic();
         this->Append(
                 server,
                 this->MessageFromIrc(
@@ -629,6 +630,7 @@ void IrcClientFrame::HandleChannelStateMessage(Server &server, const IrcMessage 
     if (message.command == "331" && message.params.size() >= 2) {
         auto &buffer = this->EnsureBuffer(server, message.params[1], BufferKind::Channel);
         buffer.topic.clear();
+        this->UpdateTopic();
         this->Append(
                 server,
                 this->MessageFromIrc(
@@ -642,6 +644,7 @@ void IrcClientFrame::HandleChannelStateMessage(Server &server, const IrcMessage 
     if (message.command == "TOPIC" && message.params.size() >= 2) {
         auto &buffer = this->EnsureBuffer(server, message.params[0], BufferKind::Channel);
         buffer.topic = message.params[1];
+        this->UpdateTopic();
         this->Append(
                 server,
                 this->MessageFromIrc(

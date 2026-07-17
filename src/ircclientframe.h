@@ -31,6 +31,8 @@ private:
     std::string config_path_;
     wxTreeCtrl *tree_;
     wxSearchCtrl *buffer_filter_;
+    wxTextCtrl *topic_;
+    wxButton *topic_button_;
     TranscriptTextCtrl *chat_output_;
     wxTextCtrl *input_;
     wxListBox *people_;
@@ -103,6 +105,7 @@ private:
     BufferTreeData *SelectedItem() const;
     Server *SelectedServer() const;
     void DisplaySelection();
+    void UpdateTopic();
     void UpdatePeople(const Buffer *buffer);
     void UpdateTypingStatus(const Buffer *buffer);
     void RenderStatus();
@@ -270,6 +273,7 @@ private:
             const std::string &account);
     void OnShowCertificate(wxCommandEvent &event);
     void OnJoinChannel(wxCommandEvent &event);
+    void OnChangeTopic(wxCommandEvent &event);
     void OnProtocolTrace(wxCommandEvent &event);
     void ShowProtocolTrace(Server &server);
     bool HandleUserInformationReply(Server &server, const IrcMessage &message);

@@ -268,6 +268,33 @@ void IrcClientFrame::OnJoinChannel(wxCommandEvent &event) {
     }
 }
 
+void IrcClientFrame::OnChangeTopic(wxCommandEvent &event) {
+    // Require the joined channel represented by the enabled topic button.
+    auto selected = this->SelectedItem();
+    if (selected == nullptr || selected->target.empty()) {
+        return;
+    }
+    auto buffer = this->FindBuffer(*selected->server, selected->target);
+    if (buffer == nullptr || buffer->kind != BufferKind::Channel ||
+            selected->server->state != ConnectionState::Connected ||
+            buffer->channel_state != ChannelState::Joined) {
+        return;
+    }
+
+    // Send an empty trailing parameter when the user clears the topic.
+    wxTextEntryDialog dialog(
+            this,
+            "Enter a new topic for " + wxString::FromUTF8(selected->target) +
+                    ". Leave it blank to clear the topic.",
+            "Change Topic",
+            wxString::FromUTF8(buffer->topic));
+    if (dialog.ShowModal() == wxID_OK) {
+        this->SendLabeled(*selected->server,
+                "TOPIC " + selected->target + " :" +
+                        dialog.GetValue().ToStdString(wxMBConvUTF8()));
+    }
+}
+
 void IrcClientFrame::OnProtocolTrace(wxCommandEvent &event) {
     auto server = this->SelectedServer();
     if (server != nullptr) {

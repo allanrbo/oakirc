@@ -164,6 +164,7 @@ void IrcClientFrame::DisplaySelection() {
     auto item = this->SelectedItem();
     this->UpdatePeople(nullptr);
     this->UpdateTypingStatus(nullptr);
+    this->UpdateTopic();
     if (item == nullptr) {
         this->ShowWelcome();
         return;
@@ -180,6 +181,24 @@ void IrcClientFrame::DisplaySelection() {
     this->RenderBuffer(*item->server, item->target, buffer);
     this->UpdateTypingStatus(&buffer);
     this->UpdatePeople(&buffer);
+}
+
+void IrcClientFrame::UpdateTopic() {
+    // Display topic state only for the selected channel.
+    auto selected = this->SelectedItem();
+    auto buffer = selected == nullptr || selected->target.empty() ? nullptr :
+            this->FindBuffer(*selected->server, selected->target);
+    if (buffer == nullptr || buffer->kind != BufferKind::Channel) {
+        this->topic_->ChangeValue("");
+        this->topic_button_->Enable(false);
+        return;
+    }
+
+    this->topic_->ChangeValue(wxString::FromUTF8(
+            buffer->topic.empty() ? "No topic is set" : buffer->topic));
+    this->topic_button_->Enable(
+            selected->server->state == ConnectionState::Connected &&
+            buffer->channel_state == ChannelState::Joined);
 }
 
 void IrcClientFrame::UpdatePeople(const Buffer *buffer) {
