@@ -44,11 +44,19 @@ JoinChannelDialog::JoinChannelDialog(
         fetch();
     });
     this->channels_->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent &event) {
-        this->channel_->SetValue(wxString::FromUTF8(this->channel_names_[event.GetIndex()]));
+        auto row = this->channels_->GetItemData(event.GetIndex());
+        this->channel_->SetValue(wxString::FromUTF8(this->channel_rows_[row].channel));
     });
     this->channels_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent &event) {
-        this->channel_->SetValue(wxString::FromUTF8(this->channel_names_[event.GetIndex()]));
+        auto row = this->channels_->GetItemData(event.GetIndex());
+        this->channel_->SetValue(wxString::FromUTF8(this->channel_rows_[row].channel));
         this->EndModal(wxID_OK);
+    });
+    this->channels_->Bind(wxEVT_LIST_COL_CLICK, [this](wxListEvent &event) {
+        auto column = event.GetColumn();
+        this->sort_ascending_ = column == this->sort_column_ ? !this->sort_ascending_ : true;
+        this->sort_column_ = column;
+        this->channels_->SortItems(CompareChannels, reinterpret_cast<wxIntPtr>(this));
     });
 
     this->SetSizer(sizer);
@@ -71,17 +79,44 @@ void JoinChannelDialog::AddChannel(
     }
 
     // Append the row and retain its exact channel name independently of display text.
+    ChannelRow channel_row{channel, users, topic};
+    wxString::FromUTF8(users).ToLong(&channel_row.user_count);
+    this->channel_rows_.push_back(std::move(channel_row));
     auto row = this->channels_->InsertItem(this->channels_->GetItemCount(), wxString::FromUTF8(channel));
     this->channels_->SetItem(row, 1, wxString::FromUTF8(users));
     this->channels_->SetItem(row, 2, wxString::FromUTF8(topic));
-    this->channel_names_.push_back(channel);
+    this->channels_->SetItemData(row, this->channel_rows_.size() - 1);
     this->channel_bytes_ += row_bytes;
 }
 
 void JoinChannelDialog::ClearChannels() {
     this->channels_->DeleteAllItems();
-    this->channel_names_.clear();
+    this->channel_rows_.clear();
     this->channel_bytes_ = 0;
+    this->sort_column_ = -1;
+    this->sort_ascending_ = true;
+}
+
+int wxCALLBACK JoinChannelDialog::CompareChannels(wxIntPtr left, wxIntPtr right, wxIntPtr data) {
+    auto *dialog = reinterpret_cast<JoinChannelDialog *>(data);
+    auto &a = dialog->channel_rows_[left];
+    auto &b = dialog->channel_rows_[right];
+    int result = 0;
+    if (dialog->sort_column_ == 1) {
+        if (a.user_count < b.user_count) {
+            result = -1;
+        } else if (a.user_count > b.user_count) {
+            result = 1;
+        }
+    } else {
+        const auto &a_text = dialog->sort_column_ == 0 ? a.channel : a.topic;
+        const auto &b_text = dialog->sort_column_ == 0 ? b.channel : b.topic;
+        result = wxString::FromUTF8(a_text).CmpNoCase(wxString::FromUTF8(b_text));
+    }
+    if (result == 0) {
+        result = wxString::FromUTF8(a.channel).CmpNoCase(wxString::FromUTF8(b.channel));
+    }
+    return dialog->sort_ascending_ ? result : -result;
 }
 
 bool JoinChannelDialog::TransferDataFromWindow() {

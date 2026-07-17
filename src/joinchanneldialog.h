@@ -18,10 +18,21 @@ public:
     bool TransferDataFromWindow() override;
 
 private:
+    struct ChannelRow {
+        std::string channel;
+        std::string users;
+        std::string topic;
+        long user_count = 0;
+    };
+
+    static int wxCALLBACK CompareChannels(wxIntPtr left, wxIntPtr right, wxIntPtr data);
+
     wxTextCtrl *channel_;
     wxListCtrl *channels_;
-    std::vector<std::string> channel_names_;
+    std::vector<ChannelRow> channel_rows_;
     size_t channel_bytes_ = 0;
+    int sort_column_ = -1;
+    bool sort_ascending_ = true;
 };
 
 #endif  // JOINCHANNELDIALOG_H

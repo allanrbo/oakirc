@@ -9,6 +9,8 @@ Discuss native soju.im/bouncer-networks support. The client currently works with
 
 DONE
 ====
+Sort the Join Channel dialog by any column, including numeric user-count sorting.
+
 Keep bottom-following transcripts pinned to their newest line while resizing.
 
 Keep selected scrolled-up buffers unread until their newest edge is reached.
