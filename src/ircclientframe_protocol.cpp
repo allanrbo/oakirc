@@ -432,7 +432,7 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
         auto row_bytes = message.params[1].size() + message.params[2].size();
         if (++batch->second.targets > 30000 ||
                 batch->second.bytes + row_bytes > 100 * 1024 * 1024 ||
-                message.params[1].size() > 1024 || server.buffers.size() >= 30000) {
+                message.params[1].size() > 1024 || server.buffers.size() >= 2000) {
             server.history_targets_batches.erase(batch);
             this->Disconnect(server, "Server exceeded the history target safety limit.");
             return true;

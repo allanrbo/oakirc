@@ -1,5 +1,7 @@
 #include "ircclientframe_internal.h"
 
+#include <queue>
+
 bool IrcClientFrame::IsChannel(const Server &server, const std::string &target) const {
     return this->session_.IsChannel(server, target);
 }
@@ -707,28 +709,40 @@ void IrcClientFrame::EnforceMessageLimit(Server &server) {
         containers.push_back({&entry.second.messages, &entry.second, entry.first});
     }
 
-    // Select the globally oldest retained messages without repeatedly erasing vectors.
-    while (server.stored_message_count > 30000 ||
-            server.stored_message_bytes > 100 * 1024 * 1024) {
-        MessageContainer *oldest = nullptr;
-        for (auto &container : containers) {
-            if (container.remove >= container.messages->size()) {
-                continue;
-            }
-            if (oldest == nullptr ||
-                    (*container.messages)[container.remove].timestamp <
-                            (*oldest->messages)[oldest->remove].timestamp) {
-                oldest = &container;
-            }
+    // Seed a heap with the oldest message in each chronological container.
+    struct Candidate {
+        size_t container;
+        size_t message;
+    };
+    auto newer = [&](const Candidate &left, const Candidate &right) {
+        auto &left_message = (*containers[left.container].messages)[left.message];
+        auto &right_message = (*containers[right.container].messages)[right.message];
+        if (left_message.timestamp != right_message.timestamp) {
+            return left_message.timestamp > right_message.timestamp;
         }
-        if (oldest == nullptr) {
-            break;
+        return left.container > right.container;
+    };
+    std::priority_queue<Candidate, std::vector<Candidate>, decltype(newer)> oldest(newer);
+    for (size_t index = 0; index < containers.size(); ++index) {
+        if (!containers[index].messages->empty()) {
+            oldest.push({index, 0});
         }
+    }
 
-        auto &message = (*oldest->messages)[oldest->remove++];
+    // Remove globally oldest prefixes in O(messages log buffers), not O(messages * buffers).
+    while ((server.stored_message_count > 30000 ||
+            server.stored_message_bytes > 100 * 1024 * 1024) && !oldest.empty()) {
+        auto candidate = oldest.top();
+        oldest.pop();
+        auto &container = containers[candidate.container];
+        auto &message = (*container.messages)[candidate.message];
+        ++container.remove;
         this->session_.UnindexMessage(server, message);
         server.stored_message_bytes -= this->session_.MessageStorageBytes(message);
         --server.stored_message_count;
+        if (container.remove < container.messages->size()) {
+            oldest.push({candidate.container, container.remove});
+        }
     }
 
     // Erase each selected prefix once and shift its in-memory view coordinates.
