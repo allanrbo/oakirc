@@ -41,6 +41,7 @@ enum class IrcMessageRoute {
     Membership,
     ChannelState,
     StandardReply,
+    ReadMarker,
     Modern,
     JoinError,
     WhoisIdle,
@@ -95,6 +96,8 @@ public:
     std::optional<size_t> PendingEchoIndex(
             const Buffer &buffer,
             const BufferMessage &confirmed) const;
+    bool ApplyReadMarker(Buffer &buffer, const std::string &timestamp) const;
+    std::string LatestReadMarkerTimestamp(const Buffer &buffer) const;
     IrcMessageRoute RouteMessage(const ServerState &server, const IrcMessage &message) const;
     bool ShouldDisplayJoin(const ServerState &server, const IrcMessage &message) const;
 

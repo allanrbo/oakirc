@@ -20,7 +20,7 @@ bool TestCapabilityNegotiation() {
     ServerState server;
     server.config.account = "allan";
     auto message = IrcMessage::Parse(
-            ":server CAP * LS :batch draft/chathistory echo-message sasl labeled-response");
+            ":server CAP * LS :batch draft/chathistory draft/read-marker echo-message sasl labeled-response");
 
     //
     // Act
@@ -33,11 +33,44 @@ bool TestCapabilityNegotiation() {
     return Check(actions.lines.size() == 1, "CAP negotiation did not produce one request") &&
            Check(
                    actions.lines[0] ==
-                           "CAP REQ :batch draft/chathistory echo-message labeled-response sasl",
+                           "CAP REQ :batch draft/chathistory echo-message draft/read-marker labeled-response sasl",
                    "CAP request was incorrect") &&
            Check(!actions.disconnect_reason.has_value(), "supported SASL caused a disconnect") &&
            Check(server.offered_capabilities.count("draft/chathistory") == 1,
                    "offered capability was not retained");
+}
+
+bool TestReadMarkers() {
+    //
+    // Arrange
+    //
+    IrcSession session;
+    Buffer buffer;
+    for (auto timestamp : {"2026-07-17T10:00:00.000Z", "2026-07-17T10:01:00.000Z"}) {
+        BufferMessage message;
+        message.timestamp = timestamp;
+        message.message_id = timestamp;
+        message.type = MessageType::Chat;
+        message.tags["time"] = timestamp;
+        buffer.messages.push_back(message);
+    }
+
+    //
+    // Act
+    //
+    auto applied = session.ApplyReadMarker(buffer, "2026-07-17T10:00:00.000Z");
+    auto ignored = session.ApplyReadMarker(buffer, "2026-07-17T09:59:00.000Z");
+    auto latest = session.LatestReadMarkerTimestamp(buffer);
+
+    //
+    // Assert
+    //
+    return Check(applied, "new server read marker was ignored") &&
+           Check(!ignored, "older server read marker moved the cursor backwards") &&
+           Check(buffer.last_read_message_id == "2026-07-17T10:00:00.000Z",
+                   "read marker did not resolve to the referenced message") &&
+           Check(latest == "2026-07-17T10:01:00.000Z",
+                   "latest server timestamp was not selected for MARKREAD");
 }
 
 bool TestChannelStateAndModes() {
@@ -342,7 +375,8 @@ int main() {
     if (!TestCapabilityNegotiation() || !TestChannelStateAndModes() || !TestHistoryRequest() ||
             !TestHistoricalMessageRouting() || !TestSelfJoinVisibility() || !TestWhoxUserState() ||
             !TestPeopleRemainSorted() || !TestMalformedSaslFailure() || !TestMessageIndex() ||
-            !TestNewerHistoryRequest() || !TestPendingEchoCorrelation() || !TestBufferCaseMapping()) {
+            !TestNewerHistoryRequest() || !TestPendingEchoCorrelation() || !TestBufferCaseMapping() ||
+            !TestReadMarkers()) {
         return 1;
     }
     return 0;

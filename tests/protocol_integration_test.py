@@ -39,7 +39,7 @@ def run_server(
                     timings["registration"] = time.monotonic()
                     connection.sendall(
                         b":test CAP * LS :message-tags server-time batch draft/chathistory "
-                        b"echo-message labeled-response standard-replies\r\n"
+                        b"draft/read-marker echo-message labeled-response standard-replies\r\n"
                     )
                 elif command == "CAP" and "REQ" in line:
                     capabilities = line.split(" :", 1)[1]
@@ -58,6 +58,9 @@ def run_server(
                 elif "JOIN #integration" in line:
                     connection.sendall(b":integration!u@h JOIN #integration\r\n")
                     connection.sendall(b":test 353 integration = #integration :integration alice bob\r\n")
+                    connection.sendall(
+                        b":test MARKREAD #integration timestamp=2026-07-12T01:01:00.000Z\r\n"
+                    )
                     connection.sendall(b":test 366 integration #integration :End\r\n")
                 elif "CHATHISTORY LATEST #integration" in line:
                     timings["history"] = time.monotonic()
@@ -256,6 +259,11 @@ history_since=2026-07-12T09:00:00.000Z
     assert any("PRIVMSG #integration :responsive probe" in line for line in wire)
     assert responsive_elapsed < 2
     assert any(line.startswith("CAP REQ :") and "draft/chathistory" in line for line in wire)
+    assert any(line.startswith("CAP REQ :") and "draft/read-marker" in line for line in wire)
+    assert any(
+        "MARKREAD #integration timestamp=2026-07-12T10:02:00.000Z" in line
+        for line in wire
+    )
     assert any("CHATHISTORY TARGETS" in line for line in wire)
     assert "history_since=2026-07-12T09:00:00.000Z" in pending_state
     assert "history_since" not in saved_profile

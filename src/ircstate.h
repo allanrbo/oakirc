@@ -93,6 +93,7 @@ struct Buffer {
     std::optional<size_t> read_marker;
     std::string last_read_message_id;
     std::string last_read_timestamp;
+    std::string last_sent_read_timestamp;
     InputHistory input_history;
     bool desired_joined = true;
 

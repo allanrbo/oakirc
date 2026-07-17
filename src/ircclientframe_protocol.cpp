@@ -234,6 +234,14 @@ void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &m
             server.history_checkpoint_candidate = connected_at;
             this->RequestHistoryTargets(server, connected_at);
         }
+        if (server.enabled_capabilities.count("draft/read-marker") != 0) {
+            for (auto &query : server.config.queries) {
+                this->Send(server, "MARKREAD " + query);
+            }
+            for (auto &query : server.discovered_queries) {
+                this->Send(server, "MARKREAD " + query);
+            }
+        }
 
         // Continue the dedicated registration flow after learning server support.
         if (server.registration_requested) {
@@ -497,6 +505,9 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
             batch->second.runtime_changed = true;
         }
         this->EnsureBuffer(server, target, BufferKind::Query);
+        if (server.enabled_capabilities.count("draft/read-marker") != 0) {
+            this->Send(server, "MARKREAD " + target);
+        }
         this->RequestHistorySince(server, target, server.history_targets_lower);
         return true;
     }
@@ -1046,6 +1057,23 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
         return;
     }
     if (this->HandleBatchMessage(server, message)) {
+        return;
+    }
+
+    // Apply server-synchronized read state before recalculating this buffer's unread count.
+    if (route == IrcMessageRoute::ReadMarker) {
+        auto marker = message.params[1];
+        if (marker.rfind("timestamp=", 0) == 0) {
+            auto buffer = this->FindBuffer(server, message.params[0]);
+            if (buffer != nullptr && this->session_.ApplyReadMarker(*buffer, marker.substr(10))) {
+                this->RecalculateUnread(server, message.params[0], *buffer);
+                auto selected = this->SelectedItem();
+                if (selected != nullptr && selected->server == &server &&
+                        IrcEquals(selected->target, message.params[0], server.case_mapping)) {
+                    this->DisplaySelection();
+                }
+            }
+        }
         return;
     }
 

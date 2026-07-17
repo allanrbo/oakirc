@@ -73,6 +73,9 @@ void IrcClientFrame::Query(Server &server, const std::string &nick) {
     if (new_query && this->CanRequestHistory(server)) {
         this->RequestLatestHistory(server, nick);
     }
+    if (server.enabled_capabilities.count("draft/read-marker") != 0) {
+        this->Send(server, "MARKREAD " + nick);
+    }
 }
 
 bool IrcClientFrame::HandleCommand(const std::string &input) {

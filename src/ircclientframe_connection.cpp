@@ -224,6 +224,9 @@ void IrcClientFrame::StartConnection(Server &server) {
     server.history_targets_batches.clear();
     server.response_batches.clear();
     server.expired_batches.clear();
+    for (auto &entry : server.buffers) {
+        entry.second.last_sent_read_timestamp.clear();
+    }
 
     // Reset server-advertised protocol behavior to IRC defaults.
     server.case_mapping = "rfc1459";

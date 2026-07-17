@@ -1189,6 +1189,15 @@ void IrcClientFrame::MarkBufferRead(Server &server, const std::string &target, B
     buffer.first_unread.reset();
     this->UpdateBufferLabel(server, target, buffer);
     this->CloseNotification(server, target);
+
+    // Synchronize only timestamps the server attached to messages it actually delivered.
+    if (!target.empty() && server.enabled_capabilities.count("draft/read-marker") != 0) {
+        auto timestamp = this->session_.LatestReadMarkerTimestamp(buffer);
+        if (!timestamp.empty() && timestamp > buffer.last_sent_read_timestamp &&
+                this->Send(server, "MARKREAD " + target + " timestamp=" + timestamp)) {
+            buffer.last_sent_read_timestamp = timestamp;
+        }
+    }
 }
 
 void IrcClientFrame::RecalculateUnread(Server &server, const std::string &target, Buffer &buffer) {

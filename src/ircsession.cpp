@@ -517,6 +517,40 @@ void IrcSession::RebuildMessageIndex(ServerState &server) const {
     }
 }
 
+bool IrcSession::ApplyReadMarker(Buffer &buffer, const std::string &timestamp) const {
+    // Ignore an older marker received after this client has already read further.
+    if (timestamp.empty() ||
+            (!buffer.last_read_timestamp.empty() && timestamp <= buffer.last_read_timestamp)) {
+        return false;
+    }
+
+    // Use the message ID when the referenced message is present, with the timestamp as fallback.
+    buffer.last_read_message_id.clear();
+    buffer.last_read_timestamp = timestamp;
+    buffer.last_sent_read_timestamp = timestamp;
+    for (auto &message : buffer.messages) {
+        if (message.timestamp <= timestamp &&
+                (message.type == MessageType::Chat || message.type == MessageType::Notice ||
+                        message.type == MessageType::Action)) {
+            buffer.last_read_message_id = message.message_id;
+        }
+    }
+    return true;
+}
+
+std::string IrcSession::LatestReadMarkerTimestamp(const Buffer &buffer) const {
+    // MARKREAD timestamps must come from a server-time tag, not the local wall clock.
+    std::string latest;
+    for (auto &message : buffer.messages) {
+        if (message.tags.count("time") != 0 && message.timestamp > latest &&
+                (message.type == MessageType::Chat || message.type == MessageType::Notice ||
+                        message.type == MessageType::Action)) {
+            latest = message.timestamp;
+        }
+    }
+    return latest;
+}
+
 IrcMessageRoute IrcSession::RouteMessage(
         const ServerState &server,
         const IrcMessage &message) const {
@@ -570,6 +604,9 @@ IrcMessageRoute IrcSession::RouteMessage(
                 message.params.size() >= 3) || message.command == "ACK") {
         return IrcMessageRoute::StandardReply;
     }
+    if (message.command == "MARKREAD" && message.params.size() >= 2) {
+        return IrcMessageRoute::ReadMarker;
+    }
     if ((message.command == "TAGMSG" && !message.params.empty()) ||
             (message.command == "REDACT" && message.params.size() >= 2) ||
             (message.command == "RENAME" && message.params.size() >= 2) ||
@@ -617,7 +654,7 @@ IrcSessionActions IrcSession::FinishCapabilityList(ServerState &server) const {
             "message-tags", "server-time", "batch", "draft/chathistory", "echo-message",
             "account-tag", "account-notify", "extended-join", "away-notify", "multi-prefix",
             "userhost-in-names", "draft/channel-rename", "draft/message-redaction",
-            "draft/account-registration"}) {
+            "draft/account-registration", "draft/read-marker"}) {
         if (server.offered_capabilities.count(capability) != 0) {
             requested.push_back(capability);
         }
