@@ -119,7 +119,6 @@ desired_connected=1
 history_since=2026-07-13T00:00:00.000Z
 [servers/0/channels]
 count=0
-[servers/0/channel_reads]
 [servers/0/queries]
 count=1
 0=emptyuser

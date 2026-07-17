@@ -134,7 +134,6 @@ count=1
 0=#autoscroll
 [servers/0/channels/0]
 joined=1
-[servers/0/channel_reads]
 [servers/0/queries]
 count=0
 """)
@@ -228,6 +227,8 @@ count=0
         subprocess.run(["xdotool", "windowfocus", window], check=True)
         time.sleep(0.5)
         activated_transcript, activated = capture(window, paths[5].name)
+        with open(config.name) as saved_config:
+            profile_before_read = saved_config.read()
 
         connection_holder["connection"].sendall(
             b"@time=2026-07-17T00:38:00.000Z;msgid=unread1 "
@@ -235,8 +236,6 @@ count=0
         )
         time.sleep(0.3)
         unread_transcript, unread = capture(window, paths[10].name)
-        with open(config.name) as saved_config:
-            config_while_unread = saved_config.read()
 
         subprocess.run(["xdotool", "mousemove", "--window", window, "500", "300", "click", "1"], check=True)
         subprocess.run(["xdotool", "key", "ctrl+End"], check=True)
@@ -249,7 +248,7 @@ count=0
         time.sleep(0.3)
         read_transcript, _ = capture(window, paths[11].name)
         with open(config.name) as saved_config:
-            config_after_read = saved_config.read()
+            saved_profile = saved_config.read()
 
         subprocess.run(["xdotool", "windowsize", window, "1000", "700"], check=True)
         time.sleep(0.5)
@@ -309,9 +308,10 @@ count=0
     assert abs(resized_first - activated_first) <= 2, activated_transcript
     assert unread & activated
     assert abs(max(unread) - max(activated)) <= 3, unread_transcript
-    assert "message_id=unread1" not in config_while_unread
     assert "unreadtest" in read_transcript.lower(), read_transcript
-    assert "message_id=unread1" in config_after_read
+    assert saved_profile == profile_before_read
+    assert "channel_reads" not in saved_profile
+    assert "query_reads" not in saved_profile
     assert "unreadtest" in bottom_resize_transcript.lower(), bottom_resize_transcript
     assert 599 in selected_unread, selected_unread_transcript
     selected_unread_text = selected_unread_transcript.lower()

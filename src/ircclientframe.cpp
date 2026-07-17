@@ -382,7 +382,7 @@ void IrcClientFrame::LoadServers() {
         saved_server->history_since = this->config_->Read(
                 path + "/history_since", "").ToStdString(wxMBConvUTF8());
 
-        // Restore ordered channel buffers and their read markers.
+        // Restore ordered channel buffers and their desired membership.
         long channel_count = this->config_->ReadLong(path + "/channels/count", 0);
         for (long channel = 0; channel < channel_count; ++channel) {
             auto name = this->config_->Read(
@@ -392,29 +392,17 @@ void IrcClientFrame::LoadServers() {
                 auto &buffer = this->EnsureBuffer(*saved_server, name, BufferKind::Channel);
                 buffer.desired_joined = this->config_->ReadBool(
                         path + "/channels/" + std::to_string(channel) + "/joined", true);
-                buffer.last_read_message_id = this->config_->Read(
-                        path + "/channel_reads/" + std::to_string(channel) + "/message_id", "")
-                                                      .ToStdString(wxMBConvUTF8());
-                buffer.last_read_timestamp = this->config_->Read(
-                        path + "/channel_reads/" + std::to_string(channel) + "/timestamp", "")
-                                                     .ToStdString(wxMBConvUTF8());
             }
         }
 
-        // Restore ordered direct-message buffers and their read markers.
+        // Restore ordered direct-message buffers.
         long query_count = this->config_->ReadLong(path + "/queries/count", 0);
         for (long query = 0; query < query_count; ++query) {
             auto name = this->config_->Read(
                     path + "/queries/" + std::to_string(query), "").ToStdString(wxMBConvUTF8());
             if (!name.empty()) {
                 saved_server->config.queries.push_back(name);
-                auto &buffer = this->EnsureBuffer(*saved_server, name, BufferKind::Query);
-                buffer.last_read_message_id = this->config_->Read(
-                        path + "/query_reads/" + std::to_string(query) + "/message_id", "")
-                                                      .ToStdString(wxMBConvUTF8());
-                buffer.last_read_timestamp = this->config_->Read(
-                        path + "/query_reads/" + std::to_string(query) + "/timestamp", "")
-                                                     .ToStdString(wxMBConvUTF8());
+                this->EnsureBuffer(*saved_server, name, BufferKind::Query);
             }
         }
     }
@@ -445,7 +433,7 @@ void IrcClientFrame::SaveServers() {
         this->config_->Write(path + "/desired_connected", server->desired_connected);
         this->config_->Write(path + "/history_since", wxString::FromUTF8(server->history_since));
 
-        // Persist channels in tree order together with their read state.
+        // Persist channels in tree order together with their desired membership.
         this->config_->Write(path + "/channels/count", static_cast<long>(server->config.channels.size()));
         for (size_t channel = 0; channel < server->config.channels.size(); ++channel) {
             this->config_->Write(
@@ -456,12 +444,6 @@ void IrcClientFrame::SaveServers() {
                 this->config_->Write(
                         path + "/channels/" + std::to_string(channel) + "/joined",
                         buffer->desired_joined);
-                this->config_->Write(
-                        path + "/channel_reads/" + std::to_string(channel) + "/message_id",
-                        wxString::FromUTF8(buffer->last_read_message_id));
-                this->config_->Write(
-                        path + "/channel_reads/" + std::to_string(channel) + "/timestamp",
-                        wxString::FromUTF8(buffer->last_read_timestamp));
             }
         }
 
@@ -471,15 +453,6 @@ void IrcClientFrame::SaveServers() {
             this->config_->Write(
                     path + "/queries/" + std::to_string(query),
                     wxString::FromUTF8(server->config.queries[query]));
-            auto buffer = this->FindBuffer(*server, server->config.queries[query]);
-            if (buffer != nullptr) {
-                this->config_->Write(
-                        path + "/query_reads/" + std::to_string(query) + "/message_id",
-                        wxString::FromUTF8(buffer->last_read_message_id));
-                this->config_->Write(
-                        path + "/query_reads/" + std::to_string(query) + "/timestamp",
-                        wxString::FromUTF8(buffer->last_read_timestamp));
-            }
         }
         ++saved_count;
     }

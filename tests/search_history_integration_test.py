@@ -131,7 +131,6 @@ count=1
 0=#search
 [servers/0/channels/0]
 joined=1
-[servers/0/channel_reads]
 [servers/0/queries]
 count=0
 """)

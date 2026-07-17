@@ -103,7 +103,6 @@ count=2
 joined=1
 [servers/0/channels/1]
 joined=1
-[servers/0/channel_reads]
 [servers/0/queries]
 count=0
 """)
