@@ -110,6 +110,14 @@ add_library(ircprotocol
 
 target_include_directories(ircprotocol PUBLIC src)
 
+# Keep local JSONL persistence portable and independently testable.
+add_library(localhistory
+    src/localhistory.cpp
+    src/localhistory.h
+)
+
+target_include_directories(localhistory PUBLIC src)
+
 add_executable(ircclient
     src/accountregistrationdialog.cpp
     src/accountregistrationdialog.h
@@ -135,7 +143,7 @@ add_executable(ircclient
     src/licenses.cpp
 )
 
-target_link_libraries(ircclient PRIVATE ircprotocol wx::core wx::base wx::net OpenSSL::SSL)
+target_link_libraries(ircclient PRIVATE ircprotocol localhistory wx::core wx::base wx::net OpenSSL::SSL)
 if(UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
@@ -151,6 +159,9 @@ if(BUILD_TESTING)
     add_executable(ircsession_test tests/ircsession_test.cpp)
     target_link_libraries(ircsession_test PRIVATE ircprotocol)
     add_test(NAME ircsession_test COMMAND ircsession_test)
+    add_executable(localhistory_test tests/localhistory_test.cpp)
+    target_link_libraries(localhistory_test PRIVATE localhistory)
+    add_test(NAME localhistory_test COMMAND localhistory_test)
     if(UNIX AND NOT APPLE)
         find_package(Python3 COMPONENTS Interpreter)
         find_program(XVFB_RUN xvfb-run)
@@ -192,6 +203,13 @@ if(BUILD_TESTING)
                         $<TARGET_FILE:ircclient>
             )
             set_tests_properties(large_channel_integration_test PROPERTIES TIMEOUT 30)
+            add_test(
+                NAME local_history_integration_test
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/local_history_integration_test.py
+                        $<TARGET_FILE:ircclient>
+            )
+            set_tests_properties(local_history_integration_test PROPERTIES TIMEOUT 30)
             add_test(
                 NAME scrollback_window_integration_test
                 COMMAND ${Python3_EXECUTABLE}

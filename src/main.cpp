@@ -56,10 +56,27 @@ public:
         config->EnableAutoSave();
         wxConfigBase::Set(config);
 
+        // Keep optional conversation history in the OS data area, outside configuration.
+        wxFileName history_directory;
+#if defined(__WXMSW__)
+        history_directory.AssignDir(wxStandardPaths::Get().GetUserLocalDataDir());
+#elif defined(__WXGTK__)
+        wxString data_home;
+        if (!wxGetEnv("XDG_DATA_HOME", &data_home) || data_home.empty()) {
+            data_home = wxFileName::GetHomeDir() + "/.local/share";
+        }
+        history_directory.AssignDir(data_home);
+        history_directory.AppendDir("ircclient");
+#else
+        history_directory.AssignDir(wxStandardPaths::Get().GetUserDataDir());
+#endif
+        history_directory.AppendDir("history");
+
         // Create and show the application's main window.
         auto *frame = CreateIrcClientFrame(
                 config,
                 config_file.GetFullPath().ToStdString(wxMBConvUTF8()),
+                history_directory.GetFullPath().ToStdString(wxMBConvUTF8()),
                 this->custom_config_);
         frame->Show();
         this->SetTopWindow(frame);

@@ -12,6 +12,7 @@
 
 #include "clientstate.h"
 #include "ircsession.h"
+#include "localhistory.h"
 
 class BufferTreeData;
 class TranscriptTextCtrl;
@@ -22,13 +23,19 @@ class wxSplitterWindow;
 
 class IrcClientFrame : public wxFrame {
 public:
-    IrcClientFrame(wxConfigBase *config, std::string config_path, bool show_config_name);
+    IrcClientFrame(
+            wxConfigBase *config,
+            std::string config_path,
+            std::string history_path,
+            bool show_config_name);
     ~IrcClientFrame() override;
 
 private:
     // Own the persistent config and primary widgets.
     wxConfigBase *config_;
     std::string config_path_;
+    LocalHistoryStore local_history_;
+    bool local_history_enabled_;
     wxTreeCtrl *tree_;
     wxSearchCtrl *buffer_filter_;
     wxTextCtrl *topic_;
@@ -132,6 +139,8 @@ private:
     bool HasMessage(const Server &server, const BufferMessage &candidate) const;
     void RebuildMessageIndex(Server &server);
     void EnforceMessageLimit(Server &server);
+    void LoadLocalHistory(Server &server, const std::string &target, Buffer &buffer);
+    void StoreLocalHistory(const Server &server, const BufferMessage &message);
     void Append(Server &server, BufferMessage message);
     void Append(Server &server, const std::string &target, const wxString &text);
     void SetChannelsOffline(Server &server);
@@ -302,6 +311,10 @@ private:
     void OnAbout(wxCommandEvent &event);
 };
 
-wxFrame *CreateIrcClientFrame(wxConfigBase *config, std::string config_path, bool show_config_name);
+wxFrame *CreateIrcClientFrame(
+        wxConfigBase *config,
+        std::string config_path,
+        std::string history_path,
+        bool show_config_name);
 
 #endif  // IRCCLIENTFRAME_H

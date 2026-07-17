@@ -83,6 +83,7 @@ void IrcClientFrame::RebuildTree() {
 Buffer &IrcClientFrame::EnsureBuffer(Server &server, const std::string &target, BufferKind kind) {
     auto result = this->session_.EnsureBuffer(server, target, kind);
     if (result.created) {
+        this->LoadLocalHistory(server, target, *result.buffer);
         this->AddBufferTreeItem(server, target, *result.buffer);
         this->tree_->Expand(server.tree_item);
     }
@@ -297,6 +298,19 @@ void IrcClientFrame::ApplyMessagePreferences() {
         while (server->protocol_trace.size() > this->protocol_trace_limit_) {
             server->protocol_trace.pop_front();
         }
+    }
+
+    // Load existing local records when the user enables persistence.
+    auto local_history_enabled = this->config_->ReadBool("/local_history", false);
+    if (local_history_enabled && !this->local_history_enabled_) {
+        this->local_history_enabled_ = true;
+        for (auto &server : this->servers_) {
+            for (auto &entry : server->buffers) {
+                this->LoadLocalHistory(*server, entry.first, entry.second);
+            }
+        }
+    } else {
+        this->local_history_enabled_ = local_history_enabled;
     }
 
     // Recalculate message visibility and unread state under the new preferences.
@@ -686,6 +700,43 @@ void IrcClientFrame::EnforceMessageLimit(Server &server) {
     }
 }
 
+void IrcClientFrame::LoadLocalHistory(
+        Server &server,
+        const std::string &target,
+        Buffer &buffer) {
+    if (!this->local_history_enabled_) {
+        return;
+    }
+
+    // Merge retained records through the same identity index used for server history.
+    for (auto &message : this->local_history_.Load(server.config, target)) {
+        if (this->ShouldIgnore(server, message) || this->HasMessage(server, message)) {
+            continue;
+        }
+        buffer.messages.push_back(std::move(message));
+        this->session_.IndexMessage(server, buffer.messages.back());
+        server.stored_message_bytes += this->session_.MessageStorageBytes(buffer.messages.back());
+        ++server.stored_message_count;
+    }
+    std::stable_sort(buffer.messages.begin(), buffer.messages.end(), [](const auto &left, const auto &right) {
+        return left.timestamp < right.timestamp;
+    });
+    buffer.view_initialized = false;
+    this->EnforceMessageLimit(server);
+}
+
+void IrcClientFrame::StoreLocalHistory(
+        const Server &server,
+        const BufferMessage &message) {
+    if (!this->local_history_enabled_ || message.pending_echo || message.target.empty()) {
+        return;
+    }
+    if (message.type == MessageType::Chat || message.type == MessageType::Notice ||
+            message.type == MessageType::Action) {
+        this->local_history_.Append(server.config, message);
+    }
+}
+
 void IrcClientFrame::Append(Server &server, BufferMessage message) {
     // Replace an immediate local echo with the server-confirmed copy and metadata.
     if (IrcEquals(message.sender, server.config.nickname, server.case_mapping)) {
@@ -701,6 +752,7 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
                 *pending = std::move(message);
                 this->session_.IndexMessage(server, *pending);
                 server.stored_message_bytes += this->session_.MessageStorageBytes(*pending);
+                this->StoreLocalHistory(server, *pending);
                 this->EnforceMessageLimit(server);
                 auto selected = this->SelectedItem();
                 if (selected != nullptr && selected->server == &server &&
@@ -779,6 +831,7 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
         this->session_.IndexMessage(server, buffer->messages.back());
         server.stored_message_bytes += this->session_.MessageStorageBytes(buffer->messages.back());
         ++server.stored_message_count;
+        this->StoreLocalHistory(server, buffer->messages.back());
         this->MaybeShowNotification(server, target, *buffer, buffer->messages.back());
     }
 

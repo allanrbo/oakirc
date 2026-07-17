@@ -2,13 +2,20 @@
 
 #include <wx/socket.h>
 
-IrcClientFrame::IrcClientFrame(wxConfigBase *config, std::string config_path, bool show_config_name) :
+IrcClientFrame::IrcClientFrame(
+            wxConfigBase *config,
+            std::string config_path,
+            std::string history_path,
+            bool show_config_name) :
             wxFrame(
                     nullptr,
                     wxID_ANY,
                     show_config_name ? "IRC Client - " + wxFileName(wxString::FromUTF8(config_path)).GetName() :
                                        "IRC Client"),
-            config_(config), config_path_(std::move(config_path)) {
+            config_(config),
+            config_path_(std::move(config_path)),
+            local_history_(std::move(history_path)),
+            local_history_enabled_(config->ReadBool("/local_history", false)) {
     // Build and size the native frame before loading application state.
     this->CreateMenus();
     this->CreateContent();
@@ -519,6 +526,11 @@ void IrcClientFrame::OnExit(wxCommandEvent &event) {
     this->Close(true);
 }
 
-wxFrame *CreateIrcClientFrame(wxConfigBase *config, std::string config_path, bool show_config_name) {
-    return new IrcClientFrame(config, std::move(config_path), show_config_name);
+wxFrame *CreateIrcClientFrame(
+        wxConfigBase *config,
+        std::string config_path,
+        std::string history_path,
+        bool show_config_name) {
+    return new IrcClientFrame(
+            config, std::move(config_path), std::move(history_path), show_config_name);
 }

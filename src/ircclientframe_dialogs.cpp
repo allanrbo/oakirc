@@ -598,9 +598,12 @@ void IrcClientFrame::OnTreeMenu(wxTreeEvent &event) {
 
 void IrcClientFrame::OnSettings(wxCommandEvent &event) {
     auto *editor = new wxPreferencesEditor;
-    editor->AddPage(new SettingsPage(this->config_, [this]() {
-        this->ApplyMessagePreferences();
-    }));
+    editor->AddPage(new SettingsPage(
+            this->config_,
+            this->local_history_.Root().u8string(),
+            [this]() {
+                this->ApplyMessagePreferences();
+            }));
     editor->Show(this);
 }
 

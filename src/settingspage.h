@@ -7,10 +7,15 @@
 #include <wx/wx.h>
 
 #include <functional>
+#include <string>
 
 class SettingsPanel : public wxPanel {
 public:
-    SettingsPanel(wxWindow *parent, wxConfigBase *config, std::function<void()> settings_changed);
+    SettingsPanel(
+            wxWindow *parent,
+            wxConfigBase *config,
+            const std::string &history_path,
+            std::function<void()> settings_changed);
 
     bool TransferDataToWindow() override;
     bool TransferDataFromWindow() override;
@@ -18,6 +23,7 @@ public:
 private:
     wxConfigBase *config_;
     std::function<void()> settings_changed_;
+    wxCheckBox *local_history_;
     wxCheckBox *hide_histserv_events_;
     wxCheckBox *notifications_;
     wxCheckBox *notify_channel_messages_;
@@ -27,12 +33,16 @@ private:
 
 class SettingsPage : public wxStockPreferencesPage {
 public:
-    SettingsPage(wxConfigBase *config, std::function<void()> settings_changed);
+    SettingsPage(
+            wxConfigBase *config,
+            std::string history_path,
+            std::function<void()> settings_changed);
 
     wxWindow *CreateWindow(wxWindow *parent) override;
 
 private:
     wxConfigBase *config_;
+    std::string history_path_;
     std::function<void()> settings_changed_;
 };
 

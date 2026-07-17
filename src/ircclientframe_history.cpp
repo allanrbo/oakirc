@@ -153,6 +153,7 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
         this->session_.IndexMessage(server, buffer.messages.back());
         server.stored_message_bytes += this->session_.MessageStorageBytes(buffer.messages.back());
         ++server.stored_message_count;
+        this->StoreLocalHistory(server, buffer.messages.back());
     }
     std::stable_sort(buffer.messages.begin(), buffer.messages.end(), [](const auto &left, const auto &right) {
         return left.timestamp < right.timestamp;
