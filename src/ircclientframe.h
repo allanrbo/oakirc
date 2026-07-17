@@ -186,7 +186,7 @@ private:
     void Send(Server &server, const std::string &line);
     void SendLabeled(Server &server, const std::string &line);
     void TraceProtocol(Server &server, bool incoming, const std::string &line);
-    void AppendProtocolTraceLine(wxTextCtrl &output, const ProtocolTraceEntry &entry);
+    void AppendProtocolTraceLine(TranscriptTextCtrl &output, const ProtocolTraceEntry &entry);
     void AppendLocalMessage(
             Server &server,
             const std::string &target,

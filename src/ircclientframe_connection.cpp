@@ -316,7 +316,8 @@ void IrcClientFrame::TraceProtocol(Server &server, bool incoming, const std::str
                 wxString::FromUTF8((incoming ? "S -> C  " : "C -> S  ") + entry.line));
     }
     if (server.protocol_trace_output != nullptr) {
-        this->AppendProtocolTraceLine(*server.protocol_trace_output, entry);
+        auto *output = static_cast<TranscriptTextCtrl *>(server.protocol_trace_output.get());
+        this->AppendProtocolTraceLine(*output, entry);
     }
 }
 

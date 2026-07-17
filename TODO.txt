@@ -9,6 +9,8 @@ Discuss native soju.im/bouncer-networks support. The client currently works with
 
 DONE
 ====
+Follow new Protocol Trace lines only when its native transcript is already at the bottom.
+
 Show the selected channel topic above the transcript and change or clear it through a dialog.
 
 Sort the Join Channel dialog by any column, including numeric user-count sorting.

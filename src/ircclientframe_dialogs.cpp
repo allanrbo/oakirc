@@ -302,7 +302,9 @@ void IrcClientFrame::OnProtocolTrace(wxCommandEvent &event) {
     }
 }
 
-void IrcClientFrame::AppendProtocolTraceLine(wxTextCtrl &output, const ProtocolTraceEntry &entry) {
+void IrcClientFrame::AppendProtocolTraceLine(
+        TranscriptTextCtrl &output,
+        const ProtocolTraceEntry &entry) {
     // Use high-contrast direction colors appropriate for the current system theme.
     bool dark_background = output.GetBackgroundColour().GetLuminance() < 0.5;
     auto incoming = dark_background ? wxColour(102, 194, 255) : wxColour(0, 80, 150);
@@ -311,7 +313,7 @@ void IrcClientFrame::AppendProtocolTraceLine(wxTextCtrl &output, const ProtocolT
     style.SetFontFamily(wxFONTFAMILY_TELETYPE);
     style.SetTextColour(entry.incoming ? incoming : outgoing);
     output.SetDefaultStyle(style);
-    output.AppendText(wxString::FromUTF8(
+    output.AppendTextFollowing(wxString::FromUTF8(
             "[" + entry.timestamp + "] " + (entry.incoming ? "S -> C  " : "C -> S  ") +
             entry.line + "\n"));
 }
@@ -331,7 +333,7 @@ void IrcClientFrame::ShowProtocolTrace(Server &server) {
             wxString::FromUTF8(server.config.name) + " - Protocol Trace",
             wxDefaultPosition,
             wxSize(900, 500));
-    auto *output = new wxTextCtrl(
+    auto *output = new TranscriptTextCtrl(
             window,
             wxID_ANY,
             "",

@@ -105,6 +105,28 @@ public:
 #if defined(__WXGTK__)
         if (this->follow_bottom_) {
             this->PinBottom();
+        } else {
+            this->preserved_value_ = gtk_adjustment_get_value(this->adjustment_);
+        }
+#endif
+    }
+
+    void AppendTextFollowing(const wxString &value) {
+#if defined(__WXGTK__)
+        auto bottom = gtk_adjustment_get_upper(this->adjustment_) -
+                gtk_adjustment_get_page_size(this->adjustment_);
+        this->SetBottomFollowing(
+                gtk_adjustment_get_value(this->adjustment_) >= bottom - 1);
+        this->AppendText(value);
+#else
+        auto scroll = this->GetScrollPos(wxVERTICAL);
+        auto bottom = this->GetScrollRange(wxVERTICAL) - this->GetScrollThumb(wxVERTICAL);
+        this->SetBottomFollowing(scroll >= bottom - 1);
+        this->AppendText(value);
+        if (this->follow_bottom_) {
+            this->ShowPosition(this->GetLastPosition());
+        } else {
+            this->SetScrollPos(wxVERTICAL, scroll);
         }
 #endif
     }
@@ -115,6 +137,8 @@ private:
         auto *transcript = static_cast<TranscriptTextCtrl *>(data);
         if (transcript->follow_bottom_) {
             transcript->PinBottom();
+        } else {
+            transcript->RestorePosition();
         }
     }
 
@@ -126,8 +150,18 @@ private:
                 std::max(gtk_adjustment_get_lower(this->adjustment_), bottom));
     }
 
+    void RestorePosition() {
+        auto bottom = gtk_adjustment_get_upper(this->adjustment_) -
+                gtk_adjustment_get_page_size(this->adjustment_);
+        gtk_adjustment_set_value(
+                this->adjustment_,
+                std::min(this->preserved_value_,
+                        std::max(gtk_adjustment_get_lower(this->adjustment_), bottom)));
+    }
+
     GtkAdjustment *adjustment_ = nullptr;
     gulong adjustment_handler_ = 0;
+    double preserved_value_ = 0;
 #endif
     bool follow_bottom_ = true;
 };
