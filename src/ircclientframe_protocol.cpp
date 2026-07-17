@@ -963,6 +963,31 @@ void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
         return;
     }
 
+    // Surface errors correlated to the topic dialog instead of hiding them in the server buffer.
+    std::string response_label;
+    auto label = message.tags.find("label");
+    if (label != message.tags.end()) {
+        response_label = label->second;
+    } else {
+        auto batch = message.tags.find("batch");
+        auto response = batch == message.tags.end() ? server.response_batches.end() :
+                server.response_batches.find(batch->second);
+        if (response != server.response_batches.end()) {
+            response_label = response->second;
+        }
+    }
+    bool numeric_error = message.command.size() == 3 &&
+            (message.command[0] == '4' || message.command[0] == '5');
+    if (response_label.rfind("topic-", 0) == 0 &&
+            (numeric_error || message.command == "FAIL") && !message.params.empty()) {
+        wxMessageBox(
+                wxString::FromUTF8(message.params.back()),
+                "Could Not Change Topic",
+                wxOK | wxICON_WARNING,
+                this);
+        return;
+    }
+
     // Keep context-menu WHOIS results inside the active user-information dialog.
     if (this->HandleUserInformationReply(server, message)) {
         return;

@@ -7,7 +7,7 @@ import threading
 import time
 
 
-def run_server(listener, wire, joined, topic_changed):
+def run_server(listener, wire, joined, topic_denied, topic_changed):
     connection, address = listener.accept()
     registered = False
     pending = b""
@@ -22,7 +22,7 @@ def run_server(listener, wire, joined, topic_changed):
                 line = raw.decode()
                 wire.append(line)
                 if "CAP LS" in line:
-                    connection.sendall(b":test CAP * LS :labeled-response\r\n")
+                    connection.sendall(b":test CAP * LS :batch labeled-response\r\n")
                 elif "CAP REQ" in line:
                     connection.sendall(b":test CAP * ACK :labeled-response\r\n")
                 elif "CAP END" in line and not registered:
@@ -34,6 +34,12 @@ def run_server(listener, wire, joined, topic_changed):
                     connection.sendall(b":test 353 topic_test = #topic :topic_test\r\n")
                     connection.sendall(b":test 366 topic_test #topic :End\r\n")
                     joined.set()
+                elif "TOPIC #topic :Denied channel topic" in line:
+                    label = line.split(" ", 1)[0]
+                    connection.sendall(
+                        f"{label} :test 482 topic_test #topic :You're not a channel operator\r\n".encode()
+                    )
+                    topic_denied.set()
                 elif "TOPIC #topic :Updated channel topic" in line:
                     connection.sendall(b":topic_test!u@h TOPIC #topic :Updated channel topic\r\n")
                     topic_changed.set()
@@ -81,8 +87,12 @@ def main():
     listener.listen(1)
     wire = []
     joined = threading.Event()
+    topic_denied = threading.Event()
     topic_changed = threading.Event()
-    server = threading.Thread(target=run_server, args=(listener, wire, joined, topic_changed))
+    server = threading.Thread(
+        target=run_server,
+        args=(listener, wire, joined, topic_denied, topic_changed),
+    )
     server.start()
 
     config = tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False)
@@ -105,7 +115,7 @@ joined=1
 count=0
 """)
     config.close()
-    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(4)]
+    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(5)]
     for path in paths:
         path.close()
 
@@ -122,6 +132,37 @@ count=0
         subprocess.run(["xdotool", "mousemove", "--window", window, "100", "106", "click", "1"], check=True)
         time.sleep(0.3)
         initial_topic = capture_topic(window, paths[0].name, paths[1].name)
+
+        subprocess.run(["xdotool", "key", "alt+c"], check=True)
+        wait_for_window("Change Topic")
+        subprocess.run(["xdotool", "key", "ctrl+a"], check=True)
+        subprocess.run(["xdotool", "type", "--clearmodifiers", "Denied channel topic"], check=True)
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+        assert topic_denied.wait(5), wire
+        time.sleep(0.3)
+        visible_windows = subprocess.run(
+            ["xdotool", "search", "--onlyvisible", "--pid", str(client.pid), "--class", ".*"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
+        topic_error = ""
+        for visible_window in visible_windows:
+            captured = subprocess.run(
+                ["import", "-window", visible_window, paths[4].name],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if captured.returncode != 0:
+                continue
+            topic_error += subprocess.run(
+                ["tesseract", paths[4].name, "stdout", "--psm", "6"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+        time.sleep(0.2)
 
         subprocess.run(["xdotool", "key", "alt+c"], check=True)
         wait_for_window("Change Topic")
@@ -144,6 +185,7 @@ count=0
     # Assert
     #
     assert "initial channel topic" in initial_topic.lower(), initial_topic
+    assert "not a channel operator" in topic_error.lower(), (topic_error, wire)
     assert any("TOPIC #topic :Updated channel topic" in line for line in wire)
     assert "updated channel topic" in updated_topic.lower(), updated_topic
 

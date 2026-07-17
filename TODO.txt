@@ -9,6 +9,8 @@ Discuss native soju.im/bouncer-networks support. The client currently works with
 
 DONE
 ====
+Show labeled topic-change failures, including standard numeric 482, in a warning dialog.
+
 Use the native disabled appearance to make the read-only topic field visually distinct.
 
 Leave the topic field implicit without a redundant Topic label.
