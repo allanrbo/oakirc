@@ -139,7 +139,7 @@ joined=1
 count=0
 """)
     config.close()
-    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(14)]
+    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(15)]
     for path in paths:
         path.close()
 
@@ -181,6 +181,13 @@ count=0
         subprocess.run(["xdotool", "type", "--clearmodifiers", "forwarded input"], check=True)
         time.sleep(0.2)
         forwarded_transcript, forwarded = capture(window, paths[9].name)
+        subprocess.run(["xdotool", "key", "ctrl+a", "BackSpace"], check=True)
+        subprocess.run(["xdotool", "mousemove", "--window", window, "500", "300", "click", "1"], check=True)
+
+        subprocess.run(["xdotool", "key", "shift+u"], check=True)
+        subprocess.run(["xdotool", "type", "ppercase"], check=True)
+        time.sleep(0.2)
+        uppercase_transcript, _ = capture(window, paths[14].name)
         subprocess.run(["xdotool", "key", "ctrl+a", "BackSpace"], check=True)
         subprocess.run(["xdotool", "mousemove", "--window", window, "500", "300", "click", "1"], check=True)
 
@@ -274,7 +281,8 @@ count=0
     # Assert
     #
     assert initial and max(initial) > 580
-    assert "forwarded input" in forwarded_transcript.lower(), forwarded_transcript
+    assert "forwarded input" in forwarded_transcript, forwarded_transcript
+    assert "Uppercase" in uppercase_transcript, uppercase_transcript
     assert before & forwarded
     assert server_before, server_before_transcript
     assert server_after, server_after_transcript

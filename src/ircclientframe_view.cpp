@@ -1231,6 +1231,10 @@ void IrcClientFrame::OnChatCharacter(wxKeyEvent &event) {
     auto character = event.GetUnicodeKey();
     if (!event.ControlDown() && !event.CmdDown() && !event.AltDown() &&
             character >= 0x20 && character != WXK_NONE) {
+        bool uppercase = event.ShiftDown() != wxGetKeyState(WXK_CAPITAL);
+        if (character >= 'A' && character <= 'Z' && !uppercase) {
+            character += 'a' - 'A';
+        }
         this->input_->SetFocus();
         this->input_->WriteText(wxString(static_cast<wxUniChar>(character)));
         return;

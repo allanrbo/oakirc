@@ -207,7 +207,7 @@ void IrcClientFrame::CreateContent() {
     this->chat_output_->Bind(wxEVT_SCROLLWIN_PAGEUP, &IrcClientFrame::OnChatScroll, this);
     this->chat_output_->Bind(wxEVT_SCROLLWIN_PAGEDOWN, &IrcClientFrame::OnChatScroll, this);
     this->chat_output_->Bind(wxEVT_SCROLLWIN_THUMBRELEASE, &IrcClientFrame::OnChatScroll, this);
-    this->chat_output_->Bind(wxEVT_KEY_DOWN, &IrcClientFrame::OnChatCharacter, this);
+    this->chat_output_->Bind(wxEVT_CHAR_HOOK, &IrcClientFrame::OnChatCharacter, this);
     this->chat_output_->Bind(wxEVT_TEXT_URL, &IrcClientFrame::OnTextUrl, this);
     this->chat_output_->Bind(wxEVT_SIZE, &IrcClientFrame::OnChatSize, this);
     chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 4);
