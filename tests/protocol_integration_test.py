@@ -17,6 +17,7 @@ def run_server(
         history_release):
     connection, address = listener.accept()
     registered = False
+    reply_lines = 0
     pending = b""
     with connection:
         while True:
@@ -28,12 +29,17 @@ def run_server(
                 raw, pending = pending.split(b"\r\n", 1)
                 line = raw.decode()
                 wire.append(line)
+                if ";+reply=old PRIVMSG #integration" in line:
+                    reply_lines += 1
+                    if reply_lines == 2:
+                        time.sleep(0.05)
+                        return
                 command = line.split(" ", 1)[0]
                 if command == "CAP" and "LS" in line:
                     timings["registration"] = time.monotonic()
                     connection.sendall(
                         b":test CAP * LS :message-tags server-time batch draft/chathistory "
-                        b"labeled-response standard-replies\r\n"
+                        b"echo-message labeled-response standard-replies\r\n"
                     )
                 elif command == "CAP" and "REQ" in line:
                     capabilities = line.split(" :", 1)[1]
@@ -263,6 +269,7 @@ history_since=2026-07-12T09:00:00.000Z
     assert sum(";+reply=old PRIVMSG #integration" in line for line in wire) == 2
     assert not any("NOTICE #integration :SHOULD NOT APPEAR" in line for line in wire)
     assert "SHOULD NOT APPEAR" not in rejected_transcript
+    assert "unconfirmed" in rejected_transcript.lower(), rejected_transcript
     assert "history line" in transcript
     assert "live line" in transcript
     assert "integration joined" not in transcript

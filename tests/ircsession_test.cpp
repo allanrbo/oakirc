@@ -277,13 +277,45 @@ bool TestNewerHistoryRequest() {
            Check(request.buffer->history_request_newer,
                    "newer history request state was not retained");
 }
+
+bool TestPendingEchoCorrelation() {
+    //
+    // Arrange
+    //
+    IrcSession session;
+    Buffer buffer;
+    BufferMessage first;
+    first.type = MessageType::Chat;
+    first.text = "identical";
+    first.response_label = "privmsg-1";
+    first.pending_echo = true;
+    buffer.messages.push_back(first);
+    BufferMessage second = first;
+    second.response_label = "privmsg-2";
+    buffer.messages.push_back(second);
+    BufferMessage confirmed = second;
+    confirmed.pending_echo = false;
+
+    //
+    // Act
+    //
+    auto matched = session.PendingEchoIndex(buffer, confirmed);
+    confirmed.response_label.clear();
+    auto ambiguous = session.PendingEchoIndex(buffer, confirmed);
+
+    //
+    // Assert
+    //
+    return Check(matched == 1, "response label matched the wrong identical pending echo") &&
+           Check(!ambiguous.has_value(), "unlabeled echo matched labeled pending output");
+}
 }  // namespace
 
 int main() {
     if (!TestCapabilityNegotiation() || !TestChannelStateAndModes() || !TestHistoryRequest() ||
             !TestHistoricalMessageRouting() || !TestSelfJoinVisibility() || !TestWhoxUserState() ||
             !TestPeopleRemainSorted() || !TestMalformedSaslFailure() || !TestMessageIndex() ||
-            !TestNewerHistoryRequest()) {
+            !TestNewerHistoryRequest() || !TestPendingEchoCorrelation()) {
         return 1;
     }
     return 0;

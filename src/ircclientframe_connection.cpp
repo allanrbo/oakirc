@@ -6,6 +6,7 @@ void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
     // Discard an incomplete discovery checkpoint before tearing down the transport.
     server.history_checkpoint_candidate.clear();
     server.history_targets_lower.clear();
+    this->MarkPendingEchoesUnconfirmed(server);
     server.transport->Disconnect(++server.transport_generation);
 
     // Publish the disconnected state and arrange another attempt.
@@ -235,6 +236,7 @@ void IrcClientFrame::Disconnect(Server &server, const wxString &reason) {
     server.reconnect_timer->Stop();
     server.history_checkpoint_candidate.clear();
     server.history_targets_lower.clear();
+    this->MarkPendingEchoesUnconfirmed(server);
     if (server.saved && !registering) {
         this->SaveServers();
     }
@@ -320,8 +322,14 @@ void IrcClientFrame::TraceProtocol(Server &server, bool incoming, const std::str
     }
 }
 
-std::string IrcClientFrame::LabelLine(Server &server, const std::string &line) {
+std::string IrcClientFrame::LabelLine(
+        Server &server,
+        const std::string &line,
+        std::string *response_label) {
     if (server.enabled_capabilities.count("labeled-response") == 0) {
+        if (response_label != nullptr) {
+            response_label->clear();
+        }
         return line;
     }
 
@@ -329,6 +337,9 @@ std::string IrcClientFrame::LabelLine(Server &server, const std::string &line) {
     auto command_end = line.find(' ', command_start);
     auto command = Lowercase(line.substr(command_start, command_end - command_start));
     auto label = command + "-" + std::to_string(++server.next_label);
+    if (response_label != nullptr) {
+        *response_label = label;
+    }
     if (!line.empty() && line[0] == '@') {
         return "@label=" + label + ";" + line.substr(1);
     }
@@ -343,7 +354,8 @@ void IrcClientFrame::AppendLocalMessage(
             Server &server,
             const std::string &target,
             const std::string &text,
-            bool action) {
+            bool action,
+            const std::string &response_label) {
     // Sending in the selected conversation explicitly returns its view to the newest edge.
     auto selected = this->SelectedItem();
     auto buffer = this->FindBuffer(server, target);
@@ -371,8 +383,25 @@ void IrcClientFrame::AppendLocalMessage(
     message.target = target;
     message.type = action ? MessageType::Action : MessageType::Chat;
     message.text = text;
+    message.response_label = response_label;
     message.pending_echo = server.enabled_capabilities.count("echo-message") != 0;
     this->Append(server, std::move(message));
+}
+
+void IrcClientFrame::MarkPendingEchoesUnconfirmed(Server &server) {
+    bool changed = false;
+    for (auto &entry : server.buffers) {
+        for (auto &message : entry.second.messages) {
+            if (message.pending_echo) {
+                message.pending_echo = false;
+                message.unconfirmed = true;
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        this->DisplaySelection();
+    }
 }
 
 bool IrcClientFrame::SendSingleMessage(
@@ -391,10 +420,11 @@ bool IrcClientFrame::SendSingleMessage(
         auto chunk = text.substr(start, end - start);
         auto payload = action ? "\x01" "ACTION " + chunk + "\x01" : chunk;
         auto line = (tags.empty() ? "" : tags + " ") + "PRIVMSG " + target + " :" + payload;
-        if (!this->SendLabeled(server, line)) {
+        std::string response_label;
+        if (!this->Send(server, this->LabelLine(server, line, &response_label))) {
             return false;
         }
-        this->AppendLocalMessage(server, target, chunk, action);
+        this->AppendLocalMessage(server, target, chunk, action, response_label);
         start = end;
     }
     return true;
@@ -457,9 +487,11 @@ bool IrcClientFrame::SendMultilineMessage(
     // Build and validate every complete wire line before opening the batch.
     auto batch = "multiline-" + std::to_string(++server.next_multiline_batch);
     std::vector<std::string> lines;
+    std::string response_label;
     lines.push_back(this->LabelLine(
             server,
-            (tags.empty() ? "" : tags + " ") + "BATCH +" + batch + " draft/multiline " + target));
+            (tags.empty() ? "" : tags + " ") + "BATCH +" + batch + " draft/multiline " + target,
+            &response_label));
     for (auto &component : components) {
         auto component_tags = "@batch=" + batch;
         if (component.second) {
@@ -481,7 +513,7 @@ bool IrcClientFrame::SendMultilineMessage(
             return false;
         }
     }
-    this->AppendLocalMessage(server, target, text, action);
+    this->AppendLocalMessage(server, target, text, action, response_label);
     return true;
 }
 

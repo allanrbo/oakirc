@@ -206,7 +206,10 @@ private:
 
     // Send IRC output and compose single or multiline messages.
     bool Send(Server &server, const std::string &line);
-    std::string LabelLine(Server &server, const std::string &line);
+    std::string LabelLine(
+            Server &server,
+            const std::string &line,
+            std::string *response_label = nullptr);
     bool SendLabeled(Server &server, const std::string &line);
     void TraceProtocol(Server &server, bool incoming, const std::string &line);
     void AppendProtocolTraceLine(TranscriptTextCtrl &output, const ProtocolTraceEntry &entry);
@@ -214,7 +217,9 @@ private:
             Server &server,
             const std::string &target,
             const std::string &text,
-            bool action);
+            bool action,
+            const std::string &response_label);
+    void MarkPendingEchoesUnconfirmed(Server &server);
     bool SendSingleMessage(
             Server &server,
             const std::string &target,

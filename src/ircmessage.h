@@ -46,6 +46,7 @@ struct BufferMessage {
     bool historical = false;
     bool unread_replay = false;
     bool pending_echo = false;
+    bool unconfirmed = false;
 };
 
 struct IrcTextSpan {

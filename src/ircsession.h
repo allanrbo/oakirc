@@ -92,6 +92,9 @@ public:
     void UnindexMessage(ServerState &server, const BufferMessage &message) const;
     void RebuildMessageIndex(ServerState &server) const;
     bool HasMessage(const ServerState &server, const BufferMessage &candidate) const;
+    std::optional<size_t> PendingEchoIndex(
+            const Buffer &buffer,
+            const BufferMessage &confirmed) const;
     IrcMessageRoute RouteMessage(const ServerState &server, const IrcMessage &message) const;
     bool ShouldDisplayJoin(const ServerState &server, const IrcMessage &message) const;
 

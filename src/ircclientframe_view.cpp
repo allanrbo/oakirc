@@ -478,6 +478,9 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
     if (!message.reply_to.empty()) {
         this->AppendStyledText(" [reply to " + message.reply_to + "]", muted);
     }
+    if (message.unconfirmed) {
+        this->AppendStyledText(" [unconfirmed]", muted);
+    }
     for (auto &reaction : message.reactions) {
         std::string senders;
         for (auto &sender : reaction.second) {
@@ -840,11 +843,9 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
     if (IrcEquals(message.sender, server.config.nickname, server.case_mapping)) {
         auto buffer = this->FindBuffer(server, message.target);
         if (buffer != nullptr) {
-            auto pending = std::find_if(buffer->messages.begin(), buffer->messages.end(), [&](const auto &candidate) {
-                return candidate.pending_echo && candidate.type == message.type &&
-                        candidate.text == message.text;
-            });
-            if (pending != buffer->messages.end()) {
+            auto pending_index = this->session_.PendingEchoIndex(*buffer, message);
+            if (pending_index.has_value()) {
+                auto pending = buffer->messages.begin() + *pending_index;
                 this->session_.UnindexMessage(server, *pending);
                 server.stored_message_bytes -= this->session_.MessageStorageBytes(*pending);
                 *pending = std::move(message);

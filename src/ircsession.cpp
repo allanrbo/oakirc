@@ -442,6 +442,31 @@ bool IrcSession::HasMessage(
     return server.untagged_message_content.count(content) != 0;
 }
 
+std::optional<size_t> IrcSession::PendingEchoIndex(
+        const Buffer &buffer,
+        const BufferMessage &confirmed) const {
+    // Prefer the server-returned label so identical concurrent sends remain distinct.
+    if (!confirmed.response_label.empty()) {
+        for (size_t index = 0; index < buffer.messages.size(); ++index) {
+            auto &candidate = buffer.messages[index];
+            if (candidate.pending_echo && candidate.response_label == confirmed.response_label) {
+                return index;
+            }
+        }
+        return std::nullopt;
+    }
+
+    // Servers without labeled responses can only reconcile by visible content.
+    for (size_t index = 0; index < buffer.messages.size(); ++index) {
+        auto &candidate = buffer.messages[index];
+        if (candidate.pending_echo && candidate.response_label.empty() &&
+                candidate.type == confirmed.type && candidate.text == confirmed.text) {
+            return index;
+        }
+    }
+    return std::nullopt;
+}
+
 size_t IrcSession::MessageStorageBytes(const BufferMessage &message) const {
     size_t bytes = sizeof(message) + message.timestamp.size() + message.sender.size() +
             message.source.size() + message.account.size() + message.target.size() +
