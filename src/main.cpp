@@ -76,6 +76,7 @@ public:
         auto *frame = CreateIrcClientFrame(
                 config,
                 config_file.GetFullPath().ToStdString(wxMBConvUTF8()),
+                (config_file.GetFullPath() + ".state").ToStdString(wxMBConvUTF8()),
                 history_directory.GetFullPath().ToStdString(wxMBConvUTF8()),
                 this->custom_config_);
         frame->Show();

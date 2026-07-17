@@ -7,7 +7,14 @@ import threading
 import time
 
 
-def run_server(listener, wire, timings, history_requested, history_release):
+def run_server(
+        listener,
+        wire,
+        timings,
+        targets_requested,
+        targets_release,
+        history_requested,
+        history_release):
     connection, address = listener.accept()
     registered = False
     pending = b""
@@ -39,6 +46,8 @@ def run_server(listener, wire, timings, history_requested, history_release):
                     )
                 elif "CHATHISTORY TARGETS" in line:
                     connection.sendall(b":test BATCH +targets draft/chathistory-targets\r\n")
+                    targets_requested.set()
+                    targets_release.wait(5)
                     connection.sendall(b":test BATCH -targets\r\n")
                 elif "JOIN #integration" in line:
                     connection.sendall(b":integration!u@h JOIN #integration\r\n")
@@ -94,11 +103,21 @@ def main():
     port = listener.getsockname()[1]
     wire = []
     timings = {}
+    targets_requested = threading.Event()
+    targets_release = threading.Event()
     history_requested = threading.Event()
     history_release = threading.Event()
     server = threading.Thread(
         target=run_server,
-        args=(listener, wire, timings, history_requested, history_release),
+        args=(
+            listener,
+            wire,
+            timings,
+            targets_requested,
+            targets_release,
+            history_requested,
+            history_release,
+        ),
     )
     server.start()
 
@@ -114,7 +133,6 @@ account=
 tls=0
 verify_tls=1
 desired_connected=1
-history_since=2026-07-12T09:00:00.000Z
 [servers/0/channels]
 count=1
 0=#integration
@@ -124,6 +142,11 @@ joined=1
 count=0
 """)
     config.close()
+    state_path = config.name + ".state"
+    with open(state_path, "w") as state:
+        state.write(f"""[servers/127.0.0.1_{listener.getsockname()[1]}_integration]
+history_since=2026-07-12T09:00:00.000Z
+""")
     screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     screenshot.close()
     responsive_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
@@ -138,6 +161,10 @@ count=0
     client = subprocess.Popen([sys.argv[1], "--config", config.name], env=environment)
     try:
         window = wait_for_window("IRC Client - " + os.path.basename(config.name).removesuffix(".conf"))
+        assert targets_requested.wait(5)
+        with open(state_path) as pending_state_file:
+            pending_state = pending_state_file.read()
+        targets_release.set()
         requested = history_requested.wait(10)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
         subprocess.run(
@@ -170,13 +197,19 @@ count=0
         transcript = subprocess.run(
             ["tesseract", screenshot.name, "stdout"], capture_output=True, text=True, check=True
         ).stdout
+        with open(config.name) as saved_config:
+            saved_profile = saved_config.read()
+        with open(state_path) as saved_state_file:
+            saved_state = saved_state_file.read()
     finally:
+        targets_release.set()
         history_release.set()
         client.terminate()
         client.wait(timeout=5)
         listener.close()
         server.join(timeout=5)
         os.unlink(config.name)
+        os.unlink(state_path)
         os.unlink(screenshot.name)
         os.unlink(responsive_screenshot.name)
 
@@ -188,6 +221,10 @@ count=0
     assert responsive_elapsed < 2
     assert any(line.startswith("CAP REQ :") and "draft/chathistory" in line for line in wire)
     assert any("CHATHISTORY TARGETS" in line for line in wire)
+    assert "history_since=2026-07-12T09:00:00.000Z" in pending_state
+    assert "history_since" not in saved_profile
+    assert "history_since=2026-07-12T09:00:00.000Z" not in saved_state
+    assert "history_since=" in saved_state
     assert any("CHATHISTORY LATEST #integration" in line for line in wire)
     assert timings["history"] - timings["registration"] < 1
     assert any("PRIVMSG #integration :\x01ACTION waves\x01" in line for line in wire)

@@ -213,6 +213,7 @@ struct ServerState {
     std::vector<std::string> message_reference_types = {"msgid", "timestamp"};
     std::string history_since;
     std::string history_targets_lower;
+    std::string history_checkpoint_candidate;
     size_t multiline_max_bytes = 0;
     size_t multiline_max_lines = 0;
     unsigned long next_multiline_batch = 0;

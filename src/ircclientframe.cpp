@@ -1,10 +1,12 @@
 #include "ircclientframe_internal.h"
 
+#include <wx/fileconf.h>
 #include <wx/socket.h>
 
 IrcClientFrame::IrcClientFrame(
             wxConfigBase *config,
             std::string config_path,
+            std::string state_path,
             std::string history_path,
             bool show_config_name) :
             wxFrame(
@@ -14,6 +16,12 @@ IrcClientFrame::IrcClientFrame(
                                        "IRC Client"),
             config_(config),
             config_path_(std::move(config_path)),
+            state_(std::make_unique<wxFileConfig>(
+                    "ircclient-state",
+                    wxEmptyString,
+                    wxString::FromUTF8(state_path),
+                    wxEmptyString,
+                    wxCONFIG_USE_LOCAL_FILE)),
             local_history_(std::move(history_path)),
             local_history_enabled_(config->ReadBool("/local_history", false)) {
     // Build and size the native frame before loading application state.
@@ -84,16 +92,13 @@ IrcClientFrame::~IrcClientFrame() {
                     this->people_splitter_->GetSashSize());
     this->config_->Flush();
 
-    // Record the disconnect boundary once for all saved servers.
+    // Persist any user-visible buffer changes before closing.
     bool has_saved_server = false;
     for (auto &server : this->servers_) {
         if (!server->saved) {
             continue;
         }
         has_saved_server = true;
-        if (server->state == ConnectionState::Connected) {
-            server->history_since = CurrentTimestamp();
-        }
     }
     if (has_saved_server) {
         this->SaveServers();
@@ -400,8 +405,8 @@ void IrcClientFrame::LoadServers() {
 
         auto saved_server = this->AddServer(server, true);
         saved_server->desired_connected = this->config_->ReadBool(path + "/desired_connected", false);
-        saved_server->history_since = this->config_->Read(
-                path + "/history_since", "").ToStdString(wxMBConvUTF8());
+        saved_server->history_since = this->state_->Read(
+                this->RuntimeServerPath(server) + "/history_since", "").ToStdString(wxMBConvUTF8());
 
         // Restore ordered channel buffers and their desired membership.
         long channel_count = this->config_->ReadLong(path + "/channels/count", 0);
@@ -452,7 +457,6 @@ void IrcClientFrame::SaveServers() {
         this->config_->Write(path + "/client_certificate", wxString::FromUTF8(server->config.client_certificate));
         this->config_->Write(path + "/client_key", wxString::FromUTF8(server->config.client_key));
         this->config_->Write(path + "/desired_connected", server->desired_connected);
-        this->config_->Write(path + "/history_since", wxString::FromUTF8(server->history_since));
 
         // Persist channels in tree order together with their desired membership.
         this->config_->Write(path + "/channels/count", static_cast<long>(server->config.channels.size()));
@@ -481,6 +485,34 @@ void IrcClientFrame::SaveServers() {
     // Publish the completed snapshot only after all entries are written.
     this->config_->Write("/servers/count", saved_count);
     this->config_->Flush();
+}
+
+std::string IrcClientFrame::RuntimeServerPath(const ServerConfig &server) const {
+    // Escape connection identity bytes that wxFileConfig would treat as path syntax.
+    auto escape = [](const std::string &value) {
+        const char hex[] = "0123456789ABCDEF";
+        std::string result;
+        for (unsigned char byte : value) {
+            if (std::isalnum(byte) || byte == '.' || byte == '-' || byte == '_') {
+                result += static_cast<char>(byte);
+            } else {
+                result += '%';
+                result += hex[byte >> 4];
+                result += hex[byte & 0x0f];
+            }
+        }
+        return result;
+    };
+
+    auto identity = server.account.empty() ? server.nickname : server.account;
+    return "/servers/" + escape(server.host) + "_" + std::to_string(server.port) + "_" +
+            escape(identity);
+}
+
+void IrcClientFrame::SaveHistoryCheckpoint(const Server &server) {
+    auto path = this->RuntimeServerPath(server.config);
+    this->state_->Write(path + "/history_since", wxString::FromUTF8(server.history_since));
+    this->state_->Flush();
 }
 
 Server *IrcClientFrame::CreateServer(const ServerConfig &config, bool saved) {
@@ -529,8 +561,13 @@ void IrcClientFrame::OnExit(wxCommandEvent &event) {
 wxFrame *CreateIrcClientFrame(
         wxConfigBase *config,
         std::string config_path,
+        std::string state_path,
         std::string history_path,
         bool show_config_name) {
     return new IrcClientFrame(
-            config, std::move(config_path), std::move(history_path), show_config_name);
+            config,
+            std::move(config_path),
+            std::move(state_path),
+            std::move(history_path),
+            show_config_name);
 }

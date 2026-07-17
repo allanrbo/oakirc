@@ -207,12 +207,10 @@ void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &m
                 this->RequestLatestHistory(server, query);
             }
             auto connected_at = CurrentTimestamp();
-            server.history_targets_lower = server.history_since;
+            server.history_targets_lower = server.history_since.empty() ?
+                    "1970-01-01T00:00:00.000Z" : server.history_since;
+            server.history_checkpoint_candidate = connected_at;
             this->RequestHistoryTargets(server, connected_at);
-            server.history_since = connected_at;
-            if (server.saved) {
-                this->SaveServers();
-            }
         }
 
         // Continue the dedicated registration flow after learning server support.
@@ -356,6 +354,13 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
                     this->RequestHistoryTargets(server, completed.oldest_timestamp);
                 } else {
                     server.history_targets_lower.clear();
+                    if (!server.history_checkpoint_candidate.empty()) {
+                        server.history_since = server.history_checkpoint_candidate;
+                        server.history_checkpoint_candidate.clear();
+                        if (server.saved) {
+                            this->SaveHistoryCheckpoint(server);
+                        }
+                    }
                 }
             }
             auto multiline = server.multiline_batches.find(reference.substr(1));

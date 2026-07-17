@@ -116,7 +116,6 @@ account=
 tls=0
 verify_tls=1
 desired_connected=1
-history_since=2026-07-13T00:00:00.000Z
 [servers/0/channels]
 count=0
 [servers/0/queries]
@@ -124,6 +123,11 @@ count=1
 0=emptyuser
 """)
     config.close()
+    state_path = config.name + ".state"
+    with open(state_path, "w") as state:
+        state.write(f"""[servers/127.0.0.1_{listener.getsockname()[1]}_integration]
+history_since=2026-07-13T00:00:00.000Z
+""")
     screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     screenshot.close()
     empty_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
@@ -187,6 +191,7 @@ count=1
         listener.close()
         server.join(timeout=5)
         os.unlink(config.name)
+        os.unlink(state_path)
         os.unlink(screenshot.name)
         os.unlink(empty_screenshot.name)
         os.unlink(notice_screenshot.name)

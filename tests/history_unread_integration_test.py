@@ -118,6 +118,9 @@ joined=1
 count=0
 """)
     config.close()
+    state_path = config.name + ".state"
+    with open(state_path, "w"):
+        pass
     paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(4)]
     for path in paths:
         path.close()
@@ -145,6 +148,7 @@ count=0
         listener.close()
         server.join(timeout=5)
         os.unlink(config.name)
+        os.unlink(state_path)
         for path in paths:
             os.unlink(path.name)
 

@@ -26,6 +26,7 @@ public:
     IrcClientFrame(
             wxConfigBase *config,
             std::string config_path,
+            std::string state_path,
             std::string history_path,
             bool show_config_name);
     ~IrcClientFrame() override;
@@ -34,6 +35,7 @@ private:
     // Own the persistent config and primary widgets.
     wxConfigBase *config_;
     std::string config_path_;
+    std::unique_ptr<wxConfigBase> state_;
     LocalHistoryStore local_history_;
     bool local_history_enabled_;
     wxTreeCtrl *tree_;
@@ -97,6 +99,8 @@ private:
     bool ShouldHideMessage(const Server &server, const BufferMessage &message) const;
     void LoadServers();
     void SaveServers();
+    std::string RuntimeServerPath(const ServerConfig &server) const;
+    void SaveHistoryCheckpoint(const Server &server);
     Server *CreateServer(const ServerConfig &config, bool saved);
     Server *AddServer(const ServerConfig &config, bool saved);
     void ApplyIcon();
@@ -320,6 +324,7 @@ private:
 wxFrame *CreateIrcClientFrame(
         wxConfigBase *config,
         std::string config_path,
+        std::string state_path,
         std::string history_path,
         bool show_config_name);
 

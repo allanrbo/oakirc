@@ -3,10 +3,9 @@
 void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
     bool registering = this->registration_dialog_ != nullptr && this->registration_server_ == &server;
 
-    // Preserve the history boundary before tearing down the transport.
-    if (server.state == ConnectionState::Connected) {
-        server.history_since = CurrentTimestamp();
-    }
+    // Discard an incomplete discovery checkpoint before tearing down the transport.
+    server.history_checkpoint_candidate.clear();
+    server.history_targets_lower.clear();
     server.transport->Disconnect(++server.transport_generation);
 
     // Publish the disconnected state and arrange another attempt.
@@ -230,13 +229,12 @@ void IrcClientFrame::StartConnection(Server &server) {
 }
 
 void IrcClientFrame::Disconnect(Server &server, const wxString &reason) {
-    // Persist the user's intent and final history boundary.
+    // Persist only the user's connection intent.
     server.desired_connected = false;
     server.registration_requested = false;
     server.reconnect_timer->Stop();
-    if (server.state == ConnectionState::Connected) {
-        server.history_since = CurrentTimestamp();
-    }
+    server.history_checkpoint_candidate.clear();
+    server.history_targets_lower.clear();
     if (server.saved) {
         this->SaveServers();
     }
