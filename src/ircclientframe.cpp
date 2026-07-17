@@ -319,7 +319,6 @@ void IrcClientFrame::LoadIgnoreRules() {
         rule.hostmask = this->config_->Read(path + "/hostmask", "").ToStdString(wxMBConvUTF8());
         rule.type = this->config_->Read(path + "/type", "all").ToStdString(wxMBConvUTF8());
         rule.text = this->config_->Read(path + "/text", "").ToStdString(wxMBConvUTF8());
-        rule.regular_expression = this->config_->ReadBool(path + "/regular_expression", false);
         rule.expires = this->config_->ReadLong(path + "/expires", 0);
         if (rule.expires == 0 || rule.expires > std::time(nullptr)) {
             this->ignore_rules_.push_back(std::move(rule));
@@ -342,7 +341,6 @@ void IrcClientFrame::SaveIgnoreRules() {
         this->config_->Write(path + "/hostmask", wxString::FromUTF8(rule.hostmask));
         this->config_->Write(path + "/type", wxString::FromUTF8(rule.type));
         this->config_->Write(path + "/text", wxString::FromUTF8(rule.text));
-        this->config_->Write(path + "/regular_expression", rule.regular_expression);
         this->config_->Write(path + "/expires", rule.expires);
     }
     this->config_->Flush();
@@ -375,17 +373,9 @@ bool IrcClientFrame::ShouldIgnore(const Server &server, const BufferMessage &mes
             return true;
         }
 
-        // Match plain text case-insensitively or evaluate the saved expression.
+        // Match message text as a case-insensitive literal substring.
         auto text = StripIrcFormatting(message.text);
-        if (rule.regular_expression) {
-            try {
-                if (std::regex_search(text, std::regex(rule.text, std::regex::icase))) {
-                    return true;
-                }
-            } catch (const std::regex_error &) {
-                continue;
-            }
-        } else if (Lowercase(text).find(Lowercase(rule.text)) != std::string::npos) {
+        if (Lowercase(text).find(Lowercase(rule.text)) != std::string::npos) {
             return true;
         }
     }

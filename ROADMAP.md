@@ -246,7 +246,7 @@ Generalize the HistServ setting into rules by:
 - Nick, account, or hostmask
 - Channel or network
 - Message type
-- Text or regular expression
+- Text substring
 - Temporary or permanent duration
 
 This is a core feature in both Irssi and WeeChat.

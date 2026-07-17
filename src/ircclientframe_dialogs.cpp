@@ -628,7 +628,7 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
                     (!rule.hostmask.empty() ? "host=" + rule.hostmask + " " : "") +
                     (!rule.target.empty() ? "target=" + rule.target + " " : "") +
                     (!rule.network.empty() ? "network=" + rule.network + " " : "") +
-                    (!rule.text.empty() ? (rule.regular_expression ? "regex=" : "text=") + rule.text : "");
+                    (!rule.text.empty() ? "text=" + rule.text : "");
             rules->Append(wxString::FromUTF8(description));
         }
     };
@@ -670,30 +670,19 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
         }
         type->SetSelection(0);
         fields->Add(type, 1, wxEXPAND);
-        auto *text = add_field("Text or regular expression");
+        auto *text = add_field("Message text contains");
         fields->Add(new wxStaticText(&rule_dialog, wxID_ANY, "Duration in minutes (0 = permanent)"),
                 0, wxALIGN_CENTER_VERTICAL);
         auto *duration = new wxSpinCtrl(&rule_dialog, wxID_ANY);
         duration->SetRange(0, 525600);
         fields->Add(duration, 1, wxEXPAND);
         rule_sizer->Add(fields, 0, wxEXPAND | wxALL, 10);
-        auto *regular_expression = new wxCheckBox(&rule_dialog, wxID_ANY, "Treat text as a regular expression");
-        rule_sizer->Add(regular_expression, 0, wxLEFT | wxRIGHT | wxBOTTOM, 10);
         rule_sizer->Add(rule_dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 10);
         rule_dialog.SetSizerAndFit(rule_sizer);
 
-        // Validate the optional expression and require one useful predicate.
+        // Require at least one useful predicate.
         if (rule_dialog.ShowModal() != wxID_OK) {
             return;
-        }
-        if (regular_expression->GetValue() && !text->GetValue().empty()) {
-            try {
-                std::regex expression(text->GetValue().ToStdString(wxMBConvUTF8()));
-            } catch (const std::regex_error &) {
-                wxMessageBox("The regular expression is invalid.", "Ignore Rule", wxOK | wxICON_ERROR,
-                        &rule_dialog);
-                return;
-            }
         }
         if (network->GetValue().empty() && target->GetValue().empty() && nick->GetValue().empty() &&
                 account->GetValue().empty() && hostmask->GetValue().empty() && text->GetValue().empty() &&
@@ -712,7 +701,6 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
         rule.hostmask = hostmask->GetValue().ToStdString(wxMBConvUTF8());
         rule.type = type->GetStringSelection().ToStdString(wxMBConvUTF8());
         rule.text = text->GetValue().ToStdString(wxMBConvUTF8());
-        rule.regular_expression = regular_expression->GetValue();
         rule.expires = duration->GetValue() == 0 ? 0 :
                 std::time(nullptr) + duration->GetValue() * 60;
         this->ignore_rules_.push_back(std::move(rule));

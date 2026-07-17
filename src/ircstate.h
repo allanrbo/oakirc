@@ -62,7 +62,6 @@ struct IgnoreRule {
     std::string hostmask;
     std::string type;
     std::string text;
-    bool regular_expression = false;
     long expires = 0;
 };
 
