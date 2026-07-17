@@ -485,14 +485,45 @@ void IrcClientFrame::RenderMessages(const Server &server, const std::vector<Buff
     this->chat_output_->Freeze();
     this->chat_output_->Clear();
     this->rendered_date_.clear();
+    long search_start = -1;
+    long search_end = -1;
     auto start = messages.size() > 2000 ? messages.size() - 2000 : 0;
     for (size_t i = start; i < messages.size(); ++i) {
         auto &message = messages[i];
         if (!this->ShouldHideMessage(server, message)) {
+            auto message_start = this->chat_output_->GetLastPosition();
             this->AppendRenderedMessage(message);
+            if (this->search_reveal_pending_ && server.id == this->search_server_id_ &&
+                    this->search_target_.empty() &&
+                    this->search_message_index_ == i) {
+                auto message_end = this->chat_output_->GetLastPosition();
+                auto rendered = this->chat_output_->GetRange(message_start, message_end);
+                auto offset = rendered.Lower().find(
+                        wxString::FromUTF8(this->search_query_).Lower());
+                search_start = offset == wxString::npos ? message_start : message_start + offset;
+                search_end = offset == wxString::npos ? message_end :
+                        search_start + wxString::FromUTF8(this->search_query_).size();
+            }
         }
     }
     this->chat_output_->Thaw();
+    if (search_start >= 0) {
+        this->search_reveal_pending_ = false;
+    }
+
+    // Reveal the exact rendered query after GTK has laid out the replaced transcript.
+    if (search_start >= 0) {
+        auto server_id = server.id;
+        this->CallAfter([this, server_id, search_start, search_end]() {
+            auto selected = this->SelectedItem();
+            if (selected == nullptr || selected->server->id != server_id || !selected->target.empty()) {
+                return;
+            }
+            this->chat_output_->SetSelection(search_start, search_end);
+            this->chat_output_->ShowPosition(search_start);
+            this->chat_output_->SetFocus();
+        });
+    }
 }
 
 void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buffer &buffer) {
@@ -517,6 +548,8 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
     buffer.view_anchor_at_bottom = false;
     long anchor_position = -1;
     long scroll_marker_position = -1;
+    long search_start = -1;
+    long search_end = -1;
     int messages_after_anchor = 0;
 
     // Render the history boundary or in-progress indicator first.
@@ -553,7 +586,19 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
             }
             this->AppendStyledText("[New messages]\n", muted);
         }
+        auto message_start = this->chat_output_->GetLastPosition();
         this->AppendRenderedMessage(buffer.messages[i]);
+        if (this->search_reveal_pending_ && server.id == this->search_server_id_ &&
+                IrcEquals(target, this->search_target_, server.case_mapping) &&
+                this->search_message_index_ == i) {
+            auto message_end = this->chat_output_->GetLastPosition();
+            auto rendered = this->chat_output_->GetRange(message_start, message_end);
+            auto offset = rendered.Lower().find(
+                    wxString::FromUTF8(this->search_query_).Lower());
+            search_start = offset == wxString::npos ? message_start : message_start + offset;
+            search_end = offset == wxString::npos ? message_end :
+                    search_start + wxString::FromUTF8(this->search_query_).size();
+        }
         if (anchor_position >= 0) {
             ++messages_after_anchor;
         }
@@ -570,14 +615,19 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
         this->chat_output_->SetInsertionPoint(0);
     }
     this->chat_output_->Thaw();
+    if (search_start >= 0) {
+        this->search_reveal_pending_ = false;
+    }
 
     // Restore ordinary saved offsets after GTK has processed its deferred insertion scroll.
     auto generation = ++buffer.view_generation;
     auto saved_scroll = buffer.view_scroll;
     auto *server_pointer = &server;
     auto follow_bottom = buffer.view_follow_bottom;
-    this->CallAfter([this, server_pointer, target, generation, saved_scroll, anchor_position, follow_bottom]() {
-        this->CallAfter([this, server_pointer, target, generation, saved_scroll, anchor_position, follow_bottom]() {
+    this->CallAfter([this, server_pointer, target, generation, saved_scroll, anchor_position,
+                            follow_bottom, search_start, search_end]() {
+        this->CallAfter([this, server_pointer, target, generation, saved_scroll, anchor_position,
+                                follow_bottom, search_start, search_end]() {
             auto selected = this->SelectedItem();
             if (selected == nullptr || selected->server != server_pointer ||
                     !IrcEquals(selected->target, target, server_pointer->case_mapping)) {
@@ -587,7 +637,11 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
             if (current == nullptr || current->view_generation != generation) {
                 return;
             }
-            if (anchor_position < 0 && !follow_bottom && saved_scroll >= 0) {
+            if (search_start >= 0) {
+                this->chat_output_->SetSelection(search_start, search_end);
+                this->chat_output_->ShowPosition(search_start);
+                this->chat_output_->SetFocus();
+            } else if (anchor_position < 0 && !follow_bottom && saved_scroll >= 0) {
                 this->chat_output_->SetScrollPos(wxVERTICAL, saved_scroll);
             }
             current->view_scroll = this->chat_output_->GetScrollPos(wxVERTICAL);

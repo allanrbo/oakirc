@@ -8,9 +8,10 @@ import threading
 import time
 
 
-def send_message(connection, batch, minute, message_id, text):
-    timestamp = datetime.datetime(
-        2026, 1, 1, 12, minute, tzinfo=datetime.timezone.utc
+def send_message(connection, batch, second_offset, message_id, text):
+    timestamp = (
+        datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.timezone.utc)
+        + datetime.timedelta(seconds=second_offset)
     ).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     connection.sendall(
         f"@batch={batch};time={timestamp};msgid={message_id} "
@@ -21,6 +22,7 @@ def send_message(connection, batch, minute, message_id, text):
 def run_server(listener, initial_sent, older_requested, received):
     connection, address = listener.accept()
     registered = False
+    older_request_count = 0
     pending = b""
     with connection:
         while True:
@@ -53,17 +55,34 @@ def run_server(listener, initial_sent, older_requested, received):
                     connection.sendall(b":test 366 searchtest #search :End\r\n")
                 elif "CHATHISTORY LATEST #search" in line:
                     connection.sendall(b":test BATCH +latest chathistory #search\r\n")
-                    send_message(connection, "latest", 2, "recent", "recent line")
+                    send_message(connection, "latest", 2000, "recent", "recent line")
                     connection.sendall(b":test BATCH -latest\r\n")
                     initial_sent.set()
                 elif "CHATHISTORY BEFORE #search" in line:
-                    older_requested.set()
-                    connection.sendall(
-                        b"@draft/chathistory-end :test BATCH +older chathistory #search\r\n"
-                    )
-                    send_message(connection, "older", 0, "older-one", "buried needle MATCHONE")
-                    send_message(connection, "older", 1, "older-two", "buried needle MATCHTWO")
-                    connection.sendall(b":test BATCH -older\r\n")
+                    older_requested[older_request_count].set()
+                    batch = "older-" + str(older_request_count)
+                    if older_request_count == 0:
+                        connection.sendall(
+                            f":test BATCH +{batch} chathistory #search\r\n".encode()
+                        )
+                        for index in range(1000, 1600):
+                            send_message(
+                                connection, batch, index, "first-" + str(index), "first older page"
+                            )
+                    else:
+                        connection.sendall(
+                            f"@draft/chathistory-end :test BATCH +{batch} "
+                            "chathistory #search\r\n".encode()
+                        )
+                        for index in range(600):
+                            text = "second older page"
+                            if index == 300:
+                                text = "buried needle MATCHONE"
+                            elif index == 301:
+                                text = "buried needle MATCHTWO"
+                            send_message(connection, batch, index, "second-" + str(index), text)
+                    connection.sendall(f":test BATCH -{batch}\r\n".encode())
+                    older_request_count += 1
 
 
 def wait_for_window(title):
@@ -77,6 +96,18 @@ def wait_for_window(title):
             return result.stdout.splitlines()[0]
         time.sleep(0.1)
     raise RuntimeError(f"window did not appear: {title}")
+
+
+def wait_for_window_closed(window):
+    for attempt in range(100):
+        result = subprocess.run(
+            ["xdotool", "getwindowname", window],
+            capture_output=True,
+        )
+        if result.returncode != 0:
+            return
+        time.sleep(0.1)
+    raise RuntimeError("window did not close")
 
 
 def capture_text(window, path):
@@ -106,7 +137,7 @@ def main():
     listener.bind(("127.0.0.1", 0))
     listener.listen(1)
     initial_sent = threading.Event()
-    older_requested = threading.Event()
+    older_requested = [threading.Event(), threading.Event()]
     received = []
     server = threading.Thread(
         target=run_server,
@@ -135,7 +166,7 @@ joined=1
 count=0
 """)
     config.close()
-    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(3)]
+    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(4)]
     for path in paths:
         path.close()
 
@@ -159,18 +190,25 @@ count=0
         prompt = wait_for_window("^Find$")
         subprocess.run(["xdotool", "windowfocus", prompt], check=True)
         subprocess.run(["xdotool", "key", "alt+y"], check=True)
-        assert older_requested.wait(5), received
+        assert older_requested[0].wait(5), received
+        wait_for_window_closed(prompt)
+
+        prompt = wait_for_window("^Find$")
+        fetched_range = capture_text(prompt, paths[0].name)
+        subprocess.run(["xdotool", "windowfocus", prompt], check=True)
+        subprocess.run(["xdotool", "key", "alt+y"], check=True)
+        assert older_requested[1].wait(5), received
         time.sleep(1)
-        newest_match = capture_text(window, paths[0].name)
+        newest_match = capture_text(window, paths[1].name)
 
         subprocess.run(["xdotool", "windowfocus", window], check=True)
         subprocess.run(["xdotool", "key", "shift+F3"], check=True)
         time.sleep(0.5)
-        previous_match = capture_text(window, paths[1].name)
+        previous_match = capture_text(window, paths[2].name)
 
         subprocess.run(["xdotool", "key", "F3"], check=True)
         time.sleep(0.5)
-        next_match = capture_text(window, paths[2].name)
+        next_match = capture_text(window, paths[3].name)
     finally:
         client.terminate()
         client.wait(timeout=5)
@@ -183,6 +221,9 @@ count=0
     #
     # Assert
     #
+    assert "LAST FETCH RETURNED HISTORY" in fetched_range, fetched_range
+    assert "12:16:40" in fetched_range, fetched_range
+    assert "12:26:39" in fetched_range, fetched_range
     assert "MATCHTWO" in newest_match, newest_match
     assert "MATCHONE" in previous_match, previous_match
     assert "MATCHTWO" in next_match, next_match

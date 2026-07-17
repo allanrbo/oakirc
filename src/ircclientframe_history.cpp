@@ -89,6 +89,18 @@ void IrcClientFrame::RequestHistoryTargets(Server &server, const std::string &up
 }
 
 void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
+    // Record the server batch's timestamp range before moving its messages into the buffer.
+    std::string fetched_oldest_timestamp;
+    std::string fetched_newest_timestamp;
+    for (auto &message : batch.messages) {
+        if (fetched_oldest_timestamp.empty() || message.timestamp < fetched_oldest_timestamp) {
+            fetched_oldest_timestamp = message.timestamp;
+        }
+        if (fetched_newest_timestamp.empty() || message.timestamp > fetched_newest_timestamp) {
+            fetched_newest_timestamp = message.timestamp;
+        }
+    }
+
     // Preserve the selected in-memory window while merging the new page.
     auto &buffer = this->EnsureBuffer(
             server,
@@ -232,7 +244,8 @@ void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
     if (selected_target) {
         this->DisplaySelection();
     }
-    this->ContinueBufferSearchAfterHistory(server, batch.target);
+    this->ContinueBufferSearchAfterHistory(
+            server, batch.target, fetched_oldest_timestamp, fetched_newest_timestamp);
 
     // Continue catch-up until the local boundary or server retention limit.
     if (!next_reference.empty()) {

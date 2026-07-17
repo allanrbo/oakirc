@@ -68,6 +68,8 @@ private:
     std::optional<size_t> search_message_index_;
     std::optional<BufferMessage> search_anchor_;
     int search_waiting_direction_ = 0;
+    std::string search_fetched_range_;
+    bool search_reveal_pending_ = false;
     std::chrono::steady_clock::time_point last_status_update_;
     Server *status_server_ = nullptr;
     ConnectionState status_connection_state_ = ConnectionState::Disconnected;
@@ -298,7 +300,11 @@ private:
     void OnIgnoreRules(wxCommandEvent &event);
     void StartBufferSearch(int direction);
     void FindBufferMatch(int direction);
-    void ContinueBufferSearchAfterHistory(Server &server, const std::string &target);
+    void ContinueBufferSearchAfterHistory(
+            Server &server,
+            const std::string &target,
+            const std::string &oldest_timestamp,
+            const std::string &newest_timestamp);
     void OnFindBuffer(wxCommandEvent &event);
     void OnFindNext(wxCommandEvent &event);
     void OnFindPrevious(wxCommandEvent &event);

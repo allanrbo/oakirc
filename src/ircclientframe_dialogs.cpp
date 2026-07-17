@@ -757,6 +757,7 @@ void IrcClientFrame::StartBufferSearch(int direction) {
         this->search_message_index_.reset();
         this->search_anchor_.reset();
         this->search_waiting_direction_ = 0;
+        this->search_fetched_range_.clear();
         this->FindBufferMatch(direction);
     }
 }
@@ -773,6 +774,7 @@ void IrcClientFrame::FindBufferMatch(int direction) {
         this->search_server_id_ = selected->server->id;
         this->search_target_ = selected->target;
         this->search_message_index_.reset();
+        this->search_fetched_range_.clear();
     }
     this->search_waiting_direction_ = 0;
     this->search_anchor_.reset();
@@ -811,10 +813,10 @@ void IrcClientFrame::FindBufferMatch(int direction) {
         }
     }
 
-    // Rewindow a conversation around the match and select its rendered line.
+    // Rewindow around the structured match and let the renderer reveal its exact text range.
     if (match.has_value()) {
         this->search_message_index_ = match;
-        auto line = wxString::FromUTF8(FormatBufferMessage(messages[*match]));
+        this->search_reveal_pending_ = true;
         if (buffer != nullptr) {
             buffer->view_start = *match > 1000 ? *match - 1000 : 0;
             buffer->view_end = std::min(buffer->view_start + 2000, buffer->messages.size());
@@ -823,14 +825,8 @@ void IrcClientFrame::FindBufferMatch(int direction) {
             buffer->view_follow_bottom = false;
             buffer->view_anchor = match;
             buffer->view_anchor_at_bottom = false;
-            this->DisplaySelection();
         }
-        auto position = this->chat_output_->GetValue().find(line);
-        if (position != wxString::npos) {
-            this->chat_output_->SetSelection(position, position + line.size());
-            this->chat_output_->ShowPosition(position);
-            this->chat_output_->SetFocus();
-        }
+        this->DisplaySelection();
         return;
     }
 
@@ -839,9 +835,15 @@ void IrcClientFrame::FindBufferMatch(int direction) {
             this->CanRequestHistory(*selected->server) && !buffer->history_loading &&
             (direction < 0 ? !buffer->history_complete : !buffer->newer_history_complete);
     auto direction_name = direction < 0 ? "earlier" : "later";
+    wxString fetch_prompt = "No " + wxString(direction_name) +
+            " match was found in loaded history.";
+    if (!this->search_fetched_range_.empty()) {
+        fetch_prompt += "\n\nThe last fetch returned history from " +
+                wxString::FromUTF8(this->search_fetched_range_) + ".";
+    }
+    fetch_prompt += "\n\nFetch more from the server and continue?";
     if (can_fetch && wxMessageBox(
-            "No " + wxString(direction_name) +
-                    " match was found in loaded history. Fetch more from the server and continue?",
+            fetch_prompt,
             "Find", wxYES_NO | wxICON_QUESTION, this) == wxYES) {
         if (this->search_message_index_.has_value()) {
             this->search_anchor_ = messages[*this->search_message_index_];
@@ -868,7 +870,9 @@ void IrcClientFrame::FindBufferMatch(int direction) {
 
 void IrcClientFrame::ContinueBufferSearchAfterHistory(
         Server &server,
-        const std::string &target) {
+        const std::string &target,
+        const std::string &oldest_timestamp,
+        const std::string &newest_timestamp) {
     if (this->search_waiting_direction_ == 0 || server.id != this->search_server_id_ ||
             !IrcEquals(target, this->search_target_, server.case_mapping)) {
         return;
@@ -898,6 +902,8 @@ void IrcClientFrame::ContinueBufferSearchAfterHistory(
     auto direction = this->search_waiting_direction_;
     this->search_waiting_direction_ = 0;
     this->search_anchor_.reset();
+    this->search_fetched_range_ = oldest_timestamp.empty() ? std::string() :
+            oldest_timestamp + " through " + newest_timestamp;
     this->FindBufferMatch(direction);
 }
 

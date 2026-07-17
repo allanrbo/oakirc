@@ -9,6 +9,8 @@ Discuss native soju.im/bouncer-networks support. The client currently works with
 
 DONE
 ====
+Search highlights and reveals the exact rendered match, repeatedly offers additional asynchronous history pages, and reports each fetched timestamp range.
+
 Optionally retain channel and direct-message history as structured JSONL under the OS data directory, with readable cross-platform escaped paths and restart deduplication.
 
 Show the complete channel topic in a selectable, word-wrapped dialog while keeping topic changes single-line as required by IRC framing.
