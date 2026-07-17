@@ -317,8 +317,8 @@ void IrcClientFrame::RenderStatus() {
 
 void IrcClientFrame::ApplyMessagePreferences() {
     // Apply trace retention immediately to existing in-memory traces.
-    this->protocol_trace_limit_ = std::max<long>(
-            100, this->config_->ReadLong("/protocol_trace_lines", 2000));
+    this->protocol_trace_limit_ = std::clamp<long>(
+            this->config_->ReadLong("/protocol_trace_lines", 2000), 100, 100000);
     for (auto &server : this->servers_) {
         while (server->protocol_trace.size() > this->protocol_trace_limit_) {
             server->protocol_trace.pop_front();

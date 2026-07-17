@@ -79,6 +79,7 @@ private:
     Server *status_server_ = nullptr;
     ConnectionState status_connection_state_ = ConnectionState::Disconnected;
     size_t protocol_trace_limit_ = 2000;
+    wxString config_warning_;
 
     // Keep the one active desktop notification and ignore rules.
     std::unique_ptr<wxNotificationMessage> notification_;

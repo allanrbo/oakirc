@@ -238,6 +238,7 @@ count=0
     assert any("PRIVMSG NickServ :SET always-on true testpass" in line for line in wire)
     assert not any("PRIVMSG NickServ :SET auto-away" in line for line in wire)
     assert "AUTHENTICATE aW50ZWdyYXRpb24AaW50ZWdyYXRpb24AdGVzdHBhc3M=" in wire
+    assert "schema_version=1" in config_contents
     assert "account=integration" in config_contents
     assert "nickserv_" not in config_contents
     helper_text = " ".join(helper_transcript.lower().split())

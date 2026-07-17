@@ -72,15 +72,32 @@ IrcClientFrame::IrcClientFrame(
     // Initialize wx networking on the main thread before creating transport workers.
     wxSocketBase::Initialize();
 
-    // Restore saved rules, servers, and the initial transcript.
-    this->protocol_trace_limit_ = std::max<long>(
-            100, this->config_->ReadLong("/protocol_trace_lines", 2000));
-    this->LoadIgnoreRules();
-    this->LoadServers();
+    // Restore a supported, bounded profile and its initial transcript.
+    auto protocol_trace_lines = this->config_->ReadLong("/protocol_trace_lines", 2000);
+    if (protocol_trace_lines < 100 || protocol_trace_lines > 100000) {
+        this->config_warning_ =
+                "The protocol trace limit was outside the supported range and was clamped.\n";
+    }
+    this->protocol_trace_limit_ = std::clamp<long>(protocol_trace_lines, 100, 100000);
+    auto schema_version = this->config_->ReadLong("/schema_version", 1);
+    if (schema_version == 1) {
+        this->LoadIgnoreRules();
+        this->LoadServers();
+    } else {
+        this->config_warning_ = "This profile uses unsupported schema version " +
+                std::to_string(schema_version) + ". No profile settings were loaded.";
+    }
     this->ShowWelcome();
 
     // Focus navigation and reconnect saved servers after the frame is ready.
     this->CallAfter([this]() {
+        if (!this->config_warning_.empty()) {
+            wxMessageBox(
+                    this->config_warning_,
+                    "Profile Warning",
+                    wxOK | wxICON_WARNING,
+                    this);
+        }
         if (!this->servers_.empty()) {
             this->tree_->SelectItem(this->servers_.front()->tree_item);
         }
@@ -309,6 +326,10 @@ void IrcClientFrame::CreateContent() {
 void IrcClientFrame::LoadIgnoreRules() {
     // Load unexpired rules from their indexed config entries.
     auto count = this->config_->ReadLong("/ignore_rules/count", 0);
+    if (count < 0 || count > 1000) {
+        this->config_warning_ += "The ignore-rule count was outside the supported range and was truncated.\n";
+        count = std::clamp<long>(count, 0, 1000);
+    }
     for (long i = 0; i < count; ++i) {
         auto path = "/ignore_rules/" + std::to_string(i);
         IgnoreRule rule;
@@ -329,6 +350,7 @@ void IrcClientFrame::LoadIgnoreRules() {
 void IrcClientFrame::SaveIgnoreRules() {
     // Replace the indexed group with the current in-memory rules.
     this->config_->SetPath("/");
+    this->config_->Write("/schema_version", 1L);
     this->config_->DeleteGroup("ignore_rules");
     this->config_->Write("/ignore_rules/count", static_cast<long>(this->ignore_rules_.size()));
     for (size_t i = 0; i < this->ignore_rules_.size(); ++i) {
@@ -390,7 +412,15 @@ bool IrcClientFrame::ShouldHideMessage(const Server &server, const BufferMessage
 
 void IrcClientFrame::LoadServers() {
     // Reconstruct each valid saved server profile.
+    bool malformed_server = false;
+    bool truncated_channels = false;
+    bool truncated_queries = false;
+    bool truncated_discovered_queries = false;
     long count = this->config_->ReadLong("/servers/count", 0);
+    if (count < 0 || count > 100) {
+        this->config_warning_ += "The server count was outside the supported range and was truncated.\n";
+        count = std::clamp<long>(count, 0, 100);
+    }
     for (long i = 0; i < count; ++i) {
         std::string path = "/servers/" + std::to_string(i);
         ServerConfig server;
@@ -404,7 +434,9 @@ void IrcClientFrame::LoadServers() {
         server.tls_fingerprint = this->config_->Read(path + "/tls_fingerprint", "").ToStdString(wxMBConvUTF8());
         server.client_certificate = this->config_->Read(path + "/client_certificate", "").ToStdString(wxMBConvUTF8());
         server.client_key = this->config_->Read(path + "/client_key", "").ToStdString(wxMBConvUTF8());
-        if (server.name.empty() || server.host.empty() || server.nickname.empty()) {
+        if (server.name.empty() || server.host.empty() || server.nickname.empty() ||
+                server.port < 1 || server.port > 65535) {
+            malformed_server = true;
             continue;
         }
 
@@ -415,6 +447,10 @@ void IrcClientFrame::LoadServers() {
 
         // Restore ordered channel buffers and their desired membership.
         long channel_count = this->config_->ReadLong(path + "/channels/count", 0);
+        if (channel_count < 0 || channel_count > 2000) {
+            truncated_channels = true;
+            channel_count = std::clamp<long>(channel_count, 0, 2000);
+        }
         for (long channel = 0; channel < channel_count; ++channel) {
             auto name = this->config_->Read(
                     path + "/channels/" + std::to_string(channel), "").ToStdString(wxMBConvUTF8());
@@ -428,6 +464,10 @@ void IrcClientFrame::LoadServers() {
 
         // Restore ordered direct-message buffers.
         long query_count = this->config_->ReadLong(path + "/queries/count", 0);
+        if (query_count < 0 || query_count > 2000) {
+            truncated_queries = true;
+            query_count = std::clamp<long>(query_count, 0, 2000);
+        }
         for (long query = 0; query < query_count; ++query) {
             auto name = this->config_->Read(
                     path + "/queries/" + std::to_string(query), "").ToStdString(wxMBConvUTF8());
@@ -440,6 +480,10 @@ void IrcClientFrame::LoadServers() {
         // Restore automatically discovered conversations from runtime state.
         auto runtime_path = this->RuntimeServerPath(server) + "/queries";
         long discovered_count = this->state_->ReadLong(runtime_path + "/count", 0);
+        if (discovered_count < 0 || discovered_count > 2000) {
+            truncated_discovered_queries = true;
+            discovered_count = std::clamp<long>(discovered_count, 0, 2000);
+        }
         for (long query = 0; query < discovered_count; ++query) {
             auto name = this->state_->Read(
                     runtime_path + "/" + std::to_string(query), "").ToStdString(wxMBConvUTF8());
@@ -455,11 +499,26 @@ void IrcClientFrame::LoadServers() {
             }
         }
     }
+
+    // Report each malformed section once after retaining its safe subset.
+    if (malformed_server) {
+        this->config_warning_ += "One or more malformed server entries were ignored.\n";
+    }
+    if (truncated_channels) {
+        this->config_warning_ += "One or more channel counts were truncated to 2000.\n";
+    }
+    if (truncated_queries) {
+        this->config_warning_ += "One or more query counts were truncated to 2000.\n";
+    }
+    if (truncated_discovered_queries) {
+        this->config_warning_ += "One or more discovered-query counts were truncated to 2000.\n";
+    }
 }
 
 void IrcClientFrame::SaveServers() {
     // Replace the saved server group with a coherent snapshot.
     this->config_->SetPath("/");
+    this->config_->Write("/schema_version", 1L);
     this->config_->DeleteGroup("servers");
 
     long saved_count = 0;
