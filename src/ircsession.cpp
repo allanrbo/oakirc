@@ -63,21 +63,26 @@ void IrcSession::AddPerson(ServerState &server, Buffer &buffer, std::string nick
         nick.erase(bang);
     }
 
-    // Insert a new person in case-mapped order or refresh existing metadata.
-    auto found = std::find_if(buffer.people.begin(), buffer.people.end(), [&](const Person &person) {
-        return IrcEquals(person.nick, nick, server.case_mapping);
-    });
-    if (!nick.empty() && found == buffer.people.end()) {
+    // Insert a new person at its sorted position or refresh existing metadata.
+    if (nick.empty()) {
+        return;
+    }
+    auto folded_nick = IrcCasefold(nick, server.case_mapping);
+    auto found = std::lower_bound(
+            buffer.people.begin(),
+            buffer.people.end(),
+            folded_nick,
+            [&](const Person &person, const std::string &value) {
+                return IrcCasefold(person.nick, server.case_mapping) < value;
+            });
+    if (found == buffer.people.end() || !IrcEquals(found->nick, nick, server.case_mapping)) {
         Person person;
         person.nick = nick;
         person.prefixes = prefixes;
         person.username = username;
         person.hostname = hostname;
-        buffer.people.push_back(std::move(person));
-        std::sort(buffer.people.begin(), buffer.people.end(), [&](const Person &left, const Person &right) {
-            return IrcCasefold(left.nick, server.case_mapping) < IrcCasefold(right.nick, server.case_mapping);
-        });
-    } else if (found != buffer.people.end()) {
+        buffer.people.insert(found, std::move(person));
+    } else {
         found->prefixes = prefixes;
         if (!username.empty()) {
             found->username = username;
@@ -517,11 +522,13 @@ IrcMessageRoute IrcSession::RouteMessage(
     if ((message.command == "ACCOUNT" && !message.params.empty()) || message.command == "AWAY" ||
             (message.command == "CHGHOST" && message.params.size() >= 2) ||
             (message.command == "354" && message.params.size() >= 8 && message.params[1] == "152") ||
-            (message.command == "352" && message.params.size() >= 7)) {
+            (message.command == "352" && message.params.size() >= 7) ||
+            (message.command == "315" && message.params.size() >= 2)) {
         return IrcMessageRoute::UserState;
     }
     if ((message.command == "JOIN" && !message.params.empty()) ||
             (message.command == "353" && message.params.size() >= 4) ||
+            (message.command == "366" && message.params.size() >= 2) ||
             (message.command == "PART" && !message.params.empty()) ||
             (message.command == "KICK" && message.params.size() >= 2) || message.command == "QUIT" ||
             (message.command == "NICK" && !message.params.empty())) {

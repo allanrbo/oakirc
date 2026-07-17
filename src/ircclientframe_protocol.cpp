@@ -438,9 +438,22 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
 }
 
 void IrcClientFrame::HandleUserStateMessage(Server &server, const IrcMessage &message) {
-    auto changed = this->session_.ApplyUserStateMessage(server, message);
+    // Publish collected WHO metadata once the server ends the response.
+    if (message.command == "315") {
+        auto selected = this->SelectedItem();
+        if (selected != nullptr && selected->server == &server &&
+                IrcEquals(selected->target, message.params[1], server.case_mapping)) {
+            this->UpdatePeople(this->FindBuffer(server, selected->target));
+        }
+        return;
+    }
 
-    // Refresh only when the selected people list received new metadata.
+    auto changed = this->session_.ApplyUserStateMessage(server, message);
+    if (message.command == "352" || message.command == "354") {
+        return;
+    }
+
+    // Refresh live account and presence changes for the selected people list.
     auto selected = this->SelectedItem();
     if (selected == nullptr || selected->server != &server) {
         return;
@@ -491,7 +504,7 @@ void IrcClientFrame::HandleMembershipMessage(Server &server, const IrcMessage &m
         return;
     }
 
-    // Populate the initial people list from NAMES.
+    // Collect the initial people list from NAMES without rebuilding its widget per chunk.
     if (message.command == "353" && message.params.size() >= 4) {
         auto &buffer = this->EnsureBuffer(server, message.params[2], BufferKind::Channel);
         std::istringstream names(message.params.back());
@@ -499,10 +512,15 @@ void IrcClientFrame::HandleMembershipMessage(Server &server, const IrcMessage &m
         while (names >> nick) {
             this->AddPerson(server, buffer, nick);
         }
+        return;
+    }
+
+    // Publish the complete NAMES list once the server ends the response.
+    if (message.command == "366" && message.params.size() >= 2) {
         auto selected = this->SelectedItem();
         if (selected != nullptr && selected->server == &server &&
-                IrcEquals(selected->target, message.params[2], server.case_mapping)) {
-            this->UpdatePeople(&buffer);
+                IrcEquals(selected->target, message.params[1], server.case_mapping)) {
+            this->UpdatePeople(this->FindBuffer(server, message.params[1]));
         }
         return;
     }

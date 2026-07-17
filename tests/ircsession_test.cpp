@@ -167,6 +167,32 @@ bool TestWhoxUserState() {
            Check(!buffer->people[0].away, "WHOX here flag was treated as away");
 }
 
+bool TestPeopleRemainSorted() {
+    //
+    // Arrange
+    //
+    IrcSession session;
+    ServerState server;
+    auto buffer = session.EnsureBuffer(server, "#chat", BufferKind::Channel).buffer;
+
+    //
+    // Act
+    //
+    session.AddPerson(server, *buffer, "carol");
+    session.AddPerson(server, *buffer, "@Alice");
+    session.AddPerson(server, *buffer, "bob");
+    session.AddPerson(server, *buffer, "+bob");
+
+    //
+    // Assert
+    //
+    return Check(buffer->people.size() == 3, "duplicate channel member was inserted") &&
+           Check(buffer->people[0].nick == "Alice", "first channel member was not sorted") &&
+           Check(buffer->people[1].nick == "bob", "second channel member was not sorted") &&
+           Check(buffer->people[1].prefixes == "+", "existing channel prefixes were not refreshed") &&
+           Check(buffer->people[2].nick == "carol", "third channel member was not sorted");
+}
+
 bool TestMalformedSaslFailure() {
     //
     // Arrange
@@ -256,7 +282,8 @@ bool TestNewerHistoryRequest() {
 int main() {
     if (!TestCapabilityNegotiation() || !TestChannelStateAndModes() || !TestHistoryRequest() ||
             !TestHistoricalMessageRouting() || !TestSelfJoinVisibility() || !TestWhoxUserState() ||
-            !TestMalformedSaslFailure() || !TestMessageIndex() || !TestNewerHistoryRequest()) {
+            !TestPeopleRemainSorted() || !TestMalformedSaslFailure() || !TestMessageIndex() ||
+            !TestNewerHistoryRequest()) {
         return 1;
     }
     return 0;
