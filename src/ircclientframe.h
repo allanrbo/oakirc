@@ -149,6 +149,7 @@ private:
     void MaybeMoveBufferWindow(int direction);
     void OnChatMouseWheel(wxMouseEvent &event);
     void OnChatScroll(wxScrollWinEvent &event);
+    void OnChatSize(wxSizeEvent &event);
     void OnChatCharacter(wxKeyEvent &event);
     void OnTextUrl(wxTextUrlEvent &event);
 

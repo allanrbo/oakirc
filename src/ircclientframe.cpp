@@ -209,13 +209,7 @@ void IrcClientFrame::CreateContent() {
     this->chat_output_->Bind(wxEVT_SCROLLWIN_THUMBRELEASE, &IrcClientFrame::OnChatScroll, this);
     this->chat_output_->Bind(wxEVT_KEY_DOWN, &IrcClientFrame::OnChatCharacter, this);
     this->chat_output_->Bind(wxEVT_TEXT_URL, &IrcClientFrame::OnTextUrl, this);
-    this->chat_output_->Bind(wxEVT_SIZE, [this](wxSizeEvent &event) {
-        auto scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
-        event.Skip();
-        this->CallAfter([this, scroll]() {
-            this->chat_output_->SetScrollPos(wxVERTICAL, scroll);
-        });
-    });
+    this->chat_output_->Bind(wxEVT_SIZE, &IrcClientFrame::OnChatSize, this);
     chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 4);
     this->input_ = new wxTextCtrl(
             chat_panel,

@@ -139,7 +139,7 @@ joined=1
 count=0
 """)
     config.close()
-    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(12)]
+    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(13)]
     for path in paths:
         path.close()
 
@@ -243,6 +243,10 @@ count=0
         read_transcript, _ = capture(window, paths[11].name)
         with open(config.name) as saved_config:
             config_after_read = saved_config.read()
+
+        subprocess.run(["xdotool", "windowsize", window, "1000", "700"], check=True)
+        time.sleep(0.5)
+        bottom_resize_transcript, _ = capture(window, paths[12].name)
     finally:
         if focus_window is not None:
             focus_window.terminate()
@@ -289,6 +293,7 @@ count=0
     assert "message_id=unread1" not in config_while_unread
     assert "unreadtest" in read_transcript.lower(), read_transcript
     assert "message_id=unread1" in config_after_read
+    assert "unreadtest" in bottom_resize_transcript.lower(), bottom_resize_transcript
 
 
 if __name__ == "__main__":

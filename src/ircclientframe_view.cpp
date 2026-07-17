@@ -1183,6 +1183,37 @@ void IrcClientFrame::OnChatScroll(wxScrollWinEvent &event) {
     });
 }
 
+void IrcClientFrame::OnChatSize(wxSizeEvent &event) {
+    // Capture bottom-following state before native layout changes the scrollbar.
+    auto selected = this->SelectedItem();
+    auto buffer = selected != nullptr && !selected->target.empty() ?
+            this->FindBuffer(*selected->server, selected->target) : nullptr;
+    bool follow_bottom = buffer != nullptr && this->IsBufferAtBottom(*buffer);
+    auto generation = buffer != nullptr ? buffer->view_generation : 0;
+    auto *server = selected != nullptr ? selected->server : nullptr;
+    auto target = selected != nullptr ? selected->target : std::string();
+    event.Skip();
+    if (!follow_bottom) {
+        return;
+    }
+
+    // Pin the newest line after wxWidgets has completed the resize layout.
+    this->CallAfter([this, server, target, generation]() {
+        auto selected = this->SelectedItem();
+        if (selected == nullptr || selected->server != server ||
+                !IrcEquals(selected->target, target, server->case_mapping)) {
+            return;
+        }
+        auto buffer = this->FindBuffer(*server, target);
+        if (buffer == nullptr || buffer->view_generation != generation ||
+                !this->IsBufferAtBottom(*buffer)) {
+            return;
+        }
+        this->chat_output_->SetInsertionPointEnd();
+        buffer->view_scroll = this->chat_output_->GetScrollPos(wxVERTICAL);
+    });
+}
+
 void IrcClientFrame::OnChatCharacter(wxKeyEvent &event) {
     // Forward only ordinary text, preserving transcript navigation and shortcuts.
     auto character = event.GetUnicodeKey();
