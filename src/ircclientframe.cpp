@@ -3,6 +3,23 @@
 #include <wx/fileconf.h>
 #include <wx/socket.h>
 
+namespace {
+std::string EscapeRuntimePathComponent(const std::string &value) {
+    const char hex[] = "0123456789ABCDEF";
+    std::string result;
+    for (unsigned char byte : value) {
+        if (std::isalnum(byte) || byte == '.' || byte == '-' || byte == '_') {
+            result += static_cast<char>(byte);
+        } else {
+            result += '%';
+            result += hex[byte >> 4];
+            result += hex[byte & 0x0f];
+        }
+    }
+    return result;
+}
+}  // namespace
+
 IrcClientFrame::IrcClientFrame(
             wxConfigBase *config,
             std::string config_path,
@@ -32,14 +49,14 @@ IrcClientFrame::IrcClientFrame(
     this->ApplyIcon();
     this->SetMinSize(wxSize(720, 480));
 
-    // Restore the main frame dimensions and position when they were saved.
+    // Restore runtime window geometry without touching the user profile.
     this->SetSize(wxSize(
-            std::max<long>(720, this->config_->ReadLong("/window/width", 1000)),
-            std::max<long>(480, this->config_->ReadLong("/window/height", 650))));
-    if (this->config_->HasEntry("/window/x") && this->config_->HasEntry("/window/y")) {
+            std::max<long>(720, this->state_->ReadLong("/window/width", 1000)),
+            std::max<long>(480, this->state_->ReadLong("/window/height", 650))));
+    if (this->state_->HasEntry("/window/x") && this->state_->HasEntry("/window/y")) {
         this->SetPosition(wxPoint(
-                this->config_->ReadLong("/window/x", 0),
-                this->config_->ReadLong("/window/y", 0)));
+                this->state_->ReadLong("/window/x", 0),
+                this->state_->ReadLong("/window/y", 0)));
     } else {
         this->Centre();
     }
@@ -69,8 +86,14 @@ IrcClientFrame::IrcClientFrame(
         }
         this->tree_->SetFocus();
         for (auto &server : this->servers_) {
-            if (server->desired_connected) {
-                this->Connect(*server);
+            if (!server->desired_connected) {
+                continue;
+            }
+            if (this->GetAuthenticationPassword(*server)) {
+                this->StartConnection(*server);
+            } else {
+                server->desired_connected = false;
+                this->SaveServers();
             }
         }
     });
@@ -81,32 +104,20 @@ IrcClientFrame::~IrcClientFrame() {
     this->health_timer_.Stop();
     this->local_history_worker_->Shutdown();
 
-    // Save the frame geometry and both user-resizable sidebar widths.
+    // Save runtime geometry separately from deliberate profile settings.
     auto position = this->GetPosition();
     auto size = this->GetSize();
-    this->config_->Write("/window/x", position.x);
-    this->config_->Write("/window/y", position.y);
-    this->config_->Write("/window/width", size.x);
-    this->config_->Write("/window/height", size.y);
-    this->config_->Write("/window/channel_width", this->channel_splitter_->GetSashPosition());
-    this->config_->Write(
+    this->state_->Write("/window/x", position.x);
+    this->state_->Write("/window/y", position.y);
+    this->state_->Write("/window/width", size.x);
+    this->state_->Write("/window/height", size.y);
+    this->state_->Write("/window/channel_width", this->channel_splitter_->GetSashPosition());
+    this->state_->Write(
             "/window/people_width",
             this->people_splitter_->GetClientSize().x -
                     this->people_splitter_->GetSashPosition() -
                     this->people_splitter_->GetSashSize());
-    this->config_->Flush();
-
-    // Persist any user-visible buffer changes before closing.
-    bool has_saved_server = false;
-    for (auto &server : this->servers_) {
-        if (!server->saved) {
-            continue;
-        }
-        has_saved_server = true;
-    }
-    if (has_saved_server) {
-        this->SaveServers();
-    }
+    this->state_->Flush();
 
     // Join transport workers before their server state or event target disappears.
     for (auto &server : this->servers_) {
@@ -283,14 +294,14 @@ void IrcClientFrame::CreateContent() {
     this->people_splitter_->SplitVertically(
             chat_panel,
             people_panel,
-            -(std::max<long>(80, this->config_->ReadLong("/window/people_width", 180)) +
+            -(std::max<long>(80, this->state_->ReadLong("/window/people_width", 180)) +
                     this->people_splitter_->GetSashSize()));
     this->channel_splitter_->SetMinimumPaneSize(80);
     this->channel_splitter_->SetSashGravity(0.0);
     this->channel_splitter_->SplitVertically(
             channel_panel,
             this->people_splitter_,
-            std::max<long>(80, this->config_->ReadLong("/window/channel_width", 200)));
+            std::max<long>(80, this->state_->ReadLong("/window/channel_width", 200)));
     window_sizer->Add(this->channel_splitter_, 1, wxEXPAND | wxALL, 4);
     panel->SetSizer(window_sizer);
 }
@@ -435,6 +446,24 @@ void IrcClientFrame::LoadServers() {
                 this->EnsureBuffer(*saved_server, name, BufferKind::Query);
             }
         }
+
+        // Restore automatically discovered conversations from runtime state.
+        auto runtime_path = this->RuntimeServerPath(server) + "/queries";
+        long discovered_count = this->state_->ReadLong(runtime_path + "/count", 0);
+        for (long query = 0; query < discovered_count; ++query) {
+            auto name = this->state_->Read(
+                    runtime_path + "/" + std::to_string(query), "").ToStdString(wxMBConvUTF8());
+            auto configured = std::find_if(
+                    saved_server->config.queries.begin(),
+                    saved_server->config.queries.end(),
+                    [&](const auto &candidate) {
+                        return IrcEquals(candidate, name, saved_server->case_mapping);
+                    });
+            if (!name.empty() && configured == saved_server->config.queries.end()) {
+                saved_server->discovered_queries.push_back(name);
+                this->EnsureBuffer(*saved_server, name, BufferKind::Query);
+            }
+        }
     }
 }
 
@@ -492,30 +521,31 @@ void IrcClientFrame::SaveServers() {
 }
 
 std::string IrcClientFrame::RuntimeServerPath(const ServerConfig &server) const {
-    // Escape connection identity bytes that wxFileConfig would treat as path syntax.
-    auto escape = [](const std::string &value) {
-        const char hex[] = "0123456789ABCDEF";
-        std::string result;
-        for (unsigned char byte : value) {
-            if (std::isalnum(byte) || byte == '.' || byte == '-' || byte == '_') {
-                result += static_cast<char>(byte);
-            } else {
-                result += '%';
-                result += hex[byte >> 4];
-                result += hex[byte & 0x0f];
-            }
-        }
-        return result;
-    };
-
+    // Isolate recovery state by connection identity within this profile.
     auto identity = server.account.empty() ? server.nickname : server.account;
-    return "/servers/" + escape(server.host) + "_" + std::to_string(server.port) + "_" +
-            escape(identity);
+    return "/servers/" + EscapeRuntimePathComponent(server.host) + "_" +
+            std::to_string(server.port) + "_" + EscapeRuntimePathComponent(identity);
+}
+
+std::string IrcClientFrame::RuntimeHostPath(const std::string &host) const {
+    return "/sts/" + EscapeRuntimePathComponent(host);
 }
 
 void IrcClientFrame::SaveHistoryCheckpoint(const Server &server) {
     auto path = this->RuntimeServerPath(server.config);
     this->state_->Write(path + "/history_since", wxString::FromUTF8(server.history_since));
+    this->state_->Flush();
+}
+
+void IrcClientFrame::SaveDiscoveredQueries(const Server &server) {
+    auto path = this->RuntimeServerPath(server.config) + "/queries";
+    this->state_->DeleteGroup(path);
+    this->state_->Write(path + "/count", static_cast<long>(server.discovered_queries.size()));
+    for (size_t query = 0; query < server.discovered_queries.size(); ++query) {
+        this->state_->Write(
+                path + "/" + std::to_string(query),
+                wxString::FromUTF8(server.discovered_queries[query]));
+    }
     this->state_->Flush();
 }
 

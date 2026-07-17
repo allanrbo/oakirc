@@ -103,7 +103,9 @@ private:
     void LoadServers();
     void SaveServers();
     std::string RuntimeServerPath(const ServerConfig &server) const;
+    std::string RuntimeHostPath(const std::string &host) const;
     void SaveHistoryCheckpoint(const Server &server);
+    void SaveDiscoveredQueries(const Server &server);
     Server *CreateServer(const ServerConfig &config, bool saved);
     Server *AddServer(const ServerConfig &config, bool saved);
     void ApplyIcon();

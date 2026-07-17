@@ -123,6 +123,8 @@ count=1
 0=emptyuser
 """)
     config.close()
+    with open(config.name) as original_config_file:
+        original_profile = original_config_file.read()
     state_path = config.name + ".state"
     with open(state_path, "w") as state:
         state.write(f"""[servers/127.0.0.1_{listener.getsockname()[1]}_integration]
@@ -170,6 +172,10 @@ history_since=2026-07-13T00:00:00.000Z
             text=True,
             check=True,
         ).stdout
+        with open(config.name) as saved_config_file:
+            saved_profile = saved_config_file.read()
+        with open(state_path) as saved_state_file:
+            saved_state = saved_state_file.read()
 
         subprocess.run(["xdotool", "mousemove", "--window", window, "500", "575", "click", "1"], check=True)
         subprocess.run(
@@ -177,7 +183,12 @@ history_since=2026-07-13T00:00:00.000Z
             check=True,
         )
         subprocess.run(["xdotool", "key", "Return"], check=True)
-        time.sleep(0.3)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not any(
+            "PRIVMSG NickServ :REGISTER testpass" in line for line in wire
+        ):
+            time.sleep(0.05)
+        time.sleep(1)
         subprocess.run(["import", "-window", window, notice_screenshot.name], check=True)
         notice_transcript = subprocess.run(
             ["tesseract", notice_screenshot.name, "stdout"],
@@ -200,6 +211,8 @@ history_since=2026-07-13T00:00:00.000Z
     # Assert
     #
     assert any("CHATHISTORY TARGETS" in line for line in wire)
+    assert saved_profile == original_profile, (original_profile, saved_profile)
+    assert "0=bob" in saved_state
     assert any(
         "CHATHISTORY LATEST bob timestamp=2026-07-13T00:00:00.000Z 1000" in line
         for line in wire

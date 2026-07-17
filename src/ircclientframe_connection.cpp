@@ -19,9 +19,6 @@ void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
     this->UpdateServerLabel(server);
     this->SetChannelsOffline(server);
     this->Append(server, "", message);
-    if (server.saved) {
-        this->SaveServers();
-    }
     if (registering) {
         this->registration_dialog_->RegistrationFailed(message);
         return;
@@ -119,7 +116,7 @@ void IrcClientFrame::Connect(Server &server) {
     if (!this->GetAuthenticationPassword(server)) {
         server.desired_connected = false;
     }
-    if (server.saved) {
+    if (server.saved && !server.registration_requested) {
         this->SaveServers();
     }
     if (!server.desired_connected) {
@@ -152,16 +149,17 @@ void IrcClientFrame::StartConnection(Server &server) {
     server.active_host = hosts.empty() ? server.config.host :
             hosts[server.reconnect_attempt % hosts.size()];
 
-    // Enforce any unexpired strict-transport policy for the selected host.
-    auto sts_path = "/sts/" + server.active_host;
-    auto sts_expiry = this->config_->ReadLong(sts_path + "/expiry", 0);
-    if (sts_expiry > std::time(nullptr) && !server.config.tls) {
-        server.config.tls = true;
-        server.config.verify_tls = true;
-        server.config.port = this->config_->ReadLong(sts_path + "/port", 6697);
-        if (server.saved) {
-            this->SaveServers();
-        }
+    // Enforce strict transport from runtime state without rewriting the profile.
+    server.active_port = server.config.port;
+    server.active_tls = server.config.tls;
+    server.active_verify_tls = server.config.verify_tls;
+    auto sts_path = this->RuntimeHostPath(server.active_host);
+    auto sts_expiry = this->state_->ReadLong(sts_path + "/expiry", 0);
+    if (!server.active_tls && (sts_expiry > std::time(nullptr) || server.sts_upgrade_port != 0)) {
+        server.active_tls = true;
+        server.active_verify_tls = true;
+        server.active_port = server.sts_upgrade_port != 0 ? server.sts_upgrade_port :
+                this->state_->ReadLong(sts_path + "/port", 6697);
     }
 
     // Mark the attempt before handing all DNS, TCP, and TLS work to the worker.
@@ -216,12 +214,12 @@ void IrcClientFrame::StartConnection(Server &server) {
             server,
             "",
             "Connecting to " + wxString::FromUTF8(server.active_host) + ":" +
-                    std::to_string(server.config.port) + "...");
+                    std::to_string(server.active_port) + "...");
     IrcTransportConfig transport_config;
     transport_config.host = server.active_host;
-    transport_config.port = server.config.port;
-    transport_config.tls = server.config.tls;
-    transport_config.verify_tls = server.config.verify_tls;
+    transport_config.port = server.active_port;
+    transport_config.tls = server.active_tls;
+    transport_config.verify_tls = server.active_verify_tls;
     transport_config.tls_fingerprint = server.config.tls_fingerprint;
     transport_config.client_certificate = server.config.client_certificate;
     transport_config.client_key = server.config.client_key;
@@ -230,12 +228,13 @@ void IrcClientFrame::StartConnection(Server &server) {
 
 void IrcClientFrame::Disconnect(Server &server, const wxString &reason) {
     // Persist only the user's connection intent.
+    bool registering = server.registration_requested;
     server.desired_connected = false;
     server.registration_requested = false;
     server.reconnect_timer->Stop();
     server.history_checkpoint_candidate.clear();
     server.history_targets_lower.clear();
-    if (server.saved) {
+    if (server.saved && !registering) {
         this->SaveServers();
     }
 
@@ -544,23 +543,19 @@ bool IrcClientFrame::ApplyStsPolicy(Server &server, const std::string &value) {
     }
 
     // Upgrade an insecure connection immediately when a TLS port is supplied.
-    if (!server.config.tls && port >= 1 && port <= 65535) {
-        server.config.tls = true;
-        server.config.verify_tls = true;
-        server.config.port = port;
-        if (server.saved) {
-            this->SaveServers();
-        }
+    if (!server.active_tls && port >= 1 && port <= 65535) {
+        server.sts_upgrade_port = port;
         this->ConnectionFailed(server, "Server requested an STS upgrade to TLS.");
         return true;
     }
 
     // Cache valid policies learned through verified TLS connections.
-    if (server.config.tls && server.config.verify_tls && duration >= 0) {
-        auto path = "/sts/" + server.active_host;
-        this->config_->Write(path + "/expiry", static_cast<long>(std::time(nullptr) + duration));
-        this->config_->Write(path + "/port", server.config.port);
-        this->config_->Flush();
+    if (server.active_tls && server.active_verify_tls && duration >= 0) {
+        auto path = this->RuntimeHostPath(server.active_host);
+        this->state_->Write(path + "/expiry", static_cast<long>(std::time(nullptr) + duration));
+        this->state_->Write(path + "/port", server.active_port);
+        this->state_->Flush();
+        server.sts_upgrade_port = 0;
     }
     return false;
 }
@@ -568,7 +563,7 @@ bool IrcClientFrame::ApplyStsPolicy(Server &server, const std::string &value) {
 void IrcClientFrame::HandleCapabilityMessage(Server &server, const IrcMessage &message) {
     auto actions = this->session_.HandleCapabilityMessage(server, message);
 
-    // Persist STS through wxConfig, or reconnect immediately for an upgrade.
+    // Persist STS in runtime state, or reconnect immediately for an upgrade.
     if (actions.sts_policy.has_value() && this->ApplyStsPolicy(server, *actions.sts_policy)) {
         return;
     }
@@ -610,9 +605,9 @@ void IrcClientFrame::OnTransportEvent(wxThreadEvent &event) {
         if (this->registration_dialog_ != nullptr && this->registration_server_ == &server) {
             this->registration_dialog_->AppendConsole("TLS connection established.");
         }
-        if (server.config.tls) {
+        if (server.active_tls) {
             this->Append(server, "", "TLS connection established.");
-            if (!server.config.verify_tls && server.config.tls_fingerprint.empty()) {
+            if (!server.active_verify_tls && server.config.tls_fingerprint.empty()) {
                 this->Append(server, "", "WARNING: TLS certificate verification is disabled.");
             }
         }

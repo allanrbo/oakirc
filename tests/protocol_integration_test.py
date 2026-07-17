@@ -142,6 +142,8 @@ joined=1
 count=0
 """)
     config.close()
+    with open(config.name) as original_config_file:
+        original_profile = original_config_file.read()
     state_path = config.name + ".state"
     with open(state_path, "w") as state:
         state.write(f"""[servers/127.0.0.1_{listener.getsockname()[1]}_integration]
@@ -223,6 +225,7 @@ history_since=2026-07-12T09:00:00.000Z
     assert any("CHATHISTORY TARGETS" in line for line in wire)
     assert "history_since=2026-07-12T09:00:00.000Z" in pending_state
     assert "history_since" not in saved_profile
+    assert saved_profile == original_profile, (original_profile, saved_profile)
     assert "history_since=2026-07-12T09:00:00.000Z" not in saved_state
     assert "history_since=" in saved_state
     assert any("CHATHISTORY LATEST #integration" in line for line in wire)

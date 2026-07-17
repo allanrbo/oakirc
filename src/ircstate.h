@@ -133,7 +133,7 @@ struct HistoryTargetsBatch {
     size_t targets = 0;
     size_t bytes = 0;
     bool end = false;
-    bool config_changed = false;
+    bool runtime_changed = false;
 };
 
 struct MultilineBatch {
@@ -159,6 +159,10 @@ struct ServerState {
     std::string certificate_details;
     bool sasl_in_progress = false;
     std::string active_host;
+    long active_port = 0;
+    bool active_tls = false;
+    bool active_verify_tls = true;
+    long sts_upgrade_port = 0;
 
     // Describe the current connection attempt and its deadline.
     std::string connection_stage;
@@ -213,6 +217,7 @@ struct ServerState {
     // Retain history and multiline limits for outgoing requests.
     long history_limit = 1000;
     std::vector<std::string> message_reference_types = {"msgid", "timestamp"};
+    std::vector<std::string> discovered_queries;
     std::string history_since;
     std::string history_targets_lower;
     std::string history_checkpoint_candidate;

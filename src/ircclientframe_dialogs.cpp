@@ -155,7 +155,6 @@ bool IrcClientFrame::ShowAccountRegistration(
                 server.registration_always_on = always_on;
                 server.registration_auto_away = auto_away;
                 this->UpdateServerLabel(server);
-                this->SaveServers();
                 this->Connect(server);
             });
     this->registration_dialog_ = &dialog;
@@ -183,7 +182,6 @@ bool IrcClientFrame::ShowAccountRegistration(
     server.config = std::move(old_config);
     server.password = old_password;
     this->UpdateServerLabel(server);
-    this->SaveServers();
     return false;
 }
 
@@ -410,14 +408,17 @@ void IrcClientFrame::CloseBuffer(Server &server, const std::string &target) {
         this->SendLabeled(server, "PART " + target + " :Closed");
     }
 
-    // Remove the target from both possible persistent lists.
+    // Remove the target from configured and automatically discovered lists.
     auto remove_target = [&](std::vector<std::string> &targets) {
+        auto old_size = targets.size();
         targets.erase(std::remove_if(targets.begin(), targets.end(), [&](const auto &saved) {
             return IrcEquals(saved, target, server.case_mapping);
         }), targets.end());
+        return targets.size() != old_size;
     };
-    remove_target(server.config.channels);
-    remove_target(server.config.queries);
+    bool profile_changed = remove_target(server.config.channels);
+    profile_changed = remove_target(server.config.queries) || profile_changed;
+    bool runtime_changed = remove_target(server.discovered_queries);
 
     // Remove transient state, persist, and select the parent server.
     this->CloseNotification(server, target);
@@ -426,7 +427,12 @@ void IrcClientFrame::CloseBuffer(Server &server, const std::string &target) {
     });
     server.buffers.erase(found);
     this->RebuildMessageIndex(server);
-    this->SaveServers();
+    if (profile_changed) {
+        this->SaveServers();
+    }
+    if (runtime_changed) {
+        this->SaveDiscoveredQueries(server);
+    }
     this->RebuildTree();
     this->tree_->SelectItem(server.tree_item);
 }

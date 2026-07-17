@@ -46,17 +46,22 @@ def main():
     # Arrange
     #
     config = tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False)
-    config.write("""[window]
+    config.write("""[servers]
+count=0
+""")
+    config.close()
+    with open(config.name) as profile:
+        original_profile = profile.read()
+    state_path = config.name + ".state"
+    with open(state_path, "w") as state:
+        state.write("""[window]
 x=30
 y=40
 width=900
 height=600
 channel_width=230
 people_width=210
-[servers]
-count=0
 """)
-    config.close()
     title = "IRC Client - " + os.path.basename(config.name).removesuffix(".conf")
 
     #
@@ -87,7 +92,7 @@ count=0
             client.terminate()
             client.wait(timeout=5)
 
-    saved = read_layout(config.name)
+    saved = read_layout(state_path)
     restarted = subprocess.Popen([sys.argv[1], "--config", config.name])
     try:
         restarted_window = wait_for_window(title)
@@ -98,8 +103,11 @@ count=0
             restarted.terminate()
             restarted.wait(timeout=5)
 
-    restored = read_layout(config.name)
+    restored = read_layout(state_path)
+    with open(config.name) as profile:
+        saved_profile = profile.read()
     os.unlink(config.name)
+    os.unlink(state_path)
 
     #
     # Assert
@@ -112,6 +120,7 @@ count=0
     assert 220 <= saved["people_width"] <= 270, saved
     for name in saved:
         assert abs(restored[name] - saved[name]) <= 2, (saved, restored)
+    assert saved_profile == original_profile
 
 
 if __name__ == "__main__":

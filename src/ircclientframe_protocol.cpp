@@ -85,10 +85,22 @@ void IrcClientFrame::RenameNick(Server &server, const std::string &old_nick, con
         this->RebuildMessageIndex(server);
     }
 
-    // Persist identity changes and refresh the selected people list.
+    // Persist configured and automatically discovered query renames separately.
+    bool discovered_changed = false;
+    for (auto &query : server.discovered_queries) {
+        if (IrcEquals(query, old_nick, server.case_mapping)) {
+            query = new_nick;
+            discovered_changed = true;
+        }
+    }
     if (server.saved && result.config_changed) {
         this->SaveServers();
     }
+    if (server.saved && discovered_changed) {
+        this->SaveDiscoveredQueries(server);
+    }
+
+    // Refresh the selected people list after applying the identity change.
     auto selected = this->SelectedItem();
     if (selected != nullptr && selected->server == &server && !selected->target.empty()) {
         this->UpdatePeople(this->FindBuffer(server, selected->target));
@@ -204,6 +216,9 @@ void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &m
         // Recover known queries and discover conversations missed offline.
         if (this->CanRequestHistory(server)) {
             for (auto &query : server.config.queries) {
+                this->RequestLatestHistory(server, query);
+            }
+            for (auto &query : server.discovered_queries) {
                 this->RequestLatestHistory(server, query);
             }
             auto connected_at = CurrentTimestamp();
@@ -347,8 +362,8 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
             if (targets != server.history_targets_batches.end()) {
                 auto completed = std::move(targets->second);
                 server.history_targets_batches.erase(targets);
-                if (completed.config_changed) {
-                    this->SaveServers();
+                if (completed.runtime_changed) {
+                    this->SaveDiscoveredQueries(server);
                 }
                 if (!completed.end && !completed.oldest_timestamp.empty()) {
                     this->RequestHistoryTargets(server, completed.oldest_timestamp);
@@ -427,13 +442,18 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
             return true;
         }
 
-        auto saved = std::find_if(
+        auto configured = std::find_if(
                 server.config.queries.begin(), server.config.queries.end(), [&](const auto &query) {
                     return IrcEquals(query, target, server.case_mapping);
         });
-        if (server.saved && saved == server.config.queries.end()) {
-            server.config.queries.push_back(target);
-            batch->second.config_changed = true;
+        auto discovered = std::find_if(
+                server.discovered_queries.begin(), server.discovered_queries.end(), [&](const auto &query) {
+                    return IrcEquals(query, target, server.case_mapping);
+        });
+        if (server.saved && configured == server.config.queries.end() &&
+                discovered == server.discovered_queries.end()) {
+            server.discovered_queries.push_back(target);
+            batch->second.runtime_changed = true;
         }
         this->EnsureBuffer(server, target, BufferKind::Query);
         this->RequestHistorySince(server, target, server.history_targets_lower);
@@ -540,9 +560,6 @@ void IrcClientFrame::HandleMembershipMessage(Server &server, const IrcMessage &m
                 buffer->desired_joined = false;
                 buffer->people.clear();
                 this->UpdateBufferLabel(server, message.params[0], *buffer);
-                if (server.saved) {
-                    this->SaveServers();
-                }
             }
             this->Append(
                     server,
@@ -921,13 +938,18 @@ void IrcClientFrame::HandleChatMessage(Server &server, const IrcMessage &message
         auto target = message.params[0];
         if (IrcEquals(target, server.config.nickname, server.case_mapping)) {
             target = message.Nick();
-            auto found = std::find_if(
+            auto configured = std::find_if(
                     server.config.queries.begin(), server.config.queries.end(), [&](const auto &query) {
                         return IrcEquals(query, target, server.case_mapping);
                     });
-            if (server.saved && found == server.config.queries.end()) {
-                server.config.queries.push_back(target);
-                this->SaveServers();
+            auto discovered = std::find_if(
+                    server.discovered_queries.begin(), server.discovered_queries.end(), [&](const auto &query) {
+                        return IrcEquals(query, target, server.case_mapping);
+                    });
+            if (server.saved && configured == server.config.queries.end() &&
+                    discovered == server.discovered_queries.end()) {
+                server.discovered_queries.push_back(target);
+                this->SaveDiscoveredQueries(server);
             }
         }
         auto type = MessageType::Chat;

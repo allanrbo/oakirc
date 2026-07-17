@@ -56,7 +56,14 @@ void IrcClientFrame::Query(Server &server, const std::string &nick) {
     bool new_query = found == server.config.queries.end();
     if (server.saved && new_query) {
         server.config.queries.push_back(nick);
+        server.discovered_queries.erase(std::remove_if(
+                server.discovered_queries.begin(),
+                server.discovered_queries.end(),
+                [&](const auto &query) {
+                    return IrcEquals(query, nick, server.case_mapping);
+                }), server.discovered_queries.end());
         this->SaveServers();
+        this->SaveDiscoveredQueries(server);
     }
     auto &buffer = this->EnsureBuffer(server, nick, BufferKind::Query);
     this->buffer_filter_->SetValue("");

@@ -88,6 +88,8 @@ count=0
 count=0
 """)
     config.close()
+    with open(config.name) as original_config_file:
+        original_profile = original_config_file.read()
 
     #
     # Act
@@ -98,6 +100,8 @@ count=0
         wait_for_window(title)
         assert ping_sent.wait(5)
         timed_out = disconnected.wait(35)
+        with open(config.name) as saved_config_file:
+            saved_profile = saved_config_file.read()
     finally:
         client.terminate()
         client.wait(timeout=5)
@@ -109,6 +113,7 @@ count=0
     # Assert
     #
     assert timed_out, "client did not close the connection after the missing PONG"
+    assert saved_profile == original_profile, (original_profile, saved_profile)
     elapsed = timings["disconnected"] - timings["ping"]
     assert 29 <= elapsed < 35, elapsed
 

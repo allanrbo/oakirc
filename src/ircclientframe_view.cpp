@@ -61,6 +61,13 @@ void IrcClientFrame::RebuildTree() {
                 added.insert(IrcCasefold(target, server->case_mapping));
             }
         }
+        for (auto &target : server->discovered_queries) {
+            auto buffer = this->FindBuffer(*server, target);
+            if (buffer != nullptr) {
+                this->AddBufferTreeItem(*server, target, *buffer);
+                added.insert(IrcCasefold(target, server->case_mapping));
+            }
+        }
 
         // Append transient buffers not present in either saved list.
         for (auto &entry : server->buffers) {
