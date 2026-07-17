@@ -190,12 +190,14 @@ void IrcClientFrame::UpdateTopic() {
             this->FindBuffer(*selected->server, selected->target);
     if (buffer == nullptr || buffer->kind != BufferKind::Channel) {
         this->topic_->ChangeValue("");
+        this->topic_view_button_->Enable(false);
         this->topic_button_->Enable(false);
         return;
     }
 
     this->topic_->ChangeValue(wxString::FromUTF8(
             buffer->topic.empty() ? "No topic is set" : buffer->topic));
+    this->topic_view_button_->Enable(true);
     this->topic_button_->Enable(
             selected->server->state == ConnectionState::Connected &&
             buffer->channel_state == ChannelState::Joined);

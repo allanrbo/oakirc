@@ -30,7 +30,10 @@ def run_server(listener, wire, joined, topic_denied, topic_changed):
                     connection.sendall(b":test 001 topic_test :Welcome\r\n")
                 elif "JOIN #topic" in line:
                     connection.sendall(b":topic_test!u@h JOIN #topic\r\n")
-                    connection.sendall(b":test 332 topic_test #topic :Initial channel topic\r\n")
+                    connection.sendall(
+                        b":test 332 topic_test #topic :Initial channel topic with enough detail "
+                        b"to require a wrapped full topic view, including the final words visible\r\n"
+                    )
                     connection.sendall(b":test 353 topic_test = #topic :topic_test\r\n")
                     connection.sendall(b":test 366 topic_test #topic :End\r\n")
                     joined.set()
@@ -115,7 +118,7 @@ joined=1
 count=0
 """)
     config.close()
-    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(5)]
+    paths = [tempfile.NamedTemporaryFile(suffix=".png", delete=False) for index in range(6)]
     for path in paths:
         path.close()
 
@@ -132,6 +135,18 @@ count=0
         subprocess.run(["xdotool", "mousemove", "--window", window, "100", "106", "click", "1"], check=True)
         time.sleep(0.3)
         initial_topic = capture_topic(window, paths[0].name, paths[1].name)
+
+        subprocess.run(["xdotool", "key", "alt+v"], check=True)
+        topic_window = wait_for_window("Channel Topic")
+        subprocess.run(["import", "-window", topic_window, paths[5].name], check=True)
+        viewed_topic = subprocess.run(
+            ["tesseract", paths[5].name, "stdout", "--psm", "6"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        subprocess.run(["xdotool", "key", "Escape"], check=True)
+        time.sleep(0.2)
 
         subprocess.run(["xdotool", "key", "alt+c"], check=True)
         wait_for_window("Change Topic")
@@ -185,6 +200,7 @@ count=0
     # Assert
     #
     assert "initial channel topic" in initial_topic.lower(), initial_topic
+    assert "final words visible" in viewed_topic.lower(), viewed_topic
     assert "not a channel operator" in topic_error.lower(), (topic_error, wire)
     assert any("TOPIC #topic :Updated channel topic" in line for line in wire)
     assert "updated channel topic" in updated_topic.lower(), updated_topic

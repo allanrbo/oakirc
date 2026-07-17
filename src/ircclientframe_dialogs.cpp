@@ -268,6 +268,44 @@ void IrcClientFrame::OnJoinChannel(wxCommandEvent &event) {
     }
 }
 
+void IrcClientFrame::OnViewTopic(wxCommandEvent &event) {
+    // Find the channel represented by the enabled topic controls.
+    auto selected = this->SelectedItem();
+    if (selected == nullptr || selected->target.empty()) {
+        return;
+    }
+    auto buffer = this->FindBuffer(*selected->server, selected->target);
+    if (buffer == nullptr || buffer->kind != BufferKind::Channel) {
+        return;
+    }
+
+    // Show the complete topic in a selectable, word-wrapped native control.
+    wxDialog dialog(
+            this,
+            wxID_ANY,
+            "Channel Topic",
+            wxDefaultPosition,
+            wxDefaultSize,
+            wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+    auto *content = new wxBoxSizer(wxVERTICAL);
+    content->Add(new wxStaticText(
+            &dialog, wxID_ANY, "Topic for " + wxString::FromUTF8(selected->target) + ":"),
+            0, wxLEFT | wxRIGHT | wxTOP, 12);
+    auto *topic = new wxTextCtrl(
+            &dialog,
+            wxID_ANY,
+            wxString::FromUTF8(buffer->topic.empty() ? "No topic is set." : buffer->topic),
+            wxDefaultPosition,
+            wxSize(520, 160),
+            wxTE_MULTILINE | wxTE_READONLY | wxTE_WORDWRAP);
+    content->Add(topic, 1, wxEXPAND | wxALL, 12);
+    content->Add(dialog.CreateSeparatedButtonSizer(wxOK), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+    dialog.SetSizerAndFit(content);
+    dialog.SetMinSize(dialog.GetSize());
+    dialog.CentreOnParent();
+    dialog.ShowModal();
+}
+
 void IrcClientFrame::OnChangeTopic(wxCommandEvent &event) {
     // Require the joined channel represented by the enabled topic button.
     auto selected = this->SelectedItem();

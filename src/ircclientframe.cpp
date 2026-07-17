@@ -196,6 +196,10 @@ void IrcClientFrame::CreateContent() {
     this->topic_ = new wxTextCtrl(chat_panel, wxID_ANY, wxEmptyString,
             wxDefaultPosition, wxDefaultSize, wxTE_READONLY);
     topic_sizer->Add(this->topic_, 1, wxEXPAND | wxRIGHT, 4);
+    this->topic_view_button_ = new wxButton(chat_panel, wxID_ANY, "&View...");
+    this->topic_view_button_->Enable(false);
+    this->topic_view_button_->Bind(wxEVT_BUTTON, &IrcClientFrame::OnViewTopic, this);
+    topic_sizer->Add(this->topic_view_button_, 0, wxRIGHT, 4);
     this->topic_button_ = new wxButton(chat_panel, wxID_ANY, "&Change...");
     this->topic_button_->Enable(false);
     this->topic_button_->Bind(wxEVT_BUTTON, &IrcClientFrame::OnChangeTopic, this);

@@ -32,6 +32,7 @@ private:
     wxTreeCtrl *tree_;
     wxSearchCtrl *buffer_filter_;
     wxTextCtrl *topic_;
+    wxButton *topic_view_button_;
     wxButton *topic_button_;
     TranscriptTextCtrl *chat_output_;
     wxTextCtrl *input_;
@@ -273,6 +274,7 @@ private:
             const std::string &account);
     void OnShowCertificate(wxCommandEvent &event);
     void OnJoinChannel(wxCommandEvent &event);
+    void OnViewTopic(wxCommandEvent &event);
     void OnChangeTopic(wxCommandEvent &event);
     void OnProtocolTrace(wxCommandEvent &event);
     void ShowProtocolTrace(Server &server);
