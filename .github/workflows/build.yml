@@ -23,6 +23,31 @@ jobs:
       - name: Package
         run: cpack --config build-linux/project-build/CPackConfig.cmake -D CPACK_GENERATOR=TGZ
 
+  security:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake libgtk-3-dev libnotify-dev \
+            libsecret-1-dev libssl-dev
+      - name: Configure sanitizers and fuzzing
+        run: >-
+          cmake -S . -B build-security -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          -DENABLE_SANITIZERS=ON -DENABLE_FUZZING=ON
+      - name: Build
+        run: cmake --build build-security --parallel 8
+      - name: Run unit tests
+        run: >-
+          ctest --test-dir build-security/project-build --output-on-failure
+          -R '^(ircmessage_test|ircsession_test|saslclient_test|localhistory_test)$'
+      - name: Fuzz IRC messages
+        run: >-
+          build-security/project-build/ircmessage_fuzz
+          -max_total_time=15 -max_len=2048 tests/fuzz_corpus
+
   macos:
     runs-on: macos-15
     steps:
