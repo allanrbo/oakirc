@@ -260,7 +260,19 @@ void IrcClientFrame::StartConnection(Server &server) {
     server.cap_ended = false;
     server.sasl_in_progress = false;
     server.sasl_password_available = server.password.GetSize() != 0;
+    server.sasl_scram_available = server.sasl_password_available &&
+            std::all_of(
+                    server.config.account.begin(),
+                    server.config.account.end(),
+                    [](unsigned char byte) { return byte >= 0x20 && byte <= 0x7e; }) &&
+            std::all_of(
+                    static_cast<const char *>(server.password.GetData()),
+                    static_cast<const char *>(server.password.GetData()) + server.password.GetSize(),
+                    [](unsigned char byte) { return byte >= 0x20 && byte <= 0x7e; });
     server.sasl_mechanism.clear();
+    server.scram.reset();
+    server.sasl_challenge.clear();
+    server.sasl_challenge_count = 0;
     server.last_received = std::chrono::steady_clock::now();
     server.ping_token.clear();
     server.ping_ms = -1;
@@ -648,6 +660,84 @@ void IrcClientFrame::SendSaslResponse(Server &server) {
     if (encoded.size() % 400 == 0) {
         this->Send(server, "AUTHENTICATE +");
     }
+    wxSecretValue::Wipe(encoded.size(), encoded.data());
+}
+
+void IrcClientFrame::HandleSaslChallenge(Server &server, const std::string &chunk) {
+    // Reassemble one base64 response using IRC's fixed 400-byte continuation rule.
+    if (chunk != "+") {
+        if (chunk.size() > 400 || server.sasl_challenge.size() + chunk.size() > 8192) {
+            this->Disconnect(server, "Server exceeded the SASL challenge safety limit.");
+            return;
+        }
+        server.sasl_challenge += chunk;
+        if (chunk.size() == 400) {
+            return;
+        }
+    }
+
+    // PLAIN and EXTERNAL have a single empty initial challenge.
+    if (server.sasl_mechanism != "SCRAM-SHA-256") {
+        if (chunk != "+" || !server.sasl_challenge.empty()) {
+            this->Disconnect(server, "The server sent an unexpected SASL challenge.");
+            return;
+        }
+        this->SendSaslResponse(server);
+        return;
+    }
+
+    // Decode non-empty SCRAM challenges after their final IRC chunk.
+    std::string challenge;
+    if (!server.sasl_challenge.empty() &&
+            !SaslBase64Decode(server.sasl_challenge, challenge)) {
+        this->Disconnect(server, "The server sent invalid base64 during SCRAM authentication.");
+        return;
+    }
+    server.sasl_challenge.clear();
+
+    std::string response;
+    std::string error;
+    if (server.sasl_challenge_count == 0) {
+        auto nonce = GenerateScramNonce();
+        if (!challenge.empty() || nonce.empty()) {
+            this->Disconnect(server, "Could not begin SCRAM authentication.");
+            return;
+        }
+        server.scram = std::make_unique<ScramSha256Client>();
+        response = server.scram->Start(server.config.account, nonce);
+    } else if (server.sasl_challenge_count == 1) {
+        if (!server.scram->Continue(
+                    challenge,
+                    static_cast<const char *>(server.password.GetData()),
+                    server.password.GetSize(),
+                    response,
+                    error)) {
+            this->Disconnect(server, wxString::FromUTF8(error));
+            return;
+        }
+    } else if (server.sasl_challenge_count == 2) {
+        if (!server.scram->Finish(challenge, error)) {
+            this->Disconnect(server, wxString::FromUTF8(error));
+            return;
+        }
+        ++server.sasl_challenge_count;
+        this->Send(server, "AUTHENTICATE +");
+        return;
+    } else {
+        this->Disconnect(server, "The server sent too many SCRAM challenges.");
+        return;
+    }
+    ++server.sasl_challenge_count;
+
+    // Base64-encode and frame the next SCRAM response for IRC.
+    auto encoded = SaslBase64Encode(response);
+    for (size_t offset = 0; offset < encoded.size(); offset += 400) {
+        this->Send(server, "AUTHENTICATE " + encoded.substr(offset, 400));
+    }
+    if (encoded.size() % 400 == 0) {
+        this->Send(server, "AUTHENTICATE +");
+    }
+    wxSecretValue::Wipe(response.size(), response.data());
     wxSecretValue::Wipe(encoded.size(), encoded.data());
 }
 

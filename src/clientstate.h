@@ -12,6 +12,7 @@
 
 #include "ircstate.h"
 #include "irctransport.h"
+#include "saslclient.h"
 
 struct Server : ServerState {
     // Own wxWidgets transport, credential, timer, and tree resources.
@@ -19,6 +20,9 @@ struct Server : ServerState {
     std::unique_ptr<IrcTransport> transport;
     wxSecretValue password;
     wxSecretValue registration_password;
+    std::unique_ptr<ScramSha256Client> scram;
+    std::string sasl_challenge;
+    int sasl_challenge_count = 0;
     std::unique_ptr<wxTimer> reconnect_timer;
     bool delete_after_transport_shutdown = false;
     wxTreeItemId tree_item;

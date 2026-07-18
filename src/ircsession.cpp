@@ -560,7 +560,7 @@ IrcMessageRoute IrcSession::RouteMessage(
             (message.command == "433" && server.state == ConnectionState::Connecting) ||
             message.command == "CAP" ||
             (message.command == "AUTHENTICATE" && server.sasl_in_progress &&
-                    !message.params.empty() && message.params[0] == "+") ||
+                    !message.params.empty()) ||
             (message.command == "903" && server.sasl_in_progress) ||
             ((message.command == "902" || message.command == "904" || message.command == "905" ||
                     message.command == "906" || message.command == "907") && server.sasl_in_progress &&
@@ -811,6 +811,8 @@ IrcSessionActions IrcSession::HandleCapabilityMessage(
             // Prefer the configured client certificate, then use the password fallback.
             if (!server.config.client_certificate.empty() && offers("EXTERNAL")) {
                 server.sasl_mechanism = "EXTERNAL";
+            } else if (server.sasl_scram_available && offers("SCRAM-SHA-256")) {
+                server.sasl_mechanism = "SCRAM-SHA-256";
             } else if (server.sasl_password_available && (offered.empty() || offers("PLAIN"))) {
                 server.sasl_mechanism = "PLAIN";
             } else {

@@ -67,6 +67,31 @@ bool TestExternalSaslSelection() {
            Check(server.sasl_mechanism == "EXTERNAL", "selected SASL mechanism was not retained");
 }
 
+bool TestScramSaslSelection() {
+    //
+    // Arrange
+    //
+    IrcSession session;
+    ServerState server;
+    server.config.account = "allan";
+    server.sasl_password_available = true;
+    server.sasl_scram_available = true;
+    session.HandleCapabilityMessage(
+            server, IrcMessage::Parse(":server CAP * LS :sasl=PLAIN,SCRAM-SHA-256"));
+
+    //
+    // Act
+    //
+    auto actions = session.HandleCapabilityMessage(
+            server, IrcMessage::Parse(":server CAP * ACK :sasl"));
+
+    //
+    // Assert
+    //
+    return Check(actions.lines.size() == 1 && actions.lines[0] == "AUTHENTICATE SCRAM-SHA-256",
+                   "password authentication did not prefer SCRAM-SHA-256");
+}
+
 bool TestReadMarkers() {
     //
     // Arrange
@@ -430,7 +455,7 @@ bool TestBufferCaseMapping() {
 }  // namespace
 
 int main() {
-    if (!TestCapabilityNegotiation() || !TestExternalSaslSelection() ||
+    if (!TestCapabilityNegotiation() || !TestExternalSaslSelection() || !TestScramSaslSelection() ||
             !TestChannelStateAndModes() || !TestHistoryRequest() ||
             !TestHistoricalMessageRouting() || !TestSelfJoinVisibility() || !TestWhoxUserState() ||
             !TestPeopleRemainSorted() || !TestMalformedSaslFailure() || !TestMessageIndex() ||

@@ -164,13 +164,17 @@ void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &m
         return;
     }
     if (message.command == "AUTHENTICATE" && server.sasl_in_progress &&
-            !message.params.empty() && message.params[0] == "+") {
-        this->SendSaslResponse(server);
+            !message.params.empty()) {
+        this->HandleSaslChallenge(server, message.params[0]);
         return;
     }
 
     // Finish or abort registration after SASL completes.
     if (message.command == "903" && server.sasl_in_progress) {
+        if (server.sasl_mechanism == "SCRAM-SHA-256" && server.sasl_challenge_count != 3) {
+            this->Disconnect(server, "The server completed SCRAM without proving its identity.");
+            return;
+        }
         server.sasl_in_progress = false;
         server.connection_stage = "IRC registration";
         server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);

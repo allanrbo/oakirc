@@ -105,10 +105,13 @@ add_library(ircprotocol
     src/ircsession.cpp
     src/ircsession.h
     src/ircstate.h
+    src/saslclient.cpp
+    src/saslclient.h
     src/serverconfig.h
 )
 
 target_include_directories(ircprotocol PUBLIC src)
+target_link_libraries(ircprotocol PUBLIC OpenSSL::Crypto)
 
 # Keep local JSONL persistence portable and independently testable.
 add_library(localhistory
@@ -161,6 +164,9 @@ if(BUILD_TESTING)
     add_executable(ircsession_test tests/ircsession_test.cpp)
     target_link_libraries(ircsession_test PRIVATE ircprotocol)
     add_test(NAME ircsession_test COMMAND ircsession_test)
+    add_executable(saslclient_test tests/saslclient_test.cpp)
+    target_link_libraries(saslclient_test PRIVATE ircprotocol)
+    add_test(NAME saslclient_test COMMAND saslclient_test)
     add_executable(localhistory_test tests/localhistory_test.cpp)
     target_link_libraries(localhistory_test PRIVATE localhistory)
     add_test(NAME localhistory_test COMMAND localhistory_test)

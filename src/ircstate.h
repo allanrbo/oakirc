@@ -169,6 +169,7 @@ struct ServerState {
     std::string certificate_details;
     bool sasl_in_progress = false;
     bool sasl_password_available = false;
+    bool sasl_scram_available = false;
     std::string sasl_mechanism;
     std::string active_host;
     long active_port = 0;
