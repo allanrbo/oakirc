@@ -61,6 +61,19 @@ The first build downloads and builds wxWidgets 3.2.8, installing it under the pl
 
 Set `-DCMAKE_BUILD_TYPE=Debug` during the initial configure (with your per-OS build directory) if you prefer a debug wxWidgets build; the cached libraries match whatever configuration you build first.
 
+The Linux build runs the complete unit and headless GUI suite with:
+
+    ctest --test-dir build-linux/project-build --output-on-failure
+
+Clang builds can opt into AddressSanitizer, UndefinedBehaviorSanitizer, and the
+IRC parser fuzz target:
+
+    cmake -S . -B build-security -DCMAKE_BUILD_TYPE=Debug \
+        -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+        -DENABLE_SANITIZERS=ON -DENABLE_FUZZING=ON
+    cmake --build build-security --parallel 8
+    build-security/project-build/ircmessage_fuzz -max_total_time=15 tests/fuzz_corpus
+
 ### Local Ergo server
 
 Download and run Ergo from `/tmp`:
