@@ -209,6 +209,7 @@ if(BUILD_TESTING)
         find_program(IMAGEMAGICK_IMPORT import)
         find_program(TESSERACT tesseract)
         find_program(XPROP xprop)
+        find_program(OPENSSL_EXECUTABLE openssl)
         if(Python3_Interpreter_FOUND AND XVFB_RUN AND XDOTOOL AND IMAGEMAGICK_IMPORT AND TESSERACT)
             add_library(slow_resolver SHARED tests/slow_resolver.cpp)
             add_test(
@@ -280,6 +281,15 @@ if(BUILD_TESTING)
                         $<TARGET_FILE:ircclient>
             )
             set_tests_properties(proxy_integration_test PROPERTIES TIMEOUT 20)
+            if(OPENSSL_EXECUTABLE)
+                add_test(
+                    NAME tls_integration_test
+                    COMMAND ${Python3_EXECUTABLE}
+                            ${CMAKE_CURRENT_SOURCE_DIR}/tests/tls_integration_test.py
+                            $<TARGET_FILE:ircclient>
+                )
+                set_tests_properties(tls_integration_test PROPERTIES TIMEOUT 35)
+            endif()
             add_test(
                 NAME local_history_integration_test
                 COMMAND ${Python3_EXECUTABLE}
