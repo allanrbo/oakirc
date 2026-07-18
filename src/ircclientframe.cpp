@@ -434,6 +434,17 @@ void IrcClientFrame::LoadServers() {
         server.tls_fingerprint = this->config_->Read(path + "/tls_fingerprint", "").ToStdString(wxMBConvUTF8());
         server.client_certificate = this->config_->Read(path + "/client_certificate", "").ToStdString(wxMBConvUTF8());
         server.client_key = this->config_->Read(path + "/client_key", "").ToStdString(wxMBConvUTF8());
+        server.proxy_type = this->config_->Read(path + "/proxy_type", "").ToStdString(wxMBConvUTF8());
+        server.proxy_host = this->config_->Read(path + "/proxy_host", "").ToStdString(wxMBConvUTF8());
+        server.proxy_port = this->config_->ReadLong(path + "/proxy_port", 0);
+        if (server.proxy_type != "socks5" && server.proxy_type != "http") {
+            server.proxy_type.clear();
+        }
+        if (!server.proxy_type.empty() &&
+                (server.proxy_host.empty() || server.proxy_port < 1 || server.proxy_port > 65535)) {
+            malformed_server = true;
+            continue;
+        }
         if (server.name.empty() || server.host.empty() || server.nickname.empty() ||
                 server.port < 1 || server.port > 65535) {
             malformed_server = true;
@@ -538,6 +549,11 @@ void IrcClientFrame::SaveServers() {
         this->config_->Write(path + "/tls_fingerprint", wxString::FromUTF8(server->config.tls_fingerprint));
         this->config_->Write(path + "/client_certificate", wxString::FromUTF8(server->config.client_certificate));
         this->config_->Write(path + "/client_key", wxString::FromUTF8(server->config.client_key));
+        if (!server->config.proxy_type.empty()) {
+            this->config_->Write(path + "/proxy_type", wxString::FromUTF8(server->config.proxy_type));
+            this->config_->Write(path + "/proxy_host", wxString::FromUTF8(server->config.proxy_host));
+            this->config_->Write(path + "/proxy_port", server->config.proxy_port);
+        }
         this->config_->Write(path + "/desired_connected", server->desired_connected);
 
         // Persist channels in tree order together with their desired membership.

@@ -48,6 +48,9 @@ private:
     wxTextCtrl *tls_fingerprint_;
     wxTextCtrl *client_certificate_;
     wxTextCtrl *client_key_;
+    wxChoice *proxy_type_;
+    wxTextCtrl *proxy_host_;
+    wxTextCtrl *proxy_port_;
 
     bool Validate(bool registering);
     void UseRegisteredAccount(const ServerConfig &server, const wxSecretValue &password);

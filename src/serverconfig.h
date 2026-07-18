@@ -19,6 +19,11 @@ struct ServerConfig {
     std::string client_certificate;
     std::string client_key;
 
+    // Optional unauthenticated proxy tunnel.
+    std::string proxy_type;
+    std::string proxy_host;
+    int proxy_port = 0;
+
     // Conversations restored when this server reconnects.
     std::vector<std::string> channels;
     std::vector<std::string> queries;

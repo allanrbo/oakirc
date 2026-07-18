@@ -292,6 +292,9 @@ void IrcClientFrame::StartConnection(Server &server) {
     transport_config.tls_fingerprint = server.config.tls_fingerprint;
     transport_config.client_certificate = server.config.client_certificate;
     transport_config.client_key = server.config.client_key;
+    transport_config.proxy_type = server.config.proxy_type;
+    transport_config.proxy_host = server.config.proxy_host;
+    transport_config.proxy_port = server.config.proxy_port;
     server.transport->Connect(std::move(transport_config), ++server.transport_generation);
 }
 

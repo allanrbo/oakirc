@@ -76,6 +76,33 @@ ServerDialog::ServerDialog(
     fields->Add(new wxStaticText(this, wxID_ANY, "Client private key"), 0, wxALIGN_CENTER_VERTICAL);
     this->client_key_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(server.client_key));
     fields->Add(this->client_key_, 1, wxEXPAND);
+
+    // Keep proxy configuration limited to unauthenticated tunnel endpoints.
+    fields->Add(new wxStaticText(this, wxID_ANY, "Proxy"), 0, wxALIGN_CENTER_VERTICAL);
+    this->proxy_type_ = new wxChoice(this, wxID_ANY);
+    this->proxy_type_->Append("None");
+    this->proxy_type_->Append("SOCKS5");
+    this->proxy_type_->Append("HTTP CONNECT");
+    this->proxy_type_->SetSelection(server.proxy_type == "socks5" ? 1 : server.proxy_type == "http" ? 2 : 0);
+    fields->Add(this->proxy_type_, 1, wxEXPAND);
+    fields->Add(new wxStaticText(this, wxID_ANY, "Proxy host"), 0, wxALIGN_CENTER_VERTICAL);
+    this->proxy_host_ = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(server.proxy_host));
+    fields->Add(this->proxy_host_, 1, wxEXPAND);
+    fields->Add(new wxStaticText(this, wxID_ANY, "Proxy port"), 0, wxALIGN_CENTER_VERTICAL);
+    this->proxy_port_ = new wxTextCtrl(
+            this,
+            wxID_ANY,
+            server.proxy_port == 0 ? wxString() : wxString(std::to_string(server.proxy_port)));
+    fields->Add(this->proxy_port_, 1, wxEXPAND);
+    auto update_proxy_fields = [this]() {
+        auto enabled = this->proxy_type_->GetSelection() != 0;
+        this->proxy_host_->Enable(enabled);
+        this->proxy_port_->Enable(enabled);
+    };
+    update_proxy_fields();
+    this->proxy_type_->Bind(wxEVT_CHOICE, [update_proxy_fields](wxCommandEvent &event) {
+        update_proxy_fields();
+    });
     sizer->Add(tls_options, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
     this->tls_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &event) {
         this->verify_tls_->Enable(this->tls_->GetValue());
@@ -121,6 +148,12 @@ ServerConfig ServerDialog::GetServer() const {
     server.tls_fingerprint = this->tls_fingerprint_->GetValue().ToStdString(wxMBConvUTF8());
     server.client_certificate = this->client_certificate_->GetValue().ToStdString(wxMBConvUTF8());
     server.client_key = this->client_key_->GetValue().ToStdString(wxMBConvUTF8());
+    server.proxy_type = this->proxy_type_->GetSelection() == 1 ? "socks5" :
+            this->proxy_type_->GetSelection() == 2 ? "http" : "";
+    server.proxy_host = this->proxy_host_->GetValue().ToStdString(wxMBConvUTF8());
+    long proxy_port = 0;
+    this->proxy_port_->GetValue().ToLong(&proxy_port);
+    server.proxy_port = proxy_port;
     return server;
 }
 
@@ -181,6 +214,15 @@ bool ServerDialog::Validate(bool registering) {
     }
     if (this->client_certificate_->GetValue().empty() != this->client_key_->GetValue().empty()) {
         wxMessageBox("Client certificate and private key must both be filled in.",
+                "Invalid Server", wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    long proxy_port;
+    if (this->proxy_type_->GetSelection() != 0 &&
+            (this->proxy_host_->GetValue().empty() ||
+                    !this->proxy_port_->GetValue().ToLong(&proxy_port) ||
+                    proxy_port < 1 || proxy_port > 65535)) {
+        wxMessageBox("A proxy requires a host and a port between 1 and 65535.",
                 "Invalid Server", wxOK | wxICON_ERROR, this);
         return false;
     }

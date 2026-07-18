@@ -324,15 +324,20 @@ std::vector<std::string> IrcTransport::TakeLines(unsigned long generation) {
 std::vector<std::unique_ptr<wxSockAddress>> IrcTransport::Resolve(
         const Command &command,
         std::string &error) {
+    auto resolve_host = command.config.proxy_type.empty() ?
+            command.config.host : command.config.proxy_host;
+    auto resolve_port = command.config.proxy_type.empty() ?
+            command.config.port : command.config.proxy_port;
+
     // Reuse one unresolved request so repeated reconnects cannot accumulate stuck threads.
-    bool start_request = this->resolver_ == nullptr || this->resolver_->host != command.config.host;
+    bool start_request = this->resolver_ == nullptr || this->resolver_->host != resolve_host;
     if (!start_request) {
         std::lock_guard<std::mutex> lock(this->resolver_->mutex);
         start_request = this->resolver_->done;
     }
     if (start_request) {
         this->resolver_ = std::make_shared<ResolverRequest>();
-        this->resolver_->host = command.config.host;
+        this->resolver_->host = resolve_host;
         auto request = this->resolver_;
         std::thread([request]() {
             addrinfo hints = {};
@@ -382,13 +387,13 @@ std::vector<std::unique_ptr<wxSockAddress>> IrcTransport::Resolve(
             return {};
         }
         if (std::chrono::steady_clock::now() >= deadline) {
-            error = "DNS lookup timed out for " + command.config.host + ".";
+            error = "DNS lookup timed out for " + resolve_host + ".";
             return {};
         }
         request->condition.wait_for(lock, std::chrono::milliseconds(100));
     }
     if (request->addresses.empty()) {
-        error = "DNS lookup failed for " + command.config.host + ".";
+        error = "DNS lookup failed for " + resolve_host + ".";
         return {};
     }
 
@@ -397,14 +402,14 @@ std::vector<std::unique_ptr<wxSockAddress>> IrcTransport::Resolve(
     for (auto &resolved : request->addresses) {
         if (resolved.family == AF_INET) {
             auto address = std::make_unique<wxIPV4address>();
-            if (address->Hostname(resolved.ipv4) && address->Service(command.config.port)) {
+            if (address->Hostname(resolved.ipv4) && address->Service(resolve_port)) {
                 result.push_back(std::move(address));
             }
         }
 #if wxUSE_IPV6
         if (resolved.family == AF_INET6) {
             auto address = std::make_unique<wxIPV6address>();
-            if (address->Hostname(resolved.ipv6.data()) && address->Service(command.config.port)) {
+            if (address->Hostname(resolved.ipv6.data()) && address->Service(resolve_port)) {
                 result.push_back(std::move(address));
             }
         }
@@ -413,8 +418,154 @@ std::vector<std::unique_ptr<wxSockAddress>> IrcTransport::Resolve(
     if (!result.empty()) {
         return result;
     }
-    error = "Could not use the resolved address for " + command.config.host + ".";
+    error = "Could not use the resolved address for " + resolve_host + ".";
     return {};
+}
+
+bool IrcTransport::ProxyWrite(
+        Connection &connection,
+        const std::string &data,
+        unsigned long generation,
+        std::string &error) {
+    size_t offset = 0;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (offset < data.size()) {
+        if (this->Cancelled(generation)) {
+            error = "Connection cancelled.";
+            return false;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            error = "Proxy write timed out.";
+            return false;
+        }
+        auto count = ::send(
+                connection.socket->GetSocket(),
+                data.data() + offset,
+                static_cast<int>(data.size() - offset),
+                0);
+        if (count < 0 && SocketWouldBlock()) {
+            connection.socket->WaitForWrite(0, 100);
+            continue;
+        }
+        if (count <= 0) {
+            error = "Proxy connection closed while writing.";
+            return false;
+        }
+        offset += count;
+    }
+    return true;
+}
+
+bool IrcTransport::ProxyRead(
+        Connection &connection,
+        size_t size,
+        unsigned long generation,
+        std::string &data,
+        std::string &error) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (data.size() < size) {
+        if (this->Cancelled(generation)) {
+            error = "Connection cancelled.";
+            return false;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            error = "Proxy response timed out.";
+            return false;
+        }
+        std::array<char, 512> buffer;
+        auto wanted = std::min(buffer.size(), size - data.size());
+        auto count = ::recv(
+                connection.socket->GetSocket(), buffer.data(), static_cast<int>(wanted), 0);
+        if (count < 0 && SocketWouldBlock()) {
+            connection.socket->WaitForRead(0, 100);
+            continue;
+        }
+        if (count <= 0) {
+            error = "Proxy connection closed while reading.";
+            return false;
+        }
+        data.append(buffer.data(), count);
+    }
+    return true;
+}
+
+bool IrcTransport::OpenProxyTunnel(
+        Connection &connection,
+        const Command &command,
+        std::string &error) {
+    if (command.config.proxy_type == "socks5") {
+        // Negotiate an unauthenticated SOCKS5 connection using proxy-side DNS.
+        if (!this->ProxyWrite(connection, std::string("\x05\x01\x00", 3), command.generation, error)) {
+            return false;
+        }
+        std::string greeting;
+        if (!this->ProxyRead(connection, 2, command.generation, greeting, error) ||
+                greeting != std::string("\x05\x00", 2)) {
+            error = "SOCKS5 proxy does not allow unauthenticated connections.";
+            return false;
+        }
+        if (command.config.host.empty() || command.config.host.size() > 255) {
+            error = "IRC hostname is too long for SOCKS5.";
+            return false;
+        }
+        std::string request("\x05\x01\x00\x03", 4);
+        request += static_cast<char>(command.config.host.size());
+        request += command.config.host;
+        request += static_cast<char>((command.config.port >> 8) & 0xff);
+        request += static_cast<char>(command.config.port & 0xff);
+        if (!this->ProxyWrite(connection, request, command.generation, error)) {
+            return false;
+        }
+        std::string reply;
+        if (!this->ProxyRead(connection, 4, command.generation, reply, error) ||
+                static_cast<unsigned char>(reply[0]) != 5 || reply[1] != 0) {
+            error = "SOCKS5 proxy rejected the IRC connection.";
+            return false;
+        }
+        size_t address_size = 0;
+        auto address_type = static_cast<unsigned char>(reply[3]);
+        if (address_type == 1) {
+            address_size = 4;
+        } else if (address_type == 4) {
+            address_size = 16;
+        } else if (address_type == 3) {
+            if (!this->ProxyRead(connection, 5, command.generation, reply, error)) {
+                return false;
+            }
+            address_size = static_cast<unsigned char>(reply[4]);
+        } else {
+            error = "SOCKS5 proxy returned an invalid address type.";
+            return false;
+        }
+        return this->ProxyRead(
+                connection, reply.size() + address_size + 2, command.generation, reply, error);
+    }
+
+    // Establish an unauthenticated HTTP CONNECT tunnel and bound its response headers.
+    auto authority = command.config.host.find(':') == std::string::npos ? command.config.host :
+            "[" + command.config.host + "]";
+    authority += ":" + std::to_string(command.config.port);
+    auto request = "CONNECT " + authority + " HTTP/1.1\r\nHost: " + authority + "\r\n\r\n";
+    if (!this->ProxyWrite(connection, request, command.generation, error)) {
+        return false;
+    }
+    std::string response;
+    while (response.find("\r\n\r\n") == std::string::npos && response.size() < 8192) {
+        if (!this->ProxyRead(connection, response.size() + 1, command.generation, response, error)) {
+            return false;
+        }
+    }
+    auto line_end = response.find("\r\n");
+    auto status = response.substr(0, line_end);
+    bool connected = status.size() >= 12 &&
+            (status.rfind("HTTP/1.0 ", 0) == 0 || status.rfind("HTTP/1.1 ", 0) == 0) &&
+            status.compare(9, 3, "200") == 0 && (status.size() == 12 || status[12] == ' ');
+    if (response.find("\r\n\r\n") == std::string::npos ||
+            !connected) {
+        error = "HTTP proxy rejected the IRC connection.";
+        return false;
+    }
+    return true;
 }
 
 std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
@@ -469,6 +620,10 @@ std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
     // Keep subsequent plain and TLS IO nonblocking without registering GTK events.
     if (!SetNonblocking(connection->socket->GetSocket())) {
         error = "Could not configure the TCP connection.";
+        return nullptr;
+    }
+    if (!command.config.proxy_type.empty() &&
+            !this->OpenProxyTunnel(*connection, command, error)) {
         return nullptr;
     }
     if (!command.config.tls) {

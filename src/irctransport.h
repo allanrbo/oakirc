@@ -20,6 +20,9 @@ struct IrcTransportConfig {
     std::string tls_fingerprint;
     std::string client_certificate;
     std::string client_key;
+    std::string proxy_type;
+    std::string proxy_host;
+    long proxy_port = 0;
 };
 
 class wxSockAddress;
@@ -101,6 +104,18 @@ private:
             const Command &command,
             std::string &error);
     std::unique_ptr<Connection> Open(const Command &command, std::string &error);
+    bool OpenProxyTunnel(Connection &connection, const Command &command, std::string &error);
+    bool ProxyWrite(
+            Connection &connection,
+            const std::string &data,
+            unsigned long generation,
+            std::string &error);
+    bool ProxyRead(
+            Connection &connection,
+            size_t size,
+            unsigned long generation,
+            std::string &data,
+            std::string &error);
     bool Write(
             Connection &connection,
             const std::string &line,
