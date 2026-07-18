@@ -1,6 +1,7 @@
 #include <wx/cmdline.h>
 #include <wx/fileconf.h>
 #include <wx/filename.h>
+#include <wx/snglinst.h>
 #include <wx/stdpaths.h>
 #include <wx/wx.h>
 
@@ -69,6 +70,22 @@ public:
             return false;
         }
 
+        // Prevent concurrent writers from sharing one profile and its runtime files.
+        auto profile_id = ProfileHistoryDirectory(
+                config_file.GetFullPath().ToStdString(wxMBConvUTF8()));
+        if (!this->instance_checker_.Create(
+                    "ircclient-" + wxString::FromUTF8(profile_id), config_file.GetPath())) {
+            wxLogError("Could not create the profile lock.");
+            return false;
+        }
+        if (this->instance_checker_.IsAnotherRunning()) {
+            wxMessageBox(
+                    "This IRC client profile is already open.",
+                    "Profile Already Open",
+                    wxOK | wxICON_ERROR);
+            return false;
+        }
+
         // Install the file-backed config as wxWidgets' application config.
         auto empty = wxEmptyString;
         auto *config = new wxFileConfig(
@@ -109,6 +126,7 @@ public:
 private:
     wxString config_option_;
     bool custom_config_ = false;
+    wxSingleInstanceChecker instance_checker_;
 };
 
 wxIMPLEMENT_APP(IrcClientApp);
