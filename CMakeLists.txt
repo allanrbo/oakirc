@@ -219,6 +219,13 @@ if(BUILD_TESTING)
             )
             set_tests_properties(protocol_integration_test PROPERTIES TIMEOUT 20)
             add_test(
+                NAME message_actions_integration_test
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/message_actions_integration_test.py
+                        $<TARGET_FILE:ircclient>
+            )
+            set_tests_properties(message_actions_integration_test PROPERTIES TIMEOUT 20)
+            add_test(
                 NAME protocol_trace_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/protocol_trace_integration_test.py

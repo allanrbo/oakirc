@@ -33,6 +33,14 @@ public:
     ~IrcClientFrame() override;
 
 private:
+    struct RenderedMessageRange {
+        long start = 0;
+        long end = 0;
+        std::string message_id;
+        std::string sender;
+        std::string target;
+    };
+
     // Own the persistent config and primary widgets.
     wxConfigBase *config_;
     std::string config_path_;
@@ -65,6 +73,7 @@ private:
     long completion_start_ = -1;
     long completion_end_ = -1;
     std::string rendered_date_;
+    std::vector<RenderedMessageRange> rendered_message_ranges_;
     std::string connection_status_;
     std::string typing_indicator_;
     std::string search_query_;
@@ -179,6 +188,7 @@ private:
     void OnChatScroll(wxScrollWinEvent &event);
     void OnChatSize(wxSizeEvent &event);
     void OnChatCharacter(wxKeyEvent &event);
+    void OnChatContextMenu(wxContextMenuEvent &event);
     void OnTextUrl(wxTextUrlEvent &event);
 
     // Request, merge, and paginate IRCv3 history.
@@ -282,6 +292,16 @@ private:
     // Interpret user input, commands, history, and completion.
     void Join(Server &server, const std::string &channel);
     void Query(Server &server, const std::string &nick);
+    bool SendReply(
+            Server &server,
+            const std::string &target,
+            const std::string &message_id,
+            const std::string &text);
+    bool SendReaction(
+            Server &server,
+            const std::string &target,
+            const std::string &message_id,
+            const std::string &reaction);
     bool HandleCommand(const std::string &input);
     InputHistory &SelectedInputHistory();
     void RecordInput(InputHistory &history, const std::string &text);

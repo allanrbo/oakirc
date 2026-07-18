@@ -523,6 +523,7 @@ void IrcClientFrame::RenderMessages(const Server &server, const std::vector<Buff
     this->chat_output_->Freeze();
     this->chat_output_->Clear();
     this->rendered_date_.clear();
+    this->rendered_message_ranges_.clear();
     long search_start = -1;
     long search_end = -1;
     auto start = messages.size() > 2000 ? messages.size() - 2000 : 0;
@@ -531,10 +532,14 @@ void IrcClientFrame::RenderMessages(const Server &server, const std::vector<Buff
         if (!this->ShouldHideMessage(server, message)) {
             auto message_start = this->chat_output_->GetLastPosition();
             this->AppendRenderedMessage(message);
+            auto message_end = this->chat_output_->GetLastPosition();
+            if (!message.message_id.empty() && !message.target.empty()) {
+                this->rendered_message_ranges_.push_back(
+                        {message_start, message_end, message.message_id, message.sender, message.target});
+            }
             if (this->search_reveal_pending_ && server.id == this->search_server_id_ &&
                     this->search_target_.empty() &&
                     this->search_message_index_ == i) {
-                auto message_end = this->chat_output_->GetLastPosition();
                 auto rendered = this->chat_output_->GetRange(message_start, message_end);
                 auto offset = rendered.Lower().find(
                         wxString::FromUTF8(this->search_query_).Lower());
@@ -594,6 +599,7 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
     this->chat_output_->Freeze();
     this->chat_output_->Clear();
     this->rendered_date_.clear();
+    this->rendered_message_ranges_.clear();
     auto muted = this->MessageStyle();
     muted.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
     if (buffer.view_start == 0 && buffer.history_loading) {
@@ -626,10 +632,15 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
         }
         auto message_start = this->chat_output_->GetLastPosition();
         this->AppendRenderedMessage(buffer.messages[i]);
+        auto message_end = this->chat_output_->GetLastPosition();
+        if (!buffer.messages[i].message_id.empty()) {
+            this->rendered_message_ranges_.push_back(
+                    {message_start, message_end, buffer.messages[i].message_id,
+                            buffer.messages[i].sender, target});
+        }
         if (this->search_reveal_pending_ && server.id == this->search_server_id_ &&
                 IrcEquals(target, this->search_target_, server.case_mapping) &&
                 this->search_message_index_ == i) {
-            auto message_end = this->chat_output_->GetLastPosition();
             auto rendered = this->chat_output_->GetRange(message_start, message_end);
             auto offset = rendered.Lower().find(
                     wxString::FromUTF8(this->search_query_).Lower());
@@ -1482,6 +1493,68 @@ void IrcClientFrame::OnChatCharacter(wxKeyEvent &event) {
         return;
     }
     event.Skip();
+}
+
+void IrcClientFrame::OnChatContextMenu(wxContextMenuEvent &event) {
+    // Resolve the clicked text position to the structured message rendered there.
+    long position = this->chat_output_->GetInsertionPoint();
+    if (event.GetPosition() != wxDefaultPosition) {
+        auto point = this->chat_output_->ScreenToClient(event.GetPosition());
+        this->chat_output_->HitTest(point, &position);
+    }
+    auto range = std::find_if(
+            this->rendered_message_ranges_.begin(),
+            this->rendered_message_ranges_.end(),
+            [&](const auto &candidate) {
+                return position >= candidate.start && position < candidate.end;
+            });
+    auto server = this->SelectedServer();
+    if (server == nullptr || range == this->rendered_message_ranges_.end()) {
+        event.Skip();
+        return;
+    }
+
+    // Offer message actions without exposing its IRCv3 message ID to the user.
+    auto selected_message = *range;
+    wxMenu menu;
+    auto reply = menu.Append(wxID_ANY, "&Reply...");
+    auto react = menu.Append(wxID_ANY, "&Add Reaction...");
+    menu.AppendSeparator();
+    auto copy = menu.Append(wxID_COPY, "&Copy");
+    auto select_all = menu.Append(wxID_SELECTALL, "Select &All");
+    copy->Enable(this->chat_output_->CanCopy());
+
+    // Compose the reply or reaction in a small native text-entry dialog.
+    menu.Bind(wxEVT_MENU, [this, server, selected_message](wxCommandEvent &) {
+        wxTextEntryDialog dialog(
+                this,
+                "Reply to " + wxString::FromUTF8(selected_message.sender),
+                "Reply");
+        if (dialog.ShowModal() == wxID_OK && !dialog.GetValue().empty()) {
+            this->SendReply(
+                    *server,
+                    selected_message.target,
+                    selected_message.message_id,
+                    dialog.GetValue().ToStdString(wxMBConvUTF8()));
+        }
+    }, reply->GetId());
+    menu.Bind(wxEVT_MENU, [this, server, selected_message](wxCommandEvent &) {
+        wxTextEntryDialog dialog(this, "Reaction", "Add Reaction");
+        if (dialog.ShowModal() == wxID_OK && !dialog.GetValue().empty()) {
+            this->SendReaction(
+                    *server,
+                    selected_message.target,
+                    selected_message.message_id,
+                    dialog.GetValue().ToStdString(wxMBConvUTF8()));
+        }
+    }, react->GetId());
+    menu.Bind(wxEVT_MENU, [this](wxCommandEvent &) {
+        this->chat_output_->Copy();
+    }, copy->GetId());
+    menu.Bind(wxEVT_MENU, [this](wxCommandEvent &) {
+        this->chat_output_->SelectAll();
+    }, select_all->GetId());
+    this->PopupMenu(&menu);
 }
 
 void IrcClientFrame::OnTextUrl(wxTextUrlEvent &event) {

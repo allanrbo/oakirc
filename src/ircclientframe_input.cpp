@@ -1,5 +1,27 @@
 #include "ircclientframe_internal.h"
 
+namespace {
+std::string EscapeTagValue(const std::string &value) {
+    std::string escaped;
+    for (char byte : value) {
+        if (byte == '\\') {
+            escaped += "\\\\";
+        } else if (byte == ';') {
+            escaped += "\\:";
+        } else if (byte == ' ') {
+            escaped += "\\s";
+        } else if (byte == '\r') {
+            escaped += "\\r";
+        } else if (byte == '\n') {
+            escaped += "\\n";
+        } else {
+            escaped += byte;
+        }
+    }
+    return escaped;
+}
+}  // namespace
+
 void IrcClientFrame::Join(Server &server, const std::string &channel) {
     // Require a connected server and a server-advertised channel prefix.
     if (server.state != ConnectionState::Connected) {
@@ -76,6 +98,30 @@ void IrcClientFrame::Query(Server &server, const std::string &nick) {
     if (server.enabled_capabilities.count("draft/read-marker") != 0) {
         this->Send(server, "MARKREAD " + nick);
     }
+}
+
+bool IrcClientFrame::SendReply(
+        Server &server,
+        const std::string &target,
+        const std::string &message_id,
+        const std::string &text) {
+    return this->SendComposedMessage(
+            server,
+            target,
+            text,
+            false,
+            "@+reply=" + EscapeTagValue(message_id));
+}
+
+bool IrcClientFrame::SendReaction(
+        Server &server,
+        const std::string &target,
+        const std::string &message_id,
+        const std::string &reaction) {
+    return this->Send(
+            server,
+            "@+draft/react=" + EscapeTagValue(reaction) +
+                    ";+reply=" + EscapeTagValue(message_id) + " TAGMSG " + target);
 }
 
 bool IrcClientFrame::HandleCommand(const std::string &input) {
@@ -194,48 +240,16 @@ bool IrcClientFrame::HandleCommand(const std::string &input) {
         if (selected == nullptr || selected->target.empty() || message_id.empty() || text.empty()) {
             this->Append(*server, "", "Usage: /reply message-id message");
         } else {
-            // Encode the reference as one IRCv3 tag value before composing the reply.
-            std::string escaped_message_id;
-            for (char byte : message_id) {
-                if (byte == '\\') {
-                    escaped_message_id += "\\\\";
-                } else if (byte == ';') {
-                    escaped_message_id += "\\:";
-                } else if (byte == ' ') {
-                    escaped_message_id += "\\s";
-                } else if (byte == '\r') {
-                    escaped_message_id += "\\r";
-                } else if (byte == '\n') {
-                    escaped_message_id += "\\n";
-                } else {
-                    escaped_message_id += byte;
-                }
-            }
-            return this->SendComposedMessage(
-                    *server, selected->target, text, false, "@+reply=" + escaped_message_id);
+            return this->SendReply(*server, selected->target, message_id, text);
         }
     } else if (command == "react") {
-        // Escape the reaction for use as an IRCv3 client-only tag.
         auto id_end = argument.find(' ');
         auto message_id = argument.substr(0, id_end);
         auto reaction = id_end == std::string::npos ? "" : argument.substr(id_end + 1);
         if (selected == nullptr || selected->target.empty() || message_id.empty() || reaction.empty()) {
             this->Append(*server, "", "Usage: /react message-id reaction");
         } else {
-            std::string escaped;
-            for (char c : reaction) {
-                if (c == '\\') {
-                    escaped += "\\\\";
-                } else if (c == ';') {
-                    escaped += "\\:";
-                } else if (c == ' ') {
-                    escaped += "\\s";
-                } else {
-                    escaped += c;
-                }
-            }
-            this->Send(*server, "@+draft/react=" + escaped + ";+reply=" + message_id +
-                    " TAGMSG " + selected->target);
+            this->SendReaction(*server, selected->target, message_id, reaction);
         }
     } else if (command == "redact") {
         auto id_end = argument.find(' ');
