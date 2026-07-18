@@ -151,14 +151,16 @@ bool ServerDialog::Validate(bool registering) {
     // Require a complete, TLS-protected account login.
     bool password_set = !this->password_->GetValue().empty() ||
             this->registered_password_.GetSize() != 0;
+    bool certificate_set = !this->client_certificate_->GetValue().empty() &&
+            !this->client_key_->GetValue().empty();
     if (!registering && this->account_->GetValue().empty() && password_set) {
         wxMessageBox("Account and password must both be filled in for authentication.",
                 "Invalid Server", wxOK | wxICON_ERROR, this);
         return false;
     }
     if (!registering && !this->editing_ &&
-            !this->account_->GetValue().empty() && !password_set) {
-        wxMessageBox("Account and password must both be filled in for authentication.",
+            !this->account_->GetValue().empty() && !password_set && !certificate_set) {
+        wxMessageBox("An account requires either a password or a client certificate.",
                 "Invalid Server", wxOK | wxICON_ERROR, this);
         return false;
     }

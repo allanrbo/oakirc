@@ -118,6 +118,9 @@ bool IrcClientFrame::GetAuthenticationPassword(Server &server) {
         this->Append(server, "", "SASL account authentication requires TLS.");
         return false;
     }
+    if (!server.config.client_certificate.empty()) {
+        return true;
+    }
     if (server.password.GetSize() != 0) {
         return true;
     }
@@ -256,6 +259,8 @@ void IrcClientFrame::StartConnection(Server &server) {
     // Reset registration and connection-health state before connecting.
     server.cap_ended = false;
     server.sasl_in_progress = false;
+    server.sasl_password_available = server.password.GetSize() != 0;
+    server.sasl_mechanism.clear();
     server.last_received = std::chrono::steady_clock::now();
     server.ping_token.clear();
     server.ping_ms = -1;
@@ -615,13 +620,18 @@ void IrcClientFrame::EndCapabilityNegotiation(Server &server) {
     this->Send(server, this->session_.EndCapabilityNegotiation(server));
 }
 
-void IrcClientFrame::SendSaslPlainResponse(Server &server) {
-    // Build the SASL PLAIN payload from the account and secret.
-    std::string response = server.config.account;
-    response.push_back('\0');
-    response += server.config.account;
-    response.push_back('\0');
-    response.append(static_cast<const char *>(server.password.GetData()), server.password.GetSize());
+void IrcClientFrame::SendSaslResponse(Server &server) {
+    // Build either a certificate authorization identity or the SASL PLAIN payload.
+    std::string response;
+    if (server.sasl_mechanism == "EXTERNAL") {
+        response = server.config.account;
+    } else {
+        response = server.config.account;
+        response.push_back('\0');
+        response += server.config.account;
+        response.push_back('\0');
+        response.append(static_cast<const char *>(server.password.GetData()), server.password.GetSize());
+    }
 
     // Encode the payload and wipe the cleartext immediately.
     std::string encoded(4 * ((response.size() + 2) / 3), '\0');

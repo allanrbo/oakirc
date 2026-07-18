@@ -165,7 +165,7 @@ void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &m
     }
     if (message.command == "AUTHENTICATE" && server.sasl_in_progress &&
             !message.params.empty() && message.params[0] == "+") {
-        this->SendSaslPlainResponse(server);
+        this->SendSaslResponse(server);
         return;
     }
 

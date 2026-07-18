@@ -19,6 +19,7 @@ bool TestCapabilityNegotiation() {
     IrcSession session;
     ServerState server;
     server.config.account = "allan";
+    server.sasl_password_available = true;
     auto message = IrcMessage::Parse(
             ":server CAP * LS :batch draft/chathistory draft/read-marker echo-message sasl labeled-response");
 
@@ -38,6 +39,32 @@ bool TestCapabilityNegotiation() {
            Check(!actions.disconnect_reason.has_value(), "supported SASL caused a disconnect") &&
            Check(server.offered_capabilities.count("draft/chathistory") == 1,
                    "offered capability was not retained");
+}
+
+bool TestExternalSaslSelection() {
+    //
+    // Arrange
+    //
+    IrcSession session;
+    ServerState server;
+    server.config.account = "allan";
+    server.config.client_certificate = "/tmp/client.pem";
+    server.sasl_password_available = true;
+    session.HandleCapabilityMessage(
+            server, IrcMessage::Parse(":server CAP * LS :sasl=PLAIN,EXTERNAL"));
+
+    //
+    // Act
+    //
+    auto actions = session.HandleCapabilityMessage(
+            server, IrcMessage::Parse(":server CAP * ACK :sasl"));
+
+    //
+    // Assert
+    //
+    return Check(actions.lines.size() == 1 && actions.lines[0] == "AUTHENTICATE EXTERNAL",
+                   "client certificate did not select SASL EXTERNAL") &&
+           Check(server.sasl_mechanism == "EXTERNAL", "selected SASL mechanism was not retained");
 }
 
 bool TestReadMarkers() {
@@ -403,7 +430,8 @@ bool TestBufferCaseMapping() {
 }  // namespace
 
 int main() {
-    if (!TestCapabilityNegotiation() || !TestChannelStateAndModes() || !TestHistoryRequest() ||
+    if (!TestCapabilityNegotiation() || !TestExternalSaslSelection() ||
+            !TestChannelStateAndModes() || !TestHistoryRequest() ||
             !TestHistoricalMessageRouting() || !TestSelfJoinVisibility() || !TestWhoxUserState() ||
             !TestPeopleRemainSorted() || !TestMalformedSaslFailure() || !TestMessageIndex() ||
             !TestNewerHistoryRequest() || !TestPendingEchoCorrelation() || !TestBufferCaseMapping() ||

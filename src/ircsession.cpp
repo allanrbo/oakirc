@@ -796,10 +796,32 @@ IrcSessionActions IrcSession::HandleCapabilityMessage(
             }
         }
         if (server.enabled_capabilities.count("sasl") != 0 && !server.config.account.empty()) {
+            auto offered = server.offered_capability_values["sasl"];
+            auto offers = [&offered](const std::string &wanted) {
+                std::istringstream mechanisms(offered);
+                std::string mechanism;
+                while (std::getline(mechanisms, mechanism, ',')) {
+                    if (mechanism == wanted) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+
+            // Prefer the configured client certificate, then use the password fallback.
+            if (!server.config.client_certificate.empty() && offers("EXTERNAL")) {
+                server.sasl_mechanism = "EXTERNAL";
+            } else if (server.sasl_password_available && (offered.empty() || offers("PLAIN"))) {
+                server.sasl_mechanism = "PLAIN";
+            } else {
+                result.disconnect_reason =
+                        "Server does not offer a compatible SASL authentication mechanism.";
+                return result;
+            }
             server.sasl_in_progress = true;
             server.connection_stage = "SASL authentication";
             server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-            result.lines.push_back("AUTHENTICATE PLAIN");
+            result.lines.push_back("AUTHENTICATE " + server.sasl_mechanism);
             return result;
         }
     }

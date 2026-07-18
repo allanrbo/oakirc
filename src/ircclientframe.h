@@ -243,7 +243,7 @@ private:
 
     // Negotiate IRCv3 capabilities, SASL, and STS.
     void EndCapabilityNegotiation(Server &server);
-    void SendSaslPlainResponse(Server &server);
+    void SendSaslResponse(Server &server);
     bool ApplyStsPolicy(Server &server, const std::string &value);
     void HandleCapabilityMessage(Server &server, const IrcMessage &message);
     void OnTransportEvent(wxThreadEvent &event);

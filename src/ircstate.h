@@ -168,6 +168,8 @@ struct ServerState {
     bool transport_connected = false;
     std::string certificate_details;
     bool sasl_in_progress = false;
+    bool sasl_password_available = false;
+    std::string sasl_mechanism;
     std::string active_host;
     long active_port = 0;
     bool active_tls = false;
