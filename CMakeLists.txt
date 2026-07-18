@@ -240,6 +240,13 @@ if(BUILD_TESTING)
             )
             set_tests_properties(history_unread_integration_test PROPERTIES TIMEOUT 20)
             add_test(
+                NAME history_checkpoint_integration_test
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/history_checkpoint_integration_test.py
+                        $<TARGET_FILE:ircclient>
+            )
+            set_tests_properties(history_checkpoint_integration_test PROPERTIES TIMEOUT 30)
+            add_test(
                 NAME large_channel_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/large_channel_integration_test.py
