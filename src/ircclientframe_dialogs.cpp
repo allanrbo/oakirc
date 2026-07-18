@@ -1,4 +1,5 @@
 #include "ircclientframe_internal.h"
+#include "version.h"
 
 #if !defined(__WXMSW__)
 #include "../graphics/appicon/appicon.xpm"
@@ -1075,7 +1076,7 @@ void IrcClientFrame::OnAbout(wxCommandEvent &event) {
     // Populate native application identity and authorship fields.
     wxAboutDialogInfo info;
     info.SetName("IRC Client");
-    info.SetVersion("1.0.0");
+    info.SetVersion(IRC_CLIENT_VERSION);
     info.SetDescription("IRCv3 desktop client.");
     info.AddDeveloper("Allan Riordan Boll");
 

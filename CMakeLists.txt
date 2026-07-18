@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(ircclient VERSION 1.0 LANGUAGES CXX)
+project(ircclient VERSION 1.0.0 LANGUAGES CXX)
 
 option(SUPERBUILD "Build dependencies first, then this project" ON)
 
@@ -104,6 +104,8 @@ endif()
 find_package(wxWidgets CONFIG REQUIRED COMPONENTS core base net)
 find_package(OpenSSL REQUIRED)
 
+configure_file(src/version.h.in generated/version.h @ONLY)
+
 # Keep protocol parsing and session state independently testable from the GUI.
 add_library(ircprotocol
     src/ircmessage.cpp
@@ -154,6 +156,7 @@ add_executable(ircclient
 )
 
 target_link_libraries(ircclient PRIVATE ircprotocol localhistory wx::core wx::base wx::net OpenSSL::SSL)
+target_include_directories(ircclient PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 if(UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
@@ -181,6 +184,7 @@ if(BUILD_TESTING)
         find_program(XDOTOOL xdotool)
         find_program(IMAGEMAGICK_IMPORT import)
         find_program(TESSERACT tesseract)
+        find_program(XPROP xprop)
         if(Python3_Interpreter_FOUND AND XVFB_RUN AND XDOTOOL AND IMAGEMAGICK_IMPORT AND TESSERACT)
             add_library(slow_resolver SHARED tests/slow_resolver.cpp)
             add_test(
@@ -341,17 +345,27 @@ if(BUILD_TESTING)
                         $<TARGET_FILE:ircclient>
             )
             set_tests_properties(search_history_integration_test PROPERTIES TIMEOUT 25)
+            if(XPROP)
+                add_test(
+                    NAME application_identity_integration_test
+                    COMMAND ${Python3_EXECUTABLE}
+                            ${CMAKE_CURRENT_SOURCE_DIR}/tests/application_identity_integration_test.py
+                            $<TARGET_FILE:ircclient>
+                )
+                set_tests_properties(application_identity_integration_test PROPERTIES TIMEOUT 15)
+            endif()
         endif()
     endif()
 endif()
 
 # Install native macOS bundle resources.
 if(APPLE)
+    configure_file(Info.plist.in Info.plist @ONLY)
     target_sources(ircclient PRIVATE graphics/appicon/icon.icns)
     set_source_files_properties(graphics/appicon/icon.icns PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
     set_target_properties(ircclient PROPERTIES
         MACOSX_BUNDLE TRUE
-        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
         MACOSX_BUNDLE_ICON_FILE icon.icns
     )
     set(CPACK_PACKAGE_FILE_NAME "${CMAKE_PROJECT_NAME}-${PROJECT_VERSION}-macOS-${CMAKE_SYSTEM_PROCESSOR}")

@@ -5,4 +5,5 @@ Comment=IRCv3 desktop client
 Icon=ircclient
 Exec=ircclient
 Terminal=false
+StartupWMClass=Ircclient
 Categories=Utility;

@@ -7,6 +7,10 @@
 
 #include <openssl/evp.h>
 
+#if defined(__WXGTK__)
+#include <gdk/gdk.h>
+#endif
+
 #include <iomanip>
 #include <sstream>
 
@@ -46,6 +50,12 @@ public:
         if (!wxApp::OnInit()) {
             return false;
         }
+
+#if defined(__WXGTK__)
+        // Keep the desktop-file identity stable even when an AppImage filename changes.
+        g_set_prgname("ircclient");
+        gdk_set_program_class("Ircclient");
+#endif
 
         // Resolve either the requested config file or the XDG default.
         wxStandardPaths::Get().SetFileLayout(wxStandardPaths::FileLayout_XDG);
