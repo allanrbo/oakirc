@@ -65,7 +65,7 @@ void IrcClientFrame::Query(Server &server, const std::string &nick) {
         this->SaveServers();
         this->SaveDiscoveredQueries(server);
     }
-    auto &buffer = this->EnsureBuffer(server, nick, BufferKind::Query);
+    this->EnsureBuffer(server, nick, BufferKind::Query);
     this->buffer_filter_->SetValue("");
     this->tree_->SelectItem(this->BufferTreeItem(server, nick));
 

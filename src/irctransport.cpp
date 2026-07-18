@@ -184,8 +184,8 @@ bool IrcTransport::Queue(Command command) {
         if (this->stopping_) {
             return false;
         }
-        auto command_limit = command.chat ? 1000 : 1100;
-        auto byte_limit = command.chat ? 1024 * 1024 : 2 * 1024 * 1024;
+        size_t command_limit = command.chat ? 1000 : 1100;
+        size_t byte_limit = command.chat ? 1024 * 1024 : 2 * 1024 * 1024;
         if (this->commands_.size() >= command_limit ||
                 this->queued_bytes_ + command.line.size() > byte_limit) {
             return false;

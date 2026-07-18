@@ -30,10 +30,6 @@
 #include <string>
 #include <vector>
 
-#if !defined(__WXMSW__)
-#include "../graphics/appicon/appicon.xpm"
-#endif
-
 #include "ircclientframe.h"
 #include "accountregistrationdialog.h"
 #include "ircmessage.h"

@@ -1,5 +1,9 @@
 #include "ircclientframe_internal.h"
 
+#if !defined(__WXMSW__)
+#include "../graphics/appicon/appicon.xpm"
+#endif
+
 void IrcClientFrame::OnAddServer(wxCommandEvent &event) {
     // Save the accepted profile and password before connecting it.
     ServerDialog dialog(this, [this](

@@ -1,5 +1,9 @@
 #include "ircclientframe_internal.h"
 
+#if !defined(__WXMSW__)
+#include "../graphics/appicon/appicon.xpm"
+#endif
+
 #include <wx/fileconf.h>
 #include <wx/socket.h>
 

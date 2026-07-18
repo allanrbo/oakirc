@@ -884,7 +884,9 @@ HistoryRequestResult IrcSession::PrepareLatestHistory(
             server,
             target,
             this->IsChannel(server, target) ? BufferKind::Channel : BufferKind::Query);
-    HistoryRequestResult result{ensured.buffer, ensured.created};
+    HistoryRequestResult result;
+    result.buffer = ensured.buffer;
+    result.buffer_created = ensured.created;
     if (!this->CanRequestHistory(server) || ensured.buffer->history_loading) {
         return result;
     }
@@ -935,7 +937,9 @@ HistoryRequestResult IrcSession::PrepareHistorySince(
         const std::string &timestamp,
         std::chrono::steady_clock::time_point now) const {
     auto ensured = this->EnsureBuffer(server, target, BufferKind::Query);
-    HistoryRequestResult result{ensured.buffer, ensured.created};
+    HistoryRequestResult result;
+    result.buffer = ensured.buffer;
+    result.buffer_created = ensured.created;
     if (!this->CanRequestHistory(server) || ensured.buffer->history_loading) {
         return result;
     }
