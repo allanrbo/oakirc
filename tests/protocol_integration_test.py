@@ -78,6 +78,11 @@ def run_server(
                     )
                     time.sleep(0.05)
                     connection.sendall(b"\n")
+                    connection.sendall(
+                        b"@time=2026-07-12T10:03:00.000Z;msgid=reply;+reply=old "
+                        b":bob!u@h PRIVMSG #integration :ordinary reply body\r\n"
+                        b"@+draft/react=thumbsup;+reply=old :bob!u@h TAGMSG #integration\r\n"
+                    )
 
 
 def wait_for_window(title):
@@ -211,6 +216,18 @@ history_since=2026-07-12T09:00:00.000Z
             ["tesseract", screenshot.name, "stdout"], capture_output=True, text=True, check=True
         ).stdout
 
+        # Keep arbitrary plain-text reactions available through the advanced command.
+        subprocess.run(
+            ["xdotool", "type", "--clearmodifiers", "/react old plain reaction"], check=True
+        )
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not any(
+            "+draft/react=plain\\sreaction;+reply=old TAGMSG #integration" in line
+            for line in wire
+        ):
+            time.sleep(0.05)
+
         reply_text = "r" * 400
         subprocess.run(
             ["xdotool", "type", "--clearmodifiers", "/reply old " + reply_text], check=True
@@ -273,12 +290,19 @@ history_since=2026-07-12T09:00:00.000Z
     assert any("CHATHISTORY LATEST #integration" in line for line in wire)
     assert timings["history"] - timings["registration"] < 1
     assert any("PRIVMSG #integration :\x01ACTION waves\x01" in line for line in wire)
+    assert any(
+        "+draft/react=plain\\sreaction;+reply=old TAGMSG #integration" in line
+        for line in wire
+    )
     assert sum(";+reply=old PRIVMSG #integration" in line for line in wire) == 2
     assert not any("NOTICE #integration :SHOULD NOT APPEAR" in line for line in wire)
     assert "SHOULD NOT APPEAR" not in rejected_transcript
     assert "unconfirmed" in rejected_transcript.lower(), rejected_transcript
     assert "history line" in transcript
     assert "live line" in transcript
+    assert "ordinary reply body" in transcript
+    assert "reply to" not in transcript.lower()
+    assert "thumbsup" not in transcript.lower()
     assert "integration joined" not in transcript
     assert "Saturday, July 11, 2026" in transcript
     assert "Sunday, July 12, 2026" in transcript

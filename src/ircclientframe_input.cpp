@@ -100,30 +100,6 @@ void IrcClientFrame::Query(Server &server, const std::string &nick) {
     }
 }
 
-bool IrcClientFrame::SendReply(
-        Server &server,
-        const std::string &target,
-        const std::string &message_id,
-        const std::string &text) {
-    return this->SendComposedMessage(
-            server,
-            target,
-            text,
-            false,
-            "@+reply=" + EscapeTagValue(message_id));
-}
-
-bool IrcClientFrame::SendReaction(
-        Server &server,
-        const std::string &target,
-        const std::string &message_id,
-        const std::string &reaction) {
-    return this->Send(
-            server,
-            "@+draft/react=" + EscapeTagValue(reaction) +
-                    ";+reply=" + EscapeTagValue(message_id) + " TAGMSG " + target);
-}
-
 bool IrcClientFrame::HandleCommand(const std::string &input) {
     // Split the leading command name from its unmodified argument string.
     auto space = input.find(' ');
@@ -240,7 +216,12 @@ bool IrcClientFrame::HandleCommand(const std::string &input) {
         if (selected == nullptr || selected->target.empty() || message_id.empty() || text.empty()) {
             this->Append(*server, "", "Usage: /reply message-id message");
         } else {
-            return this->SendReply(*server, selected->target, message_id, text);
+            return this->SendComposedMessage(
+                    *server,
+                    selected->target,
+                    text,
+                    false,
+                    "@+reply=" + EscapeTagValue(message_id));
         }
     } else if (command == "react") {
         auto id_end = argument.find(' ');
@@ -249,7 +230,11 @@ bool IrcClientFrame::HandleCommand(const std::string &input) {
         if (selected == nullptr || selected->target.empty() || message_id.empty() || reaction.empty()) {
             this->Append(*server, "", "Usage: /react message-id reaction");
         } else {
-            this->SendReaction(*server, selected->target, message_id, reaction);
+            this->Send(
+                    *server,
+                    "@+draft/react=" + EscapeTagValue(reaction) +
+                            ";+reply=" + EscapeTagValue(message_id) +
+                            " TAGMSG " + selected->target);
         }
     } else if (command == "redact") {
         auto id_end = argument.find(' ');
