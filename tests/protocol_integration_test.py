@@ -341,8 +341,8 @@ history_since=2026-07-12T09:00:00.000Z
     assert "history line" in transcript
     assert "live line" in transcript
     assert "ordinary reply body" in transcript
-    assert "reply to" not in transcript.lower()
-    assert "thumbsup" not in transcript.lower()
+    assert "reply to" in transcript.lower(), transcript
+    assert "thumbsup 1" in " ".join(transcript.lower().split()), transcript
     assert "integration joined" not in transcript
     assert "Saturday, July 11, 2026" in transcript
     assert "Sunday, July 12, 2026" in transcript

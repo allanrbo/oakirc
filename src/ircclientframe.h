@@ -145,7 +145,9 @@ private:
     wxColour NickColour(const std::string &nick) const;
     void AppendStyledText(const std::string &text, const wxTextAttr &style);
     void AppendFormattedText(const std::string &text, const wxTextAttr &base);
-    void AppendRenderedMessage(const BufferMessage &message);
+    void AppendRenderedMessage(
+            const BufferMessage &message,
+            const BufferMessage *reply_parent = nullptr);
     void RenderMessages(const Server &server, const std::vector<BufferMessage> &messages);
     void RenderBuffer(Server &server, const std::string &target, Buffer &buffer);
 

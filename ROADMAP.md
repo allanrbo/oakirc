@@ -214,15 +214,14 @@ account across multiple clients.
 - Channel rename
 - `MONITOR` for online and offline contacts
 
-Reply and reaction tags are retained as structured protocol state, but their
-normal UI should wait for a message-row renderer that can present them
-coherently:
+Reply and reaction tags are retained as structured protocol state. The current
+text renderer keeps replies chronological with a compact parent preview and
+shows reactions beneath their parent as value-and-count chips. A future
+message-row renderer should refine the interaction:
 
-- Keep replies in chronological order with a compact preview of the parent.
 - Let the preview jump to and briefly highlight the parent when it is loaded.
 - Put a cancellable reply preview above the normal message input instead of
   opening a separate editor.
-- Render reactions as compact emoji-and-count pills below the parent message.
 - Show reacting users from a pill and let the user's own reaction toggle.
 - Offer an emoji picker with common choices, search, and an additional plain
   text reaction entry.

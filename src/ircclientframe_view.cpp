@@ -435,7 +435,9 @@ void IrcClientFrame::AppendFormattedText(const std::string &text, const wxTextAt
     }
 }
 
-void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
+void IrcClientFrame::AppendRenderedMessage(
+        const BufferMessage &message,
+        const BufferMessage *reply_parent) {
     // Interpret IRCv3 server time as UTC and convert it to local time.
     wxDateTime local_timestamp;
     bool valid_timestamp = message.timestamp.size() >= 20 && message.timestamp[10] == 'T' &&
@@ -464,6 +466,39 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
             this->AppendStyledText(label.ToStdString(wxMBConvUTF8()) + "\n", muted);
             this->rendered_date_ = date;
         }
+    }
+
+    // Preview the referenced message without moving this reply out of chronological order.
+    if (!message.reply_to.empty()) {
+        wxString preview = "    Reply to an earlier message";
+        if (reply_parent != nullptr) {
+            wxDateTime parent_timestamp;
+            bool valid_parent_timestamp = reply_parent->timestamp.size() >= 20 &&
+                    reply_parent->timestamp[10] == 'T' && reply_parent->timestamp.back() == 'Z' &&
+                    parent_timestamp.ParseISOCombined(
+                            wxString::FromUTF8(reply_parent->timestamp.substr(0, 19)));
+            if (valid_parent_timestamp) {
+                parent_timestamp.MakeFromUTC();
+            }
+
+            // Keep the preview compact and single-line while retaining useful identity context.
+            auto text = wxString::FromUTF8(StripIrcFormatting(reply_parent->text));
+            text.Replace("\r", " ");
+            text.Replace("\n", " ");
+            text.Replace("\t", " ");
+            if (text.size() > 80) {
+                text = text.Left(77) + "...";
+            }
+            preview = "    Reply to ";
+            if (valid_parent_timestamp) {
+                preview += "[" + parent_timestamp.Format("%H:%M") + "] ";
+            }
+            preview += "<" + wxString::FromUTF8(reply_parent->sender) + ">: " + text;
+        }
+        this->AppendStyledText(preview.ToStdString(wxMBConvUTF8()) + "\n", muted);
+    }
+
+    if (valid_timestamp) {
         this->AppendStyledText(
                 "[" + local_timestamp.Format("%H:%M").ToStdString(wxMBConvUTF8()) + "] ", muted);
         prefix_width = 8;
@@ -506,6 +541,19 @@ void IrcClientFrame::AppendRenderedMessage(const BufferMessage &message) {
     if (message.unconfirmed) {
         this->AppendStyledText(" [unconfirmed]", muted);
     }
+    if (!message.reactions.empty()) {
+        // Render reaction values and counts as compact chips without trailing user lists.
+        auto reaction_style = normal;
+        reaction_style.SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE));
+        this->AppendStyledText("\n    ", normal);
+        bool first = true;
+        for (auto &reaction : message.reactions) {
+            auto chip = std::string(first ? "" : " ") + "[" + reaction.first + " " +
+                    std::to_string(reaction.second.size()) + "]";
+            this->AppendStyledText(chip, reaction_style);
+            first = false;
+        }
+    }
 }
 
 void IrcClientFrame::RenderMessages(const Server &server, const std::vector<BufferMessage> &messages) {
@@ -516,12 +564,21 @@ void IrcClientFrame::RenderMessages(const Server &server, const std::vector<Buff
     this->rendered_message_ranges_.clear();
     long search_start = -1;
     long search_end = -1;
+    std::map<std::string, const BufferMessage *> messages_by_id;
+    for (auto &message : messages) {
+        if (!message.message_id.empty()) {
+            messages_by_id[message.message_id] = &message;
+        }
+    }
     auto start = messages.size() > 2000 ? messages.size() - 2000 : 0;
     for (size_t i = start; i < messages.size(); ++i) {
         auto &message = messages[i];
         if (!this->ShouldHideMessage(server, message)) {
             auto message_start = this->chat_output_->GetLastPosition();
-            this->AppendRenderedMessage(message);
+            auto parent = messages_by_id.find(message.reply_to);
+            this->AppendRenderedMessage(
+                    message,
+                    parent == messages_by_id.end() ? nullptr : parent->second);
             if (this->search_reveal_pending_ && server.id == this->search_server_id_ &&
                     this->search_target_.empty() &&
                     this->search_message_index_ == i) {
@@ -588,6 +645,12 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
     this->rendered_message_ranges_.clear();
     auto muted = this->MessageStyle();
     muted.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+    std::map<std::string, const BufferMessage *> messages_by_id;
+    for (auto &message : buffer.messages) {
+        if (!message.message_id.empty()) {
+            messages_by_id[message.message_id] = &message;
+        }
+    }
     if (buffer.view_start == 0 && buffer.history_loading) {
         this->AppendStyledText("[Loading history...]\n", muted);
     } else if (buffer.view_start == 0 && buffer.history_complete) {
@@ -617,7 +680,10 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
             this->AppendStyledText("[New messages]\n", muted);
         }
         auto message_start = this->chat_output_->GetLastPosition();
-        this->AppendRenderedMessage(buffer.messages[i]);
+        auto parent = messages_by_id.find(buffer.messages[i].reply_to);
+        this->AppendRenderedMessage(
+                buffer.messages[i],
+                parent == messages_by_id.end() ? nullptr : parent->second);
         auto message_end = this->chat_output_->GetLastPosition();
         if (!buffer.messages[i].message_id.empty()) {
             this->rendered_message_ranges_.push_back(
@@ -983,7 +1049,14 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
         if (server.messages.size() > 2000) {
             this->RenderMessages(server, server.messages);
         } else {
-            this->AppendRenderedMessage(server.messages.back());
+            auto &latest = server.messages.back();
+            auto parent = std::find_if(
+                    server.messages.begin(), server.messages.end(), [&](const auto &candidate) {
+                        return !latest.reply_to.empty() && candidate.message_id == latest.reply_to;
+                    });
+            this->AppendRenderedMessage(
+                    latest,
+                    parent == server.messages.end() ? nullptr : &*parent);
         }
         this->EnforceMessageLimit(server);
         return;
@@ -1011,7 +1084,14 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
         buffer->view_start = buffer->view_end > 1600 ? buffer->view_end - 1600 : 0;
         this->DisplaySelection();
     } else if (!this->ShouldHideMessage(server, buffer->messages.back())) {
-        this->AppendRenderedMessage(buffer->messages.back());
+        auto &latest = buffer->messages.back();
+        auto parent = std::find_if(
+                buffer->messages.begin(), buffer->messages.end(), [&](const auto &candidate) {
+                    return !latest.reply_to.empty() && candidate.message_id == latest.reply_to;
+                });
+        this->AppendRenderedMessage(
+                latest,
+                parent == buffer->messages.end() ? nullptr : &*parent);
     }
     this->RecalculateUnread(server, target, *buffer);
     this->EnforceMessageLimit(server);
