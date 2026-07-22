@@ -113,6 +113,27 @@ def message_position(window, screenshot, word):
     raise RuntimeError("message text was not found")
 
 
+def message_line_left(screenshot, word):
+    rows = subprocess.run(
+        ["tesseract", screenshot, "stdout", "tsv"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    parsed = [row.split("\t") for row in rows[1:]]
+    parsed = [columns for columns in parsed if len(columns) == 12]
+    for columns in parsed:
+        if columns[11].lower() != word:
+            continue
+        line = columns[1:5]
+        return min(
+            int(candidate[6])
+            for candidate in parsed
+            if candidate[1:5] == line and candidate[11].strip()
+        )
+    raise RuntimeError("message line was not found")
+
+
 def main():
     if os.environ.get("IRCCLIENT_TEST_XVFB") != "1":
         os.environ["IRCCLIENT_TEST_XVFB"] = "1"
@@ -230,6 +251,8 @@ history_since=2026-07-12T09:00:00.000Z
         transcript = subprocess.run(
             ["tesseract", screenshot.name, "stdout"], capture_output=True, text=True, check=True
         ).stdout
+        reply_preview_left = message_line_left(screenshot.name, "to")
+        reply_body_left = message_line_left(screenshot.name, "ordinary")
 
         # Use the message context menu to prepare a reply in the ordinary composer.
         position = message_position(window, screenshot.name, "history")
@@ -342,7 +365,8 @@ history_since=2026-07-12T09:00:00.000Z
     assert "live line" in transcript
     assert "ordinary reply body" in transcript
     assert "reply to" in transcript.lower(), transcript
-    assert "thumbsup 1" in " ".join(transcript.lower().split()), transcript
+    assert reply_body_left > reply_preview_left
+    assert "thumbsup bob" in " ".join(transcript.lower().split()), transcript
     assert "integration joined" not in transcript
     assert "Saturday, July 11, 2026" in transcript
     assert "Sunday, July 12, 2026" in transcript

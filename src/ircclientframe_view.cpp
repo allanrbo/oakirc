@@ -470,7 +470,7 @@ void IrcClientFrame::AppendRenderedMessage(
 
     // Preview the referenced message without moving this reply out of chronological order.
     if (!message.reply_to.empty()) {
-        wxString preview = "    Reply to an earlier message";
+        wxString preview = "Reply to an earlier message";
         if (reply_parent != nullptr) {
             wxDateTime parent_timestamp;
             bool valid_parent_timestamp = reply_parent->timestamp.size() >= 20 &&
@@ -489,13 +489,17 @@ void IrcClientFrame::AppendRenderedMessage(
             if (text.size() > 80) {
                 text = text.Left(77) + "...";
             }
-            preview = "    Reply to ";
+            preview = "Reply to ";
             if (valid_parent_timestamp) {
                 preview += "[" + parent_timestamp.Format("%H:%M") + "] ";
             }
             preview += "<" + wxString::FromUTF8(reply_parent->sender) + ">: " + text;
         }
         this->AppendStyledText(preview.ToStdString(wxMBConvUTF8()) + "\n", muted);
+
+        // Indent the reply itself so the parent preview remains the visual anchor.
+        this->AppendStyledText("    ", normal);
+        prefix_width = 4;
     }
 
     if (valid_timestamp) {
@@ -542,14 +546,19 @@ void IrcClientFrame::AppendRenderedMessage(
         this->AppendStyledText(" [unconfirmed]", muted);
     }
     if (!message.reactions.empty()) {
-        // Render reaction values and counts as compact chips without trailing user lists.
+        // Keep reactions compact while making the people behind them explicit.
         auto reaction_style = normal;
         reaction_style.SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE));
         this->AppendStyledText("\n    ", normal);
         bool first = true;
         for (auto &reaction : message.reactions) {
-            auto chip = std::string(first ? "" : " ") + "[" + reaction.first + " " +
-                    std::to_string(reaction.second.size()) + "]";
+            auto chip = std::string(first ? "" : " ") + "[" + reaction.first + " ";
+            bool first_sender = true;
+            for (auto &sender : reaction.second) {
+                chip += std::string(first_sender ? "" : ", ") + sender;
+                first_sender = false;
+            }
+            chip += "]";
             this->AppendStyledText(chip, reaction_style);
             first = false;
         }
