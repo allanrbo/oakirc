@@ -31,7 +31,7 @@ def run_server(
                 wire.append(line)
                 if ";+reply=old PRIVMSG #integration" in line:
                     reply_lines += 1
-                    if reply_lines == 2:
+                    if reply_lines == 3:
                         time.sleep(0.05)
                         return
                 command = line.split(" ", 1)[0]
@@ -96,6 +96,21 @@ def wait_for_window(title):
             return result.stdout.splitlines()[0]
         time.sleep(0.1)
     raise RuntimeError("client window did not appear")
+
+
+def message_position(window, screenshot, word):
+    subprocess.run(["import", "-window", window, screenshot], check=True)
+    rows = subprocess.run(
+        ["tesseract", screenshot, "stdout", "tsv"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    for row in rows[1:]:
+        columns = row.split("\t")
+        if len(columns) == 12 and columns[11].lower() == word:
+            return int(columns[6]) + int(columns[8]) // 2, int(columns[7]) + int(columns[9]) // 2
+    raise RuntimeError("message text was not found")
 
 
 def main():
@@ -216,9 +231,31 @@ history_since=2026-07-12T09:00:00.000Z
             ["tesseract", screenshot.name, "stdout"], capture_output=True, text=True, check=True
         ).stdout
 
-        # Keep arbitrary plain-text reactions available through the advanced command.
+        # Use the message context menu to prepare a reply in the ordinary composer.
+        position = message_position(window, screenshot.name, "history")
+        subprocess.run(["xdotool", "windowfocus", window], check=True)
+        subprocess.run([
+            "xdotool", "mousemove", "--window", window,
+            str(position[0]), str(position[1]), "click", "3",
+        ], check=True)
+        subprocess.run(["xdotool", "key", "r"], check=True)
+        subprocess.run(["xdotool", "type", "--clearmodifiers", "context reply"], check=True)
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not any(
+            ";+reply=old PRIVMSG #integration :context reply" in line for line in wire
+        ):
+            time.sleep(0.05)
+
+        # Keep arbitrary plain-text reactions available from the same message menu.
+        position = message_position(window, screenshot.name, "history")
+        subprocess.run([
+            "xdotool", "mousemove", "--window", window,
+            str(position[0]), str(position[1]), "click", "3",
+        ], check=True)
+        subprocess.run(["xdotool", "key", "Down", "Down", "Return"], check=True)
         subprocess.run(
-            ["xdotool", "type", "--clearmodifiers", "/react old plain reaction"], check=True
+            ["xdotool", "type", "--clearmodifiers", "plain reaction"], check=True
         )
         subprocess.run(["xdotool", "key", "Return"], check=True)
         deadline = time.monotonic() + 3
@@ -294,7 +331,10 @@ history_since=2026-07-12T09:00:00.000Z
         "+draft/react=plain\\sreaction;+reply=old TAGMSG #integration" in line
         for line in wire
     )
-    assert sum(";+reply=old PRIVMSG #integration" in line for line in wire) == 2
+    assert any(
+        ";+reply=old PRIVMSG #integration :context reply" in line for line in wire
+    )
+    assert sum(";+reply=old PRIVMSG #integration" in line for line in wire) == 3
     assert not any("NOTICE #integration :SHOULD NOT APPEAR" in line for line in wire)
     assert "SHOULD NOT APPEAR" not in rejected_transcript
     assert "unconfirmed" in rejected_transcript.lower(), rejected_transcript

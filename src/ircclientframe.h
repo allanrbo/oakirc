@@ -33,6 +33,12 @@ public:
     ~IrcClientFrame() override;
 
 private:
+    struct RenderedMessageRange {
+        long start = 0;
+        long end = 0;
+        std::string message_id;
+    };
+
     // Own the persistent config and primary widgets.
     wxConfigBase *config_;
     std::string config_path_;
@@ -65,6 +71,7 @@ private:
     long completion_start_ = -1;
     long completion_end_ = -1;
     std::string rendered_date_;
+    std::vector<RenderedMessageRange> rendered_message_ranges_;
     std::string connection_status_;
     std::string typing_indicator_;
     std::string search_query_;
@@ -179,6 +186,7 @@ private:
     void OnChatScroll(wxScrollWinEvent &event);
     void OnChatSize(wxSizeEvent &event);
     void OnChatCharacter(wxKeyEvent &event);
+    void OnChatContextMenu(wxContextMenuEvent &event);
     void OnTextUrl(wxTextUrlEvent &event);
 
     // Request, merge, and paginate IRCv3 history.

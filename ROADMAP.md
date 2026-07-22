@@ -227,9 +227,9 @@ coherently:
 - Offer an emoji picker with common choices, search, and an additional plain
   text reaction entry.
 
-Until that renderer exists, keep `/reply` and `/react` as advanced commands
-without displaying raw message IDs or textual reaction bookkeeping in the
-ordinary transcript.
+Until that renderer exists, let a message context menu prefill `/reply` or
+`/react` in the ordinary composer. Keep raw message IDs and textual reaction
+bookkeeping out of the transcript itself.
 
 ## Priority 4: network and security maturity
 
