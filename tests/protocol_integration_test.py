@@ -201,6 +201,8 @@ history_since=2026-07-12T09:00:00.000Z
 """)
     screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     screenshot.close()
+    console_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    console_screenshot.close()
     rejected_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     rejected_screenshot.close()
 
@@ -219,6 +221,24 @@ history_since=2026-07-12T09:00:00.000Z
         targets_release.set()
         requested = history_requested.wait(10)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
+
+        # Try ordinary message input while the server console is still selected.
+        subprocess.run(
+            ["xdotool", "mousemove", "--window", window, "450", "575", "click", "1"],
+            check=True,
+        )
+        subprocess.run(["xdotool", "type", "--clearmodifiers", "cannot send here"], check=True)
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+        subprocess.run(["import", "-window", window, console_screenshot.name], check=True)
+        console_transcript = subprocess.run(
+            ["tesseract", console_screenshot.name, "stdout"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        subprocess.run(["xdotool", "key", "ctrl+a", "BackSpace"], check=True)
+
+        # Select the channel and continue with ordinary protocol interaction.
         subprocess.run(
             ["xdotool", "mousemove", "--window", window, "100", "106", "click", "1"],
             check=True,
@@ -327,12 +347,17 @@ history_since=2026-07-12T09:00:00.000Z
         os.unlink(config.name)
         os.unlink(state_path)
         os.unlink(screenshot.name)
+        os.unlink(console_screenshot.name)
         os.unlink(rejected_screenshot.name)
 
     #
     # Assert
     #
     assert requested
+    assert any(
+        "select a channel" in line.lower() and "[" in line
+        for line in console_transcript.splitlines()
+    ), console_transcript
     assert any("PRIVMSG #integration :responsive probe" in line for line in wire)
     assert responsive_elapsed < 2
     assert any(line.startswith("CAP REQ :") and "draft/chathistory" in line for line in wire)
@@ -368,8 +393,8 @@ history_since=2026-07-12T09:00:00.000Z
     assert reply_body_left > reply_preview_left
     assert "thumbsup bob" in " ".join(transcript.lower().split()), transcript
     assert "integration joined" not in transcript
-    assert "Saturday, July 11, 2026" in transcript
-    assert "Sunday, July 12, 2026" in transcript
+    assert "saturday, july 11, 2026" in transcript.lower(), transcript
+    assert "sunday, july 12, 2026" in transcript.lower(), transcript
     assert "[18:01]" in transcript
     assert "[03:02]" in transcript
 

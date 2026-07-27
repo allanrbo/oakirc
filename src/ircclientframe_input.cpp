@@ -487,8 +487,14 @@ void IrcClientFrame::OnInput(wxCommandEvent &event) {
         }
     } else {
         auto selected = this->SelectedItem();
-        if (selected == nullptr || selected->target.empty()) {
-            this->chat_output_->AppendText("Select a channel or conversation before sending a message.\n");
+        if (selected == nullptr) {
+            return;
+        }
+        if (selected->target.empty()) {
+            this->Append(
+                    *selected->server,
+                    "",
+                    "Select a channel or conversation before sending a message.");
             return;
         }
         if (selected->server->state != ConnectionState::Connected) {
