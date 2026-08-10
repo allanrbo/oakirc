@@ -1,10 +1,10 @@
-#include "ircclientframe_internal.h"
+#include "oakircframe_internal.h"
 
-void IrcClientFrame::AddPerson(Server &server, Buffer &buffer, std::string nick) {
+void OakIrcFrame::AddPerson(Server &server, Buffer &buffer, std::string nick) {
     this->session_.AddPerson(server, buffer, std::move(nick));
 }
 
-void IrcClientFrame::UpdatePerson(
+void OakIrcFrame::UpdatePerson(
         Server &server,
         const std::string &nick,
         const std::string &account,
@@ -28,15 +28,15 @@ void IrcClientFrame::UpdatePerson(
     }
 }
 
-void IrcClientFrame::RemovePerson(Server &server, Buffer &buffer, const std::string &nick) {
+void OakIrcFrame::RemovePerson(Server &server, Buffer &buffer, const std::string &nick) {
     this->session_.RemovePerson(server, buffer, nick);
 }
 
-Buffer *IrcClientFrame::FindBuffer(Server &server, const std::string &target) {
+Buffer *OakIrcFrame::FindBuffer(Server &server, const std::string &target) {
     return this->session_.FindBuffer(server, target);
 }
 
-void IrcClientFrame::SetChannelState(Server &server, const std::string &channel, ChannelState state) {
+void OakIrcFrame::SetChannelState(Server &server, const std::string &channel, ChannelState state) {
     auto existing = this->FindBuffer(server, channel);
     auto &buffer = this->session_.SetChannelState(
             server, channel, state, std::chrono::steady_clock::now());
@@ -54,11 +54,11 @@ void IrcClientFrame::SetChannelState(Server &server, const std::string &channel,
     }
 }
 
-void IrcClientFrame::HandleISupport(Server &server, const IrcMessage &message) {
+void OakIrcFrame::HandleISupport(Server &server, const IrcMessage &message) {
     this->session_.ApplyISupport(server, message);
 }
 
-void IrcClientFrame::HandleMode(Server &server, const IrcMessage &message) {
+void OakIrcFrame::HandleMode(Server &server, const IrcMessage &message) {
     auto people_changed = this->session_.ApplyMode(server, message);
     auto selected = this->SelectedItem();
     if (people_changed && selected != nullptr && selected->server == &server &&
@@ -67,7 +67,7 @@ void IrcClientFrame::HandleMode(Server &server, const IrcMessage &message) {
     }
 }
 
-void IrcClientFrame::RenameNick(Server &server, const std::string &old_nick, const std::string &new_nick) {
+void OakIrcFrame::RenameNick(Server &server, const std::string &old_nick, const std::string &new_nick) {
     auto result = this->session_.RenameNick(server, old_nick, new_nick);
 
     // Retarget the wx tree item when a direct-message buffer was renamed.
@@ -114,7 +114,7 @@ void IrcClientFrame::RenameNick(Server &server, const std::string &old_nick, con
     }
 }
 
-void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &message) {
+void OakIrcFrame::HandleConnectionMessage(Server &server, const IrcMessage &message) {
     // Answer server health checks and record ping latency.
     if (message.command == "PING" && !message.params.empty()) {
         this->Send(server, "PONG :" + message.params.back());
@@ -307,7 +307,7 @@ void IrcClientFrame::HandleConnectionMessage(Server &server, const IrcMessage &m
     }
 }
 
-bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &message) {
+bool OakIrcFrame::HandleBatchMessage(Server &server, const IrcMessage &message) {
     // Ignore late components from a batch whose request already timed out.
     auto tagged_batch = message.tags.find("batch");
     if (tagged_batch != message.tags.end() &&
@@ -518,7 +518,7 @@ bool IrcClientFrame::HandleBatchMessage(Server &server, const IrcMessage &messag
     return false;
 }
 
-void IrcClientFrame::HandleUserStateMessage(Server &server, const IrcMessage &message) {
+void OakIrcFrame::HandleUserStateMessage(Server &server, const IrcMessage &message) {
     // Publish collected WHO metadata once the server ends the response.
     if (message.command == "315") {
         auto selected = this->SelectedItem();
@@ -549,7 +549,7 @@ void IrcClientFrame::HandleUserStateMessage(Server &server, const IrcMessage &me
     }
 }
 
-void IrcClientFrame::HandleMembershipMessage(Server &server, const IrcMessage &message) {
+void OakIrcFrame::HandleMembershipMessage(Server &server, const IrcMessage &message) {
     // Apply every join to membership, without adding self-joins to the transcript.
     if (message.command == "JOIN" && !message.params.empty()) {
         auto channel = message.params[0];
@@ -707,7 +707,7 @@ void IrcClientFrame::HandleMembershipMessage(Server &server, const IrcMessage &m
     }
 }
 
-void IrcClientFrame::HandleChannelStateMessage(Server &server, const IrcMessage &message) {
+void OakIrcFrame::HandleChannelStateMessage(Server &server, const IrcMessage &message) {
     // Store numeric and live topic updates in the channel buffer.
     if (message.command == "332" && message.params.size() >= 3) {
         auto &buffer = this->EnsureBuffer(server, message.params[1], BufferKind::Channel);
@@ -788,7 +788,7 @@ void IrcClientFrame::HandleChannelStateMessage(Server &server, const IrcMessage 
     }
 }
 
-void IrcClientFrame::HandleStandardReplyMessage(Server &server, const IrcMessage &message) {
+void OakIrcFrame::HandleStandardReplyMessage(Server &server, const IrcMessage &message) {
     // Return registration failures to the modal that initiated the request.
     if (message.command == "FAIL" && message.params.size() >= 3 &&
             Lowercase(message.params[0]) == "register" &&
@@ -846,7 +846,7 @@ void IrcClientFrame::HandleStandardReplyMessage(Server &server, const IrcMessage
     }
 }
 
-void IrcClientFrame::HandleModernMessage(Server &server, const IrcMessage &message) {
+void OakIrcFrame::HandleModernMessage(Server &server, const IrcMessage &message) {
     // Apply typing indicators and reactions carried by tag-only messages.
     if (message.command == "TAGMSG" && !message.params.empty()) {
         auto target = message.params[0];
@@ -957,7 +957,7 @@ void IrcClientFrame::HandleModernMessage(Server &server, const IrcMessage &messa
     }
 }
 
-bool IrcClientFrame::HandleJoinErrorMessage(Server &server, const IrcMessage &message) {
+bool OakIrcFrame::HandleJoinErrorMessage(Server &server, const IrcMessage &message) {
     static const std::map<std::string, std::string> join_errors = {
             {"403", "No such channel"},
             {"405", "Too many channels"},
@@ -988,7 +988,7 @@ bool IrcClientFrame::HandleJoinErrorMessage(Server &server, const IrcMessage &me
     return false;
 }
 
-void IrcClientFrame::HandleChatMessage(Server &server, const IrcMessage &message) {
+void OakIrcFrame::HandleChatMessage(Server &server, const IrcMessage &message) {
     // Route channel or direct PRIVMSG content and decode CTCP ACTION.
     if (message.command == "PRIVMSG" && message.params.size() >= 2) {
         auto target = message.params[0];
@@ -1048,7 +1048,7 @@ void IrcClientFrame::HandleChatMessage(Server &server, const IrcMessage &message
     }
 }
 
-void IrcClientFrame::HandleMessage(Server &server, const IrcMessage &message) {
+void OakIrcFrame::HandleMessage(Server &server, const IrcMessage &message) {
     // Apply ISUPPORT independently because its text is also shown below.
     if (message.command == "005") {
         this->HandleISupport(server, message);

@@ -1,7 +1,7 @@
 #include "licenses.h"
 
 const char *kLicensesText =
-        "ircclient\n"
+        "OakIRC\n"
         "IRCv3 desktop client\n"
         "\n"
         "MIT License\n"

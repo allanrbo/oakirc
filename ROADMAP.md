@@ -1,4 +1,4 @@
-# IRC Client Roadmap
+# OakIRC Roadmap
 
 The current client has a strong connection and history foundation, but the
 biggest gap is not exotic features. It is having a structured message and

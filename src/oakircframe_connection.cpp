@@ -1,6 +1,6 @@
-#include "ircclientframe_internal.h"
+#include "oakircframe_internal.h"
 
-void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
+void OakIrcFrame::ConnectionFailed(Server &server, const wxString &message) {
     bool registering = this->registration_dialog_ != nullptr && this->registration_server_ == &server;
 
     // Discard an incomplete discovery checkpoint before tearing down the transport.
@@ -28,7 +28,7 @@ void IrcClientFrame::ConnectionFailed(Server &server, const wxString &message) {
     this->ScheduleReconnect(server);
 }
 
-void IrcClientFrame::RegisterWithIrc(Server &server) {
+void OakIrcFrame::RegisterWithIrc(Server &server) {
     this->Append(server, "", "Socket connected. Registering with IRC...");
     server.connection_stage = "IRC registration";
     server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -37,7 +37,7 @@ void IrcClientFrame::RegisterWithIrc(Server &server) {
     this->Send(server, "USER " + server.config.nickname + " 0 * :" + server.config.nickname);
 }
 
-void IrcClientFrame::SendNickServSetting(Server &server, const std::string &name) {
+void OakIrcFrame::SendNickServSetting(Server &server, const std::string &name) {
     // Apply one selected Ergo setting immediately using the new account password.
     auto command = "PRIVMSG NickServ :SET " + name + " true ";
     auto password_start = command.size();
@@ -48,14 +48,14 @@ void IrcClientFrame::SendNickServSetting(Server &server, const std::string &name
     wxSecretValue::Wipe(command.size() - password_start, command.data() + password_start);
 }
 
-wxString IrcClientFrame::PasswordKey(const ServerConfig &server) const {
-    wxString key = "ircclient/";
+wxString OakIrcFrame::PasswordKey(const ServerConfig &server) const {
+    wxString key = "oakirc/";
     key += wxString::FromUTF8(this->config_path_) + "/";
     return key + wxString::FromUTF8(server.host) + ":" + std::to_string(server.port) + "/" +
             wxString::FromUTF8(server.account);
 }
 
-bool IrcClientFrame::SaveAuthenticationPassword(Server &server) {
+bool OakIrcFrame::SaveAuthenticationPassword(Server &server) {
     if (server.config.account.empty() || server.password.GetSize() == 0) {
         return true;
     }
@@ -83,7 +83,7 @@ bool IrcClientFrame::SaveAuthenticationPassword(Server &server) {
     return true;
 }
 
-bool IrcClientFrame::DeleteAuthenticationPassword(const ServerConfig &server) {
+bool OakIrcFrame::DeleteAuthenticationPassword(const ServerConfig &server) {
     if (server.account.empty()) {
         return true;
     }
@@ -109,7 +109,7 @@ bool IrcClientFrame::DeleteAuthenticationPassword(const ServerConfig &server) {
     return true;
 }
 
-bool IrcClientFrame::GetAuthenticationPassword(Server &server) {
+bool OakIrcFrame::GetAuthenticationPassword(Server &server) {
     // Servers without accounts need no secret-store interaction.
     if (server.config.account.empty()) {
         return true;
@@ -159,7 +159,7 @@ bool IrcClientFrame::GetAuthenticationPassword(Server &server) {
     return true;
 }
 
-void IrcClientFrame::Connect(Server &server) {
+void OakIrcFrame::Connect(Server &server) {
     // Remember the user's intent before collecting credentials.
     server.desired_connected = true;
     server.reconnect_timer->Stop();
@@ -177,7 +177,7 @@ void IrcClientFrame::Connect(Server &server) {
     this->StartConnection(server);
 }
 
-void IrcClientFrame::StartConnection(Server &server) {
+void OakIrcFrame::StartConnection(Server &server) {
     if (server.state != ConnectionState::Disconnected) {
         return;
     }
@@ -298,7 +298,7 @@ void IrcClientFrame::StartConnection(Server &server) {
     server.transport->Connect(std::move(transport_config), ++server.transport_generation);
 }
 
-void IrcClientFrame::Disconnect(Server &server, const wxString &reason) {
+void OakIrcFrame::Disconnect(Server &server, const wxString &reason) {
     // Persist only the user's connection intent.
     bool registering = server.registration_requested;
     server.desired_connected = false;
@@ -326,7 +326,7 @@ void IrcClientFrame::Disconnect(Server &server, const wxString &reason) {
     this->SetChannelsOffline(server);
 }
 
-void IrcClientFrame::ScheduleReconnect(Server &server) {
+void OakIrcFrame::ScheduleReconnect(Server &server) {
     if (!server.desired_connected || server.reconnect_timer->IsRunning()) {
         return;
     }
@@ -340,7 +340,7 @@ void IrcClientFrame::ScheduleReconnect(Server &server) {
     server.reconnect_timer->StartOnce(delay * 1000);
 }
 
-bool IrcClientFrame::Send(Server &server, const std::string &line) {
+bool OakIrcFrame::Send(Server &server, const std::string &line) {
     // Reject protocol overflow before handing the line to the transport worker.
     if (line.size() > 510) {
         this->Append(server, "", "IRC command exceeds the 512-byte protocol limit.");
@@ -358,7 +358,7 @@ bool IrcClientFrame::Send(Server &server, const std::string &line) {
     return true;
 }
 
-void IrcClientFrame::TraceProtocol(Server &server, bool incoming, const std::string &line) {
+void OakIrcFrame::TraceProtocol(Server &server, bool incoming, const std::string &line) {
     // Remove authentication secrets before retaining either wire direction.
     auto displayed = RedactIrcLine(line);
 
@@ -396,7 +396,7 @@ void IrcClientFrame::TraceProtocol(Server &server, bool incoming, const std::str
     }
 }
 
-std::string IrcClientFrame::LabelLine(
+std::string OakIrcFrame::LabelLine(
         Server &server,
         const std::string &line,
         std::string *response_label) {
@@ -420,11 +420,11 @@ std::string IrcClientFrame::LabelLine(
     return "@label=" + label + " " + line;
 }
 
-bool IrcClientFrame::SendLabeled(Server &server, const std::string &line) {
+bool OakIrcFrame::SendLabeled(Server &server, const std::string &line) {
     return this->Send(server, this->LabelLine(server, line));
 }
 
-void IrcClientFrame::AppendLocalMessage(
+void OakIrcFrame::AppendLocalMessage(
             Server &server,
             const std::string &target,
             const std::string &text,
@@ -462,7 +462,7 @@ void IrcClientFrame::AppendLocalMessage(
     this->Append(server, std::move(message));
 }
 
-void IrcClientFrame::MarkPendingEchoesUnconfirmed(Server &server) {
+void OakIrcFrame::MarkPendingEchoesUnconfirmed(Server &server) {
     bool changed = false;
     for (auto &entry : server.buffers) {
         for (auto &message : entry.second.messages) {
@@ -478,7 +478,7 @@ void IrcClientFrame::MarkPendingEchoesUnconfirmed(Server &server) {
     }
 }
 
-bool IrcClientFrame::SendSingleMessage(
+bool OakIrcFrame::SendSingleMessage(
             Server &server,
             const std::string &target,
             const std::string &text,
@@ -504,7 +504,7 @@ bool IrcClientFrame::SendSingleMessage(
     return true;
 }
 
-bool IrcClientFrame::SendMultilineMessage(
+bool OakIrcFrame::SendMultilineMessage(
             Server &server,
             const std::string &target,
             const std::string &text,
@@ -591,7 +591,7 @@ bool IrcClientFrame::SendMultilineMessage(
     return true;
 }
 
-bool IrcClientFrame::SendComposedMessage(
+bool OakIrcFrame::SendComposedMessage(
             Server &server,
             const std::string &target,
             std::string text,
@@ -631,11 +631,11 @@ bool IrcClientFrame::SendComposedMessage(
     return true;
 }
 
-void IrcClientFrame::EndCapabilityNegotiation(Server &server) {
+void OakIrcFrame::EndCapabilityNegotiation(Server &server) {
     this->Send(server, this->session_.EndCapabilityNegotiation(server));
 }
 
-void IrcClientFrame::SendSaslResponse(Server &server) {
+void OakIrcFrame::SendSaslResponse(Server &server) {
     // Build either a certificate authorization identity or the SASL PLAIN payload.
     std::string response;
     if (server.sasl_mechanism == "EXTERNAL") {
@@ -666,7 +666,7 @@ void IrcClientFrame::SendSaslResponse(Server &server) {
     wxSecretValue::Wipe(encoded.size(), encoded.data());
 }
 
-void IrcClientFrame::HandleSaslChallenge(Server &server, const std::string &chunk) {
+void OakIrcFrame::HandleSaslChallenge(Server &server, const std::string &chunk) {
     // Reassemble one base64 response using IRC's fixed 400-byte continuation rule.
     if (chunk != "+") {
         if (chunk.size() > 400 || server.sasl_challenge.size() + chunk.size() > 8192) {
@@ -744,7 +744,7 @@ void IrcClientFrame::HandleSaslChallenge(Server &server, const std::string &chun
     wxSecretValue::Wipe(encoded.size(), encoded.data());
 }
 
-bool IrcClientFrame::ApplyStsPolicy(Server &server, const std::string &value) {
+bool OakIrcFrame::ApplyStsPolicy(Server &server, const std::string &value) {
     // Parse the server's comma-separated STS parameters.
     long port = 0;
     long duration = -1;
@@ -782,7 +782,7 @@ bool IrcClientFrame::ApplyStsPolicy(Server &server, const std::string &value) {
     return false;
 }
 
-void IrcClientFrame::HandleCapabilityMessage(Server &server, const IrcMessage &message) {
+void OakIrcFrame::HandleCapabilityMessage(Server &server, const IrcMessage &message) {
     auto actions = this->session_.HandleCapabilityMessage(server, message);
 
     // Persist STS in runtime state, or reconnect immediately for an upgrade.
@@ -800,7 +800,7 @@ void IrcClientFrame::HandleCapabilityMessage(Server &server, const IrcMessage &m
     }
 }
 
-void IrcClientFrame::OnTransportEvent(wxThreadEvent &event) {
+void OakIrcFrame::OnTransportEvent(wxThreadEvent &event) {
     auto result = event.GetPayload<IrcTransportEvent>();
 
     // Ignore events for deleted servers or superseded connection attempts.
@@ -852,7 +852,7 @@ void IrcClientFrame::OnTransportEvent(wxThreadEvent &event) {
     this->ConnectionFailed(server, wxString::FromUTF8(result.message));
 }
 
-void IrcClientFrame::UpdateConnectionStatus(std::chrono::steady_clock::time_point now) {
+void OakIrcFrame::UpdateConnectionStatus(std::chrono::steady_clock::time_point now) {
     // Summarize the selected server's connection health in the status bar.
     auto server = this->SelectedServer();
     this->status_server_ = server;
@@ -879,7 +879,7 @@ void IrcClientFrame::UpdateConnectionStatus(std::chrono::steady_clock::time_poin
     this->RenderStatus();
 }
 
-void IrcClientFrame::OnHealthTimer(wxTimerEvent &event) {
+void OakIrcFrame::OnHealthTimer(wxTimerEvent &event) {
     auto now = std::chrono::steady_clock::now();
 
     // Expire connection, join, history, and typing deadlines.

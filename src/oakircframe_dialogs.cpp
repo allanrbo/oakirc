@@ -1,11 +1,11 @@
-#include "ircclientframe_internal.h"
+#include "oakircframe_internal.h"
 #include "version.h"
 
 #if !defined(__WXMSW__)
 #include "../graphics/appicon/appicon.xpm"
 #endif
 
-void IrcClientFrame::OnAddServer(wxCommandEvent &event) {
+void OakIrcFrame::OnAddServer(wxCommandEvent &event) {
     // Save the accepted profile and password before connecting it.
     ServerDialog dialog(this, [this](
             wxWindow *parent,
@@ -25,14 +25,14 @@ void IrcClientFrame::OnAddServer(wxCommandEvent &event) {
     this->Connect(*server);
 }
 
-void IrcClientFrame::OnConnectServer(wxCommandEvent &event) {
+void OakIrcFrame::OnConnectServer(wxCommandEvent &event) {
     auto server = this->SelectedServer();
     if (server != nullptr) {
         this->Connect(*server);
     }
 }
 
-void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
+void OakIrcFrame::OnEditServer(wxCommandEvent &event) {
     auto server = this->SelectedServer();
     if (server == nullptr || !server->saved) {
         return;
@@ -96,7 +96,7 @@ void IrcClientFrame::OnEditServer(wxCommandEvent &event) {
     }
 }
 
-bool IrcClientFrame::RegisterAccount(
+bool OakIrcFrame::RegisterAccount(
             wxWindow *parent,
             ServerConfig &config,
             wxSecretValue &password) {
@@ -117,7 +117,7 @@ bool IrcClientFrame::RegisterAccount(
     return registered;
 }
 
-bool IrcClientFrame::ShowAccountRegistration(
+bool OakIrcFrame::ShowAccountRegistration(
             wxWindow *parent,
             Server &server,
             const std::string &account) {
@@ -190,14 +190,14 @@ bool IrcClientFrame::ShowAccountRegistration(
     return false;
 }
 
-void IrcClientFrame::OnDisconnectServer(wxCommandEvent &event) {
+void OakIrcFrame::OnDisconnectServer(wxCommandEvent &event) {
     auto server = this->SelectedServer();
     if (server != nullptr) {
         this->Disconnect(*server, "Disconnected.");
     }
 }
 
-void IrcClientFrame::OnDeleteServer(wxCommandEvent &event) {
+void OakIrcFrame::OnDeleteServer(wxCommandEvent &event) {
     auto server = this->SelectedServer();
     if (server == nullptr) {
         return;
@@ -233,7 +233,7 @@ void IrcClientFrame::OnDeleteServer(wxCommandEvent &event) {
     this->ShowWelcome();
 }
 
-void IrcClientFrame::OnShowCertificate(wxCommandEvent &event) {
+void OakIrcFrame::OnShowCertificate(wxCommandEvent &event) {
     // Require certificate details copied from an active TLS worker.
     auto server = this->SelectedServer();
     if (server == nullptr || !server->transport_connected || server->certificate_details.empty()) {
@@ -248,7 +248,7 @@ void IrcClientFrame::OnShowCertificate(wxCommandEvent &event) {
             this);
 }
 
-void IrcClientFrame::OnJoinChannel(wxCommandEvent &event) {
+void OakIrcFrame::OnJoinChannel(wxCommandEvent &event) {
     // Require one selected, registered connection for LIST and JOIN.
     auto server = this->SelectedServer();
     if (server == nullptr || server->state != ConnectionState::Connected) {
@@ -271,7 +271,7 @@ void IrcClientFrame::OnJoinChannel(wxCommandEvent &event) {
     }
 }
 
-void IrcClientFrame::OnViewTopic(wxCommandEvent &event) {
+void OakIrcFrame::OnViewTopic(wxCommandEvent &event) {
     // Find the channel represented by the enabled topic controls.
     auto selected = this->SelectedItem();
     if (selected == nullptr || selected->target.empty()) {
@@ -309,7 +309,7 @@ void IrcClientFrame::OnViewTopic(wxCommandEvent &event) {
     dialog.ShowModal();
 }
 
-void IrcClientFrame::OnChangeTopic(wxCommandEvent &event) {
+void OakIrcFrame::OnChangeTopic(wxCommandEvent &event) {
     // Require the joined channel represented by the enabled topic button.
     auto selected = this->SelectedItem();
     if (selected == nullptr || selected->target.empty()) {
@@ -336,14 +336,14 @@ void IrcClientFrame::OnChangeTopic(wxCommandEvent &event) {
     }
 }
 
-void IrcClientFrame::OnProtocolTrace(wxCommandEvent &event) {
+void OakIrcFrame::OnProtocolTrace(wxCommandEvent &event) {
     auto server = this->SelectedServer();
     if (server != nullptr) {
         this->ShowProtocolTrace(*server);
     }
 }
 
-void IrcClientFrame::AppendProtocolTraceLine(
+void OakIrcFrame::AppendProtocolTraceLine(
         TranscriptTextCtrl &output,
         const ProtocolTraceEntry &entry) {
     // Use high-contrast direction colors appropriate for the current system theme.
@@ -359,7 +359,7 @@ void IrcClientFrame::AppendProtocolTraceLine(
             entry.line + "\n"));
 }
 
-void IrcClientFrame::ShowProtocolTrace(Server &server) {
+void OakIrcFrame::ShowProtocolTrace(Server &server) {
     // Reuse the server's existing modeless trace window when it is already open.
     if (server.protocol_trace_window) {
         server.protocol_trace_window->Raise();
@@ -403,7 +403,7 @@ void IrcClientFrame::ShowProtocolTrace(Server &server) {
     window->Show();
 }
 
-void IrcClientFrame::CloseBuffer(Server &server, const std::string &target) {
+void OakIrcFrame::CloseBuffer(Server &server, const std::string &target) {
     // Part an active channel before removing its local state.
     auto buffer = this->FindBuffer(server, target);
     if (buffer == nullptr) {
@@ -442,7 +442,7 @@ void IrcClientFrame::CloseBuffer(Server &server, const std::string &target) {
     this->tree_->SelectItem(server.tree_item);
 }
 
-void IrcClientFrame::MoveBuffer(Server &server, const std::string &target, int direction) {
+void OakIrcFrame::MoveBuffer(Server &server, const std::string &target, int direction) {
     // Locate the buffer in its corresponding persistent order.
     auto buffer = this->FindBuffer(server, target);
     if (buffer == nullptr) {
@@ -467,7 +467,7 @@ void IrcClientFrame::MoveBuffer(Server &server, const std::string &target, int d
     this->RebuildTree();
 }
 
-void IrcClientFrame::OnPeopleMenu(wxContextMenuEvent &event) {
+void OakIrcFrame::OnPeopleMenu(wxContextMenuEvent &event) {
     // Resolve the selected row through the people currently displayed by the view.
     auto server = this->SelectedServer();
     auto selected = this->SelectedItem();
@@ -519,7 +519,7 @@ void IrcClientFrame::OnPeopleMenu(wxContextMenuEvent &event) {
     this->PopupMenu(&menu);
 }
 
-bool IrcClientFrame::HandleUserInformationReply(Server &server, const IrcMessage &message) {
+bool OakIrcFrame::HandleUserInformationReply(Server &server, const IrcMessage &message) {
     // Route only replies for the server and nickname owned by the active dialog.
     if (this->user_information_dialog_ == nullptr || this->user_information_server_ != &server ||
             message.params.size() < 2 ||
@@ -529,7 +529,7 @@ bool IrcClientFrame::HandleUserInformationReply(Server &server, const IrcMessage
     return this->user_information_dialog_->HandleWhoisReply(message);
 }
 
-void IrcClientFrame::OnTreeMenu(wxTreeEvent &event) {
+void OakIrcFrame::OnTreeMenu(wxTreeEvent &event) {
     // Select the clicked tree item before deriving its context.
     if (!event.GetItem().IsOk()) {
         return;
@@ -608,7 +608,7 @@ void IrcClientFrame::OnTreeMenu(wxTreeEvent &event) {
     this->PopupMenu(&menu);
 }
 
-void IrcClientFrame::OnSettings(wxCommandEvent &event) {
+void OakIrcFrame::OnSettings(wxCommandEvent &event) {
     auto *editor = new wxPreferencesEditor;
     editor->AddPage(new SettingsPage(
             this->config_,
@@ -622,7 +622,7 @@ void IrcClientFrame::OnSettings(wxCommandEvent &event) {
     editor->Show(this);
 }
 
-void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
+void OakIrcFrame::OnIgnoreRules(wxCommandEvent &event) {
     // Build the rule list and a compact textual description for each entry.
     wxDialog dialog(this, wxID_ANY, "Ignore Rules", wxDefaultPosition, wxSize(720, 400),
             wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
@@ -745,7 +745,7 @@ void IrcClientFrame::OnIgnoreRules(wxCommandEvent &event) {
     this->DisplaySelection();
 }
 
-void IrcClientFrame::StartBufferSearch(int direction) {
+void OakIrcFrame::StartBufferSearch(int direction) {
     if (this->SelectedItem() == nullptr) {
         return;
     }
@@ -765,7 +765,7 @@ void IrcClientFrame::StartBufferSearch(int direction) {
     }
 }
 
-void IrcClientFrame::FindBufferMatch(int direction) {
+void OakIrcFrame::FindBufferMatch(int direction) {
     auto selected = this->SelectedItem();
     if (selected == nullptr || this->search_query_.empty()) {
         return;
@@ -871,7 +871,7 @@ void IrcClientFrame::FindBufferMatch(int direction) {
             "Find", wxOK | wxICON_INFORMATION, this);
 }
 
-void IrcClientFrame::ContinueBufferSearchAfterHistory(
+void OakIrcFrame::ContinueBufferSearchAfterHistory(
         Server &server,
         const std::string &target,
         const std::string &oldest_timestamp,
@@ -910,11 +910,11 @@ void IrcClientFrame::ContinueBufferSearchAfterHistory(
     this->FindBufferMatch(direction);
 }
 
-void IrcClientFrame::OnFindBuffer(wxCommandEvent &event) {
+void OakIrcFrame::OnFindBuffer(wxCommandEvent &event) {
     this->StartBufferSearch(1);
 }
 
-void IrcClientFrame::OnFindNext(wxCommandEvent &event) {
+void OakIrcFrame::OnFindNext(wxCommandEvent &event) {
     if (this->search_query_.empty()) {
         this->StartBufferSearch(1);
     } else {
@@ -922,7 +922,7 @@ void IrcClientFrame::OnFindNext(wxCommandEvent &event) {
     }
 }
 
-void IrcClientFrame::OnFindPrevious(wxCommandEvent &event) {
+void OakIrcFrame::OnFindPrevious(wxCommandEvent &event) {
     if (this->search_query_.empty()) {
         this->StartBufferSearch(-1);
     } else {
@@ -930,7 +930,7 @@ void IrcClientFrame::OnFindPrevious(wxCommandEvent &event) {
     }
 }
 
-void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
+void OakIrcFrame::OnFindAllBuffers(wxCommandEvent &event) {
     // Collect the case-insensitive query before scanning stored messages.
     wxTextEntryDialog query_dialog(this, "Find text in all buffers:", "Find All Buffers");
     if (query_dialog.ShowModal() != wxID_OK || query_dialog.GetValue().empty()) {
@@ -1010,7 +1010,7 @@ void IrcClientFrame::OnFindAllBuffers(wxCommandEvent &event) {
     }
 }
 
-void IrcClientFrame::OnShowLicenses(wxCommandEvent &event) {
+void OakIrcFrame::OnShowLicenses(wxCommandEvent &event) {
     // Show the bundled license text in a resizable read-only dialog.
     wxDialog dialog(
             this,
@@ -1035,7 +1035,7 @@ void IrcClientFrame::OnShowLicenses(wxCommandEvent &event) {
     dialog.ShowModal();
 }
 
-void IrcClientFrame::ShowCommands() {
+void OakIrcFrame::ShowCommands() {
     wxMessageDialog dialog(
             this,
             "/connect host[:port]  Connect to an unsaved server\n"
@@ -1068,15 +1068,15 @@ void IrcClientFrame::ShowCommands() {
     dialog.ShowModal();
 }
 
-void IrcClientFrame::OnShowCommands(wxCommandEvent &event) {
+void OakIrcFrame::OnShowCommands(wxCommandEvent &event) {
     this->ShowCommands();
 }
 
-void IrcClientFrame::OnAbout(wxCommandEvent &event) {
+void OakIrcFrame::OnAbout(wxCommandEvent &event) {
     // Populate native application identity and authorship fields.
     wxAboutDialogInfo info;
-    info.SetName("IRC Client");
-    info.SetVersion(IRC_CLIENT_VERSION);
+    info.SetName("OakIRC");
+    info.SetVersion(OAKIRC_VERSION);
     info.SetDescription("IRCv3 desktop client.");
     info.AddDeveloper("Allan Riordan Boll");
 

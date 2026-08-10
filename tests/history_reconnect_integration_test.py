@@ -147,7 +147,7 @@ history_since=2026-07-13T09:00:00.000Z
     #
     client = subprocess.Popen([executable, "--config", config.name])
     try:
-        window = wait_for_window("IRC Client - " + os.path.basename(config.name).removesuffix(".conf"))
+        window = wait_for_window("OakIRC - " + os.path.basename(config.name).removesuffix(".conf"))
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline and not any(
             "CHATHISTORY BEFORE #integration msgid=new-2" in line for line in wire
@@ -206,8 +206,8 @@ history_since=2026-07-13T09:00:00.000Z
 
 
 def main():
-    if os.environ.get("IRCCLIENT_TEST_XVFB") != "1":
-        os.environ["IRCCLIENT_TEST_XVFB"] = "1"
+    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
+        os.environ["OAKIRC_TEST_XVFB"] = "1"
         os.execvp(
             "xvfb-run",
             ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +

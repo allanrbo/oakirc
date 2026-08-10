@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(ircclient VERSION 1.0.0 LANGUAGES CXX)
+project(oakirc VERSION 1.0.0 LANGUAGES CXX)
 
 option(SUPERBUILD "Build dependencies first, then this project" ON)
 option(ENABLE_SANITIZERS "Build project targets with address and undefined behavior sanitizers" OFF)
@@ -143,19 +143,19 @@ add_library(localhistory
 
 target_include_directories(localhistory PUBLIC src)
 
-add_executable(ircclient
+add_executable(oakirc
     src/accountregistrationdialog.cpp
     src/accountregistrationdialog.h
     src/clientstate.h
-    src/ircclientframe.cpp
-    src/ircclientframe.h
-    src/ircclientframe_connection.cpp
-    src/ircclientframe_dialogs.cpp
-    src/ircclientframe_history.cpp
-    src/ircclientframe_input.cpp
-    src/ircclientframe_internal.h
-    src/ircclientframe_protocol.cpp
-    src/ircclientframe_view.cpp
+    src/oakircframe.cpp
+    src/oakircframe.h
+    src/oakircframe_connection.cpp
+    src/oakircframe_dialogs.cpp
+    src/oakircframe_history.cpp
+    src/oakircframe_input.cpp
+    src/oakircframe_internal.h
+    src/oakircframe_protocol.cpp
+    src/oakircframe_view.cpp
     src/irctransport.cpp
     src/irctransport.h
     src/localhistoryworker.cpp
@@ -170,12 +170,12 @@ add_executable(ircclient
     src/licenses.cpp
 )
 
-target_link_libraries(ircclient PRIVATE ircprotocol localhistory wx::core wx::base wx::net OpenSSL::SSL)
-target_include_directories(ircclient PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_link_libraries(oakirc PRIVATE ircprotocol localhistory wx::core wx::base wx::net OpenSSL::SSL)
+target_include_directories(oakirc PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 if(UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
-    target_link_libraries(ircclient PRIVATE PkgConfig::GTK3)
+    target_link_libraries(oakirc PRIVATE PkgConfig::GTK3)
 endif()
 
 # Add headless protocol tests and the optional Linux GUI integration tests.
@@ -215,77 +215,77 @@ if(BUILD_TESTING)
             add_test(
                 NAME protocol_integration_test
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/protocol_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(protocol_integration_test PROPERTIES TIMEOUT 20)
             add_test(
                 NAME protocol_trace_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/protocol_trace_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(protocol_trace_integration_test PROPERTIES TIMEOUT 20)
             add_test(
                 NAME history_reconnect_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/history_reconnect_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(history_reconnect_integration_test PROPERTIES TIMEOUT 30)
             add_test(
                 NAME history_unread_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/history_unread_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(history_unread_integration_test PROPERTIES TIMEOUT 20)
             add_test(
                 NAME history_checkpoint_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/history_checkpoint_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(history_checkpoint_integration_test PROPERTIES TIMEOUT 30)
             add_test(
                 NAME large_channel_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/large_channel_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(large_channel_integration_test PROPERTIES TIMEOUT 30)
             add_test(
                 NAME flood_control_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/flood_control_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(flood_control_integration_test PROPERTIES TIMEOUT 20)
             add_test(
                 NAME ipv6_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/ipv6_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(ipv6_integration_test PROPERTIES TIMEOUT 15)
             add_test(
                 NAME malformed_config_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/malformed_config_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(malformed_config_integration_test PROPERTIES TIMEOUT 15)
             add_test(
                 NAME profile_lock_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/profile_lock_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(profile_lock_integration_test PROPERTIES TIMEOUT 15)
             add_test(
                 NAME proxy_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/proxy_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(proxy_integration_test PROPERTIES TIMEOUT 20)
             if(OPENSSL_EXECUTABLE)
@@ -293,7 +293,7 @@ if(BUILD_TESTING)
                     NAME tls_integration_test
                     COMMAND ${Python3_EXECUTABLE}
                             ${CMAKE_CURRENT_SOURCE_DIR}/tests/tls_integration_test.py
-                            $<TARGET_FILE:ircclient>
+                            $<TARGET_FILE:oakirc>
                 )
                 set_tests_properties(tls_integration_test PROPERTIES TIMEOUT 35)
             endif()
@@ -301,42 +301,42 @@ if(BUILD_TESTING)
                 NAME local_history_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/local_history_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(local_history_integration_test PROPERTIES TIMEOUT 30)
             add_test(
                 NAME scrollback_window_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/scrollback_window_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(scrollback_window_integration_test PROPERTIES TIMEOUT 30)
             add_test(
                 NAME direct_message_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/direct_message_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(direct_message_integration_test PROPERTIES TIMEOUT 20)
             add_test(
                 NAME account_registration_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/account_registration_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(account_registration_integration_test PROPERTIES TIMEOUT 20)
             add_test(
                 NAME channel_list_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/channel_list_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(channel_list_integration_test PROPERTIES TIMEOUT 20)
             add_test(
                 NAME topic_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/topic_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(topic_integration_test PROPERTIES TIMEOUT 20)
             foreach(AUTOSCROLL_SCENARIO stability unread send)
@@ -344,7 +344,7 @@ if(BUILD_TESTING)
                     NAME autoscroll_${AUTOSCROLL_SCENARIO}_integration_test
                     COMMAND ${Python3_EXECUTABLE}
                             ${CMAKE_CURRENT_SOURCE_DIR}/tests/autoscroll_integration_test.py
-                            $<TARGET_FILE:ircclient>
+                            $<TARGET_FILE:oakirc>
                             ${AUTOSCROLL_SCENARIO}
                 )
                 set_tests_properties(
@@ -354,21 +354,21 @@ if(BUILD_TESTING)
                 NAME startup_selection_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/startup_selection_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(startup_selection_integration_test PROPERTIES TIMEOUT 20)
             add_test(
                 NAME pong_timeout_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/pong_timeout_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(pong_timeout_integration_test PROPERTIES TIMEOUT 45)
             add_test(
                 NAME dns_shutdown_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/dns_shutdown_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
                         $<TARGET_FILE:slow_resolver>
             )
             set_tests_properties(dns_shutdown_integration_test PROPERTIES TIMEOUT 15)
@@ -376,14 +376,14 @@ if(BUILD_TESTING)
                 NAME window_layout_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/window_layout_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(window_layout_integration_test PROPERTIES TIMEOUT 20)
             add_test(
                 NAME search_history_integration_test
                 COMMAND ${Python3_EXECUTABLE}
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/search_history_integration_test.py
-                        $<TARGET_FILE:ircclient>
+                        $<TARGET_FILE:oakirc>
             )
             set_tests_properties(search_history_integration_test PROPERTIES TIMEOUT 25)
             if(XPROP)
@@ -391,7 +391,7 @@ if(BUILD_TESTING)
                     NAME application_identity_integration_test
                     COMMAND ${Python3_EXECUTABLE}
                             ${CMAKE_CURRENT_SOURCE_DIR}/tests/application_identity_integration_test.py
-                            $<TARGET_FILE:ircclient>
+                            $<TARGET_FILE:oakirc>
                 )
                 set_tests_properties(application_identity_integration_test PROPERTIES TIMEOUT 15)
             endif()
@@ -402,27 +402,27 @@ endif()
 # Install native macOS bundle resources.
 if(APPLE)
     configure_file(Info.plist.in Info.plist @ONLY)
-    target_sources(ircclient PRIVATE graphics/appicon/icon.icns)
+    target_sources(oakirc PRIVATE graphics/appicon/icon.icns)
     set_source_files_properties(graphics/appicon/icon.icns PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
-    set_target_properties(ircclient PROPERTIES
+    set_target_properties(oakirc PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
         MACOSX_BUNDLE_ICON_FILE icon.icns
     )
     set(CPACK_PACKAGE_FILE_NAME "${CMAKE_PROJECT_NAME}-${PROJECT_VERSION}-macOS-${CMAKE_SYSTEM_PROCESSOR}")
-    install(TARGETS ircclient BUNDLE DESTINATION .)
+    install(TARGETS oakirc BUNDLE DESTINATION .)
 endif()
 
 # Configure the native Windows executable and static runtime linkage.
 if(WIN32)
-    target_sources(ircclient PRIVATE graphics/appicon/app.rc)
-    target_include_directories(ircclient PRIVATE
+    target_sources(oakirc PRIVATE graphics/appicon/app.rc)
+    target_include_directories(oakirc PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/graphics/appicon
     )
 
-    target_link_options(ircclient PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(oakirc PRIVATE -static -static-libgcc -static-libstdc++)
 
-    set_target_properties(ircclient PROPERTIES
+    set_target_properties(oakirc PROPERTIES
         WIN32_EXECUTABLE TRUE
     )
     set(CPACK_PACKAGE_FILE_NAME "${CMAKE_PROJECT_NAME}-${PROJECT_VERSION}-Windows-${CMAKE_SYSTEM_PROCESSOR}")
@@ -430,7 +430,7 @@ endif()
 
 # Install Unix-like command-line executables outside macOS bundles.
 if(NOT APPLE)
-    install(TARGETS ircclient RUNTIME DESTINATION bin)
+    install(TARGETS oakirc RUNTIME DESTINATION bin)
 endif()
 
 # Install Linux desktop integration and Debian package metadata.
@@ -438,10 +438,10 @@ if(UNIX AND NOT APPLE)
     set(CPACK_PACKAGE_FILE_NAME "${CMAKE_PROJECT_NAME}-${PROJECT_VERSION}-Linux-${CMAKE_SYSTEM_PROCESSOR}")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
     set(CPACK_DEBIAN_ARCHITECTURE ${CMAKE_SYSTEM_PROCESSOR})
-    install(FILES ircclient.desktop DESTINATION share/applications)
+    install(FILES oakirc.desktop DESTINATION share/applications)
     install(FILES graphics/appicon/icon_256x256.png
         DESTINATION share/icons/hicolor/256x256/apps
-        RENAME ircclient.png
+        RENAME oakirc.png
     )
 endif()
 

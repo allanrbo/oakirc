@@ -5,17 +5,17 @@
     <key>NSPrincipalClass</key>
     <string>wxNSApplication</string>
     <key>CFBundleIdentifier</key>
-    <string>ircclient</string>
+    <string>oakirc</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>English</string>
     <key>CFBundleExecutable</key>
-    <string>ircclient</string>
+    <string>oakirc</string>
     <key>CFBundleIconFile</key>
     <string>icon.icns</string>
     <key>CFBundleName</key>
-    <string>ircclient</string>
+    <string>OakIRC</string>
     <key>CFBundleDisplayName</key>
-    <string>IRC Client</string>
+    <string>OakIRC</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleSignature</key>

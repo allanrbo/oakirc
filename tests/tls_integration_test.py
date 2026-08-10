@@ -20,7 +20,7 @@ def generate_certificates(directory):
     subprocess.run([
         "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
         "-keyout", ca_key, "-out", ca_certificate, "-days", "2",
-        "-subj", "/CN=IRC Client Test CA", "-addext", "basicConstraints=critical,CA:TRUE",
+        "-subj", "/CN=OakIRC Test CA", "-addext", "basicConstraints=critical,CA:TRUE",
     ], check=True, capture_output=True)
     subprocess.run([
         "openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", leaf_key,
@@ -130,7 +130,7 @@ count=0
     environment["SSL_CERT_FILE"] = ca_certificate
     client = subprocess.Popen([client_path, "--config", config.name], env=environment)
     try:
-        window = wait_for_window("IRC Client - " + os.path.basename(config.name).removesuffix(".conf"))
+        window = wait_for_window("OakIRC - " + os.path.basename(config.name).removesuffix(".conf"))
         if expected_error is None:
             assert registered.wait(5), "trusted TLS connection did not register"
         else:
@@ -156,8 +156,8 @@ count=0
 
 
 def main():
-    if os.environ.get("IRCCLIENT_TEST_XVFB") != "1":
-        os.environ["IRCCLIENT_TEST_XVFB"] = "1"
+    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
+        os.environ["OAKIRC_TEST_XVFB"] = "1"
         os.execvp(
             "xvfb-run",
             ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +

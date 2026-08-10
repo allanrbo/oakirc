@@ -78,8 +78,8 @@ def wait_for_window(title):
 
 
 def main():
-    if os.environ.get("IRCCLIENT_TEST_XVFB") != "1":
-        os.environ["IRCCLIENT_TEST_XVFB"] = "1"
+    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
+        os.environ["OAKIRC_TEST_XVFB"] = "1"
         os.execvp(
             "xvfb-run",
             ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
@@ -133,7 +133,7 @@ count=0
     environment["LC_ALL"] = "C"
     client = subprocess.Popen([sys.argv[1], "--config", config.name], env=environment)
     try:
-        window = wait_for_window("IRC Client - " + os.path.basename(config.name).removesuffix(".conf"))
+        window = wait_for_window("OakIRC - " + os.path.basename(config.name).removesuffix(".conf"))
         assert join_requested.wait(10)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
         subprocess.run(

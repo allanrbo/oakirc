@@ -60,8 +60,8 @@ def capture(window, path):
 
 
 def main():
-    if os.environ.get("IRCCLIENT_TEST_XVFB") != "1":
-        os.environ["IRCCLIENT_TEST_XVFB"] = "1"
+    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
+        os.environ["OAKIRC_TEST_XVFB"] = "1"
         os.execvp(
             "xvfb-run",
             ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
@@ -107,7 +107,7 @@ count=0
     client = subprocess.Popen([sys.argv[1], "--config", config.name])
     try:
         main_window = wait_for_window(
-            "IRC Client - " + os.path.basename(config.name).removesuffix(".conf")
+            "OakIRC - " + os.path.basename(config.name).removesuffix(".conf")
         )
         assert ready.wait(5)
         time.sleep(0.5)

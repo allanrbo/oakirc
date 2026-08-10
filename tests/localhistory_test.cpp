@@ -21,7 +21,7 @@ bool TestHistoryRoundTrip() {
     // Arrange
     //
     auto root = std::filesystem::temp_directory_path() /
-            ("ircclient-localhistory-" + std::to_string(
+            ("oakirc-localhistory-" + std::to_string(
                     std::chrono::steady_clock::now().time_since_epoch().count()));
     LocalHistoryStore store(root.u8string());
     ServerConfig server;
@@ -78,7 +78,7 @@ bool TestNewestHistoryRetention() {
     // Arrange
     //
     auto root = std::filesystem::temp_directory_path() /
-            ("ircclient-localhistory-limit-" + std::to_string(
+            ("oakirc-localhistory-limit-" + std::to_string(
                     std::chrono::steady_clock::now().time_since_epoch().count()));
     LocalHistoryStore store(root.u8string());
     ServerConfig server;
@@ -127,7 +127,7 @@ bool TestOversizedHistoryCompaction() {
     // Arrange
     //
     auto root = std::filesystem::temp_directory_path() /
-            ("ircclient-localhistory-compaction-" + std::to_string(
+            ("oakirc-localhistory-compaction-" + std::to_string(
                     std::chrono::steady_clock::now().time_since_epoch().count()));
     LocalHistoryStore store(root.u8string());
     ServerConfig server;
@@ -182,7 +182,7 @@ bool TestEraseAll() {
     // Arrange
     //
     auto root = std::filesystem::temp_directory_path() /
-            ("ircclient-localhistory-erase-" + std::to_string(
+            ("oakirc-localhistory-erase-" + std::to_string(
                     std::chrono::steady_clock::now().time_since_epoch().count()));
     LocalHistoryStore store(root.u8string());
     ServerConfig server;

@@ -1,4 +1,4 @@
-#include "ircclientframe_internal.h"
+#include "oakircframe_internal.h"
 
 namespace {
 std::string EscapeTagValue(const std::string &value) {
@@ -22,7 +22,7 @@ std::string EscapeTagValue(const std::string &value) {
 }
 }  // namespace
 
-void IrcClientFrame::Join(Server &server, const std::string &channel) {
+void OakIrcFrame::Join(Server &server, const std::string &channel) {
     // Require a connected server and a server-advertised channel prefix.
     if (server.state != ConnectionState::Connected) {
         this->Append(server, "", "Connect before joining a channel.");
@@ -60,7 +60,7 @@ void IrcClientFrame::Join(Server &server, const std::string &channel) {
     this->SendLabeled(server, "JOIN " + channel);
 }
 
-void IrcClientFrame::Query(Server &server, const std::string &nick) {
+void OakIrcFrame::Query(Server &server, const std::string &nick) {
     // Require a connected server and one nickname without spaces.
     if (server.state != ConnectionState::Connected) {
         this->Append(server, "", "Connect before opening a direct message.");
@@ -100,7 +100,7 @@ void IrcClientFrame::Query(Server &server, const std::string &nick) {
     }
 }
 
-bool IrcClientFrame::HandleCommand(const std::string &input) {
+bool OakIrcFrame::HandleCommand(const std::string &input) {
     // Split the leading command name from its unmodified argument string.
     auto space = input.find(' ');
     auto command = Lowercase(input.substr(1, space == std::string::npos ? space : space - 1));
@@ -347,7 +347,7 @@ bool IrcClientFrame::HandleCommand(const std::string &input) {
     return true;
 }
 
-InputHistory &IrcClientFrame::SelectedInputHistory() {
+InputHistory &OakIrcFrame::SelectedInputHistory() {
     auto selected = this->SelectedItem();
     if (selected == nullptr) {
         return this->input_history_;
@@ -359,7 +359,7 @@ InputHistory &IrcClientFrame::SelectedInputHistory() {
     return buffer == nullptr ? this->input_history_ : buffer->input_history;
 }
 
-void IrcClientFrame::RecordInput(InputHistory &history, const std::string &text) {
+void OakIrcFrame::RecordInput(InputHistory &history, const std::string &text) {
     if (history.entries.empty() || history.entries.back() != text) {
         history.entries.push_back(text);
     }
@@ -367,7 +367,7 @@ void IrcClientFrame::RecordInput(InputHistory &history, const std::string &text)
     history.draft.clear();
 }
 
-void IrcClientFrame::NavigateInputHistory(bool older) {
+void OakIrcFrame::NavigateInputHistory(bool older) {
     // Save the current draft when entering history and move within bounds.
     auto &history = this->SelectedInputHistory();
     if (history.entries.empty()) {
@@ -393,7 +393,7 @@ void IrcClientFrame::NavigateInputHistory(bool older) {
     this->input_->SetInsertionPointEnd();
 }
 
-bool IrcClientFrame::CompleteInput() {
+bool OakIrcFrame::CompleteInput() {
     // Cycle an active completion while its replacement remains unchanged.
     auto value = this->input_->GetValue();
     if (!this->completion_candidates_.empty() && this->completion_start_ >= 0 &&
@@ -470,7 +470,7 @@ bool IrcClientFrame::CompleteInput() {
     return true;
 }
 
-void IrcClientFrame::OnInput(wxCommandEvent &event) {
+void OakIrcFrame::OnInput(wxCommandEvent &event) {
     // Validate and dispatch either a slash command or a chat message.
     auto input = this->input_->GetValue().ToStdString(wxMBConvUTF8());
     if (input.empty()) {
@@ -530,7 +530,7 @@ void IrcClientFrame::OnInput(wxCommandEvent &event) {
     this->completion_start_ = -1;
 }
 
-void IrcClientFrame::OnInputChanged(wxCommandEvent &event) {
+void OakIrcFrame::OnInputChanged(wxCommandEvent &event) {
     // Send typing tags only for a connected conversation supporting tags.
     auto selected = this->SelectedItem();
     if (selected == nullptr || selected->target.empty() ||
@@ -561,7 +561,7 @@ void IrcClientFrame::OnInputChanged(wxCommandEvent &event) {
     event.Skip();
 }
 
-void IrcClientFrame::OnInputKeyDown(wxKeyEvent &event) {
+void OakIrcFrame::OnInputKeyDown(wxKeyEvent &event) {
     // Reserve Enter and arrows for submission and per-buffer history.
     auto key = event.GetKeyCode();
     if ((key == WXK_RETURN || key == WXK_NUMPAD_ENTER) && !event.ShiftDown()) {

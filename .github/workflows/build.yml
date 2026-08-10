@@ -30,7 +30,7 @@ jobs:
       - name: Test against Ergo
         run: >-
           xvfb-run -a --server-args="-screen 0 1280x800x24 -nolisten tcp"
-          python3 tests/ergo_integration_test.py build-linux/project-build/ircclient
+          python3 tests/ergo_integration_test.py build-linux/project-build/oakirc
           /tmp/ergo-2.18.0-linux-x86_64
       - name: Package
         run: cpack --config build-linux/project-build/CPackConfig.cmake -D CPACK_GENERATOR=TGZ

@@ -305,8 +305,8 @@ def test_send_from_scrollback(window, connection, paths):
 
 
 def main():
-    if os.environ.get("IRCCLIENT_TEST_XVFB") != "1":
-        os.environ["IRCCLIENT_TEST_XVFB"] = "1"
+    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
+        os.environ["OAKIRC_TEST_XVFB"] = "1"
         os.execvp(
             "xvfb-run",
             ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
@@ -359,7 +359,7 @@ count=0
     #
     client = subprocess.Popen([sys.argv[1], "--config", str(config_path)])
     try:
-        title = "IRC Client - autoscroll"
+        title = "OakIRC - autoscroll"
         window = wait_for_window(title)
         assert connection_ready.wait(5)
         assert history_sent.wait(5)

@@ -1,5 +1,5 @@
-#ifndef IRCCLIENTFRAME_INTERNAL_H
-#define IRCCLIENTFRAME_INTERNAL_H
+#ifndef OAKIRCFRAME_INTERNAL_H
+#define OAKIRCFRAME_INTERNAL_H
 
 #include <wx/aboutdlg.h>
 #include <wx/filename.h>
@@ -30,7 +30,7 @@
 #include <string>
 #include <vector>
 
-#include "ircclientframe.h"
+#include "oakircframe.h"
 #include "accountregistrationdialog.h"
 #include "ircmessage.h"
 #include "joinchanneldialog.h"
@@ -195,4 +195,4 @@ inline std::string CurrentTimestamp() {
     return (wxDateTime::Now().ToUTC().FormatISOCombined('T') + ".000Z").ToStdString(wxMBConvUTF8());
 }
 
-#endif  // IRCCLIENTFRAME_INTERNAL_H
+#endif  // OAKIRCFRAME_INTERNAL_H

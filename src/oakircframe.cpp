@@ -1,4 +1,4 @@
-#include "ircclientframe_internal.h"
+#include "oakircframe_internal.h"
 
 #if !defined(__WXMSW__)
 #include "../graphics/appicon/appicon.xpm"
@@ -24,7 +24,7 @@ std::string EscapeRuntimePathComponent(const std::string &value) {
 }
 }  // namespace
 
-IrcClientFrame::IrcClientFrame(
+OakIrcFrame::OakIrcFrame(
             wxConfigBase *config,
             std::string config_path,
             std::string state_path,
@@ -33,12 +33,12 @@ IrcClientFrame::IrcClientFrame(
             wxFrame(
                     nullptr,
                     wxID_ANY,
-                    show_config_name ? "IRC Client - " + wxFileName(wxString::FromUTF8(config_path)).GetName() :
-                                       "IRC Client"),
+                    show_config_name ? "OakIRC - " + wxFileName(wxString::FromUTF8(config_path)).GetName() :
+                                       "OakIRC"),
             config_(config),
             config_path_(std::move(config_path)),
             state_(std::make_unique<wxFileConfig>(
-                    "ircclient-state",
+                    "oakirc-state",
                     wxEmptyString,
                     wxString::FromUTF8(state_path),
                     wxEmptyString,
@@ -67,10 +67,10 @@ IrcClientFrame::IrcClientFrame(
     this->CreateStatusBar();
 
     // Start the transport response and connection health event loops.
-    this->Bind(wxEVT_THREAD, &IrcClientFrame::OnTransportEvent, this, ID_TransportEvent);
-    this->Bind(wxEVT_THREAD, &IrcClientFrame::OnLocalHistoryEvent, this, ID_LocalHistoryEvent);
-    this->Bind(wxEVT_ACTIVATE, &IrcClientFrame::OnActivate, this);
-    this->health_timer_.Bind(wxEVT_TIMER, &IrcClientFrame::OnHealthTimer, this);
+    this->Bind(wxEVT_THREAD, &OakIrcFrame::OnTransportEvent, this, ID_TransportEvent);
+    this->Bind(wxEVT_THREAD, &OakIrcFrame::OnLocalHistoryEvent, this, ID_LocalHistoryEvent);
+    this->Bind(wxEVT_ACTIVATE, &OakIrcFrame::OnActivate, this);
+    this->health_timer_.Bind(wxEVT_TIMER, &OakIrcFrame::OnHealthTimer, this);
     this->health_timer_.Start(1000);
 
     // Initialize wx networking on the main thread before creating transport workers.
@@ -120,7 +120,7 @@ IrcClientFrame::IrcClientFrame(
     });
 }
 
-IrcClientFrame::~IrcClientFrame() {
+OakIrcFrame::~OakIrcFrame() {
     // Stop callbacks before saving or releasing server resources.
     this->health_timer_.Stop();
     this->local_history_worker_->Shutdown();
@@ -147,7 +147,7 @@ IrcClientFrame::~IrcClientFrame() {
     wxSocketBase::Shutdown();
 }
 
-void IrcClientFrame::CreateMenus() {
+void OakIrcFrame::CreateMenus() {
     auto *menu_bar = new wxMenuBar;
 
     // Build the server-management menu.
@@ -184,27 +184,27 @@ void IrcClientFrame::CreateMenus() {
 
     // Route each menu action to the frame handler.
     this->SetMenuBar(menu_bar);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnAddServer, this, ID_AddServer);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnEditServer, this, ID_EditServer);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnConnectServer, this, ID_ConnectServer);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnDisconnectServer, this, ID_DisconnectServer);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnDeleteServer, this, ID_DeleteServer);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnProtocolTrace, this, ID_ProtocolTrace);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnShowCertificate, this, ID_ShowCertificate);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnJoinChannel, this, ID_JoinChannel);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnFindBuffer, this, ID_FindBuffer);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnFindNext, this, ID_FindNext);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnFindPrevious, this, ID_FindPrevious);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnFindAllBuffers, this, ID_FindAllBuffers);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnIgnoreRules, this, ID_IgnoreRules);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnSettings, this, wxID_PREFERENCES);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnExit, this, wxID_EXIT);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnShowLicenses, this, ID_ShowLicenses);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnShowCommands, this, ID_ShowCommands);
-    this->Bind(wxEVT_MENU, &IrcClientFrame::OnAbout, this, wxID_ABOUT);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnAddServer, this, ID_AddServer);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnEditServer, this, ID_EditServer);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnConnectServer, this, ID_ConnectServer);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnDisconnectServer, this, ID_DisconnectServer);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnDeleteServer, this, ID_DeleteServer);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnProtocolTrace, this, ID_ProtocolTrace);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnShowCertificate, this, ID_ShowCertificate);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnJoinChannel, this, ID_JoinChannel);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnFindBuffer, this, ID_FindBuffer);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnFindNext, this, ID_FindNext);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnFindPrevious, this, ID_FindPrevious);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnFindAllBuffers, this, ID_FindAllBuffers);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnIgnoreRules, this, ID_IgnoreRules);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnSettings, this, wxID_PREFERENCES);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnExit, this, wxID_EXIT);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnShowLicenses, this, ID_ShowLicenses);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnShowCommands, this, ID_ShowCommands);
+    this->Bind(wxEVT_MENU, &OakIrcFrame::OnAbout, this, wxID_ABOUT);
 }
 
-void IrcClientFrame::CreateContent() {
+void OakIrcFrame::CreateContent() {
     // Create the three panes before populating their controls.
     auto *panel = new wxPanel(this);
     auto *window_sizer = new wxBoxSizer(wxVERTICAL);
@@ -232,9 +232,9 @@ void IrcClientFrame::CreateContent() {
             wxSize(200, -1),
             wxTR_HIDE_ROOT | wxTR_HAS_BUTTONS | wxTR_NO_LINES | wxTR_SINGLE);
     this->tree_root_ = this->tree_->AddRoot("Servers");
-    this->tree_->Bind(wxEVT_TREE_SEL_CHANGED, &IrcClientFrame::OnTreeSelection, this);
-    this->tree_->Bind(wxEVT_TREE_ITEM_MENU, &IrcClientFrame::OnTreeMenu, this);
-    this->tree_->Bind(wxEVT_KEY_DOWN, &IrcClientFrame::OnTreeKeyDown, this);
+    this->tree_->Bind(wxEVT_TREE_SEL_CHANGED, &OakIrcFrame::OnTreeSelection, this);
+    this->tree_->Bind(wxEVT_TREE_ITEM_MENU, &OakIrcFrame::OnTreeMenu, this);
+    this->tree_->Bind(wxEVT_KEY_DOWN, &OakIrcFrame::OnTreeKeyDown, this);
     tree_sizer->Add(this->tree_, 1, wxEXPAND);
     channel_panel->SetSizer(tree_sizer);
 
@@ -246,11 +246,11 @@ void IrcClientFrame::CreateContent() {
     topic_sizer->Add(this->topic_, 1, wxEXPAND | wxRIGHT, 4);
     this->topic_view_button_ = new wxButton(chat_panel, wxID_ANY, "&View...");
     this->topic_view_button_->Enable(false);
-    this->topic_view_button_->Bind(wxEVT_BUTTON, &IrcClientFrame::OnViewTopic, this);
+    this->topic_view_button_->Bind(wxEVT_BUTTON, &OakIrcFrame::OnViewTopic, this);
     topic_sizer->Add(this->topic_view_button_, 0, wxRIGHT, 4);
     this->topic_button_ = new wxButton(chat_panel, wxID_ANY, "&Change...");
     this->topic_button_->Enable(false);
-    this->topic_button_->Bind(wxEVT_BUTTON, &IrcClientFrame::OnChangeTopic, this);
+    this->topic_button_->Bind(wxEVT_BUTTON, &OakIrcFrame::OnChangeTopic, this);
     topic_sizer->Add(this->topic_button_);
     chat_sizer->Add(topic_sizer, 0, wxEXPAND | wxBOTTOM, 4);
 
@@ -261,18 +261,18 @@ void IrcClientFrame::CreateContent() {
             wxDefaultPosition,
             wxDefaultSize,
             wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2 | wxTE_AUTO_URL);
-    this->chat_output_->Bind(wxEVT_MOUSEWHEEL, &IrcClientFrame::OnChatMouseWheel, this);
-    this->chat_output_->Bind(wxEVT_SCROLLWIN_TOP, &IrcClientFrame::OnChatScroll, this);
-    this->chat_output_->Bind(wxEVT_SCROLLWIN_BOTTOM, &IrcClientFrame::OnChatScroll, this);
-    this->chat_output_->Bind(wxEVT_SCROLLWIN_LINEUP, &IrcClientFrame::OnChatScroll, this);
-    this->chat_output_->Bind(wxEVT_SCROLLWIN_LINEDOWN, &IrcClientFrame::OnChatScroll, this);
-    this->chat_output_->Bind(wxEVT_SCROLLWIN_PAGEUP, &IrcClientFrame::OnChatScroll, this);
-    this->chat_output_->Bind(wxEVT_SCROLLWIN_PAGEDOWN, &IrcClientFrame::OnChatScroll, this);
-    this->chat_output_->Bind(wxEVT_SCROLLWIN_THUMBRELEASE, &IrcClientFrame::OnChatScroll, this);
-    this->chat_output_->Bind(wxEVT_CHAR_HOOK, &IrcClientFrame::OnChatCharacter, this);
-    this->chat_output_->Bind(wxEVT_CONTEXT_MENU, &IrcClientFrame::OnChatContextMenu, this);
-    this->chat_output_->Bind(wxEVT_TEXT_URL, &IrcClientFrame::OnTextUrl, this);
-    this->chat_output_->Bind(wxEVT_SIZE, &IrcClientFrame::OnChatSize, this);
+    this->chat_output_->Bind(wxEVT_MOUSEWHEEL, &OakIrcFrame::OnChatMouseWheel, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_TOP, &OakIrcFrame::OnChatScroll, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_BOTTOM, &OakIrcFrame::OnChatScroll, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_LINEUP, &OakIrcFrame::OnChatScroll, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_LINEDOWN, &OakIrcFrame::OnChatScroll, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_PAGEUP, &OakIrcFrame::OnChatScroll, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_PAGEDOWN, &OakIrcFrame::OnChatScroll, this);
+    this->chat_output_->Bind(wxEVT_SCROLLWIN_THUMBRELEASE, &OakIrcFrame::OnChatScroll, this);
+    this->chat_output_->Bind(wxEVT_CHAR_HOOK, &OakIrcFrame::OnChatCharacter, this);
+    this->chat_output_->Bind(wxEVT_CONTEXT_MENU, &OakIrcFrame::OnChatContextMenu, this);
+    this->chat_output_->Bind(wxEVT_TEXT_URL, &OakIrcFrame::OnTextUrl, this);
+    this->chat_output_->Bind(wxEVT_SIZE, &OakIrcFrame::OnChatSize, this);
     chat_sizer->Add(this->chat_output_, 1, wxEXPAND | wxBOTTOM, 4);
     this->input_ = new wxTextCtrl(
             chat_panel,
@@ -282,8 +282,8 @@ void IrcClientFrame::CreateContent() {
             wxSize(-1, 70),
             wxTE_MULTILINE | wxTE_PROCESS_ENTER);
     this->input_->SetHint("Type a message, /join #channel, or /query nickname");
-    this->input_->Bind(wxEVT_KEY_DOWN, &IrcClientFrame::OnInputKeyDown, this);
-    this->input_->Bind(wxEVT_TEXT, &IrcClientFrame::OnInputChanged, this);
+    this->input_->Bind(wxEVT_KEY_DOWN, &OakIrcFrame::OnInputKeyDown, this);
+    this->input_->Bind(wxEVT_TEXT, &OakIrcFrame::OnInputChanged, this);
     chat_sizer->Add(this->input_, 0, wxEXPAND);
     chat_panel->SetSizer(chat_sizer);
 
@@ -295,7 +295,7 @@ void IrcClientFrame::CreateContent() {
     // Show the people in the active channel on the right.
     auto *people_sizer = new wxBoxSizer(wxVERTICAL);
     this->people_ = new wxListBox(people_panel, wxID_ANY);
-    this->people_->Bind(wxEVT_CONTEXT_MENU, &IrcClientFrame::OnPeopleMenu, this);
+    this->people_->Bind(wxEVT_CONTEXT_MENU, &OakIrcFrame::OnPeopleMenu, this);
     this->people_->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent &event) {
         auto server = this->SelectedServer();
         if (server != nullptr && event.GetSelection() != wxNOT_FOUND) {
@@ -328,7 +328,7 @@ void IrcClientFrame::CreateContent() {
     panel->SetSizer(window_sizer);
 }
 
-void IrcClientFrame::LoadIgnoreRules() {
+void OakIrcFrame::LoadIgnoreRules() {
     // Load unexpired rules from their indexed config entries.
     auto count = this->config_->ReadLong("/ignore_rules/count", 0);
     if (count < 0 || count > 1000) {
@@ -352,7 +352,7 @@ void IrcClientFrame::LoadIgnoreRules() {
     }
 }
 
-void IrcClientFrame::SaveIgnoreRules() {
+void OakIrcFrame::SaveIgnoreRules() {
     // Replace the indexed group with the current in-memory rules.
     this->config_->SetPath("/");
     this->config_->Write("/schema_version", 1L);
@@ -373,7 +373,7 @@ void IrcClientFrame::SaveIgnoreRules() {
     this->config_->Flush();
 }
 
-bool IrcClientFrame::ShouldIgnore(const Server &server, const BufferMessage &message) const {
+bool OakIrcFrame::ShouldIgnore(const Server &server, const BufferMessage &message) const {
     // Match empty patterns universally and non-empty patterns as wildcards.
     auto matches = [](const std::string &pattern, const std::string &value) {
         return pattern.empty() || wxMatchWild(
@@ -409,13 +409,13 @@ bool IrcClientFrame::ShouldIgnore(const Server &server, const BufferMessage &mes
     return false;
 }
 
-bool IrcClientFrame::ShouldHideMessage(const Server &server, const BufferMessage &message) const {
+bool OakIrcFrame::ShouldHideMessage(const Server &server, const BufferMessage &message) const {
     return this->config_->ReadBool("/hide_histserv_events", false) &&
             IrcEquals(message.sender, "HistServ", server.case_mapping) &&
             IsNoisyHistServText(message.text);
 }
 
-void IrcClientFrame::LoadServers() {
+void OakIrcFrame::LoadServers() {
     // Reconstruct each valid saved server profile.
     bool malformed_server = false;
     bool truncated_channels = false;
@@ -531,7 +531,7 @@ void IrcClientFrame::LoadServers() {
     }
 }
 
-void IrcClientFrame::SaveServers() {
+void OakIrcFrame::SaveServers() {
     // Replace the saved server group with a coherent snapshot.
     this->config_->SetPath("/");
     this->config_->Write("/schema_version", 1L);
@@ -590,24 +590,24 @@ void IrcClientFrame::SaveServers() {
     this->config_->Flush();
 }
 
-std::string IrcClientFrame::RuntimeServerPath(const ServerConfig &server) const {
+std::string OakIrcFrame::RuntimeServerPath(const ServerConfig &server) const {
     // Isolate recovery state by connection identity within this profile.
     auto identity = server.account.empty() ? server.nickname : server.account;
     return "/servers/" + EscapeRuntimePathComponent(server.host) + "_" +
             std::to_string(server.port) + "_" + EscapeRuntimePathComponent(identity);
 }
 
-std::string IrcClientFrame::RuntimeHostPath(const std::string &host) const {
+std::string OakIrcFrame::RuntimeHostPath(const std::string &host) const {
     return "/sts/" + EscapeRuntimePathComponent(host);
 }
 
-void IrcClientFrame::SaveHistoryCheckpoint(const Server &server) {
+void OakIrcFrame::SaveHistoryCheckpoint(const Server &server) {
     auto path = this->RuntimeServerPath(server.config);
     this->state_->Write(path + "/history_since", wxString::FromUTF8(server.history_since));
     this->state_->Flush();
 }
 
-void IrcClientFrame::SaveDiscoveredQueries(const Server &server) {
+void OakIrcFrame::SaveDiscoveredQueries(const Server &server) {
     auto path = this->RuntimeServerPath(server.config) + "/queries";
     this->state_->DeleteGroup(path);
     this->state_->Write(path + "/count", static_cast<long>(server.discovered_queries.size()));
@@ -619,7 +619,7 @@ void IrcClientFrame::SaveDiscoveredQueries(const Server &server) {
     this->state_->Flush();
 }
 
-Server *IrcClientFrame::CreateServer(const ServerConfig &config, bool saved) {
+Server *OakIrcFrame::CreateServer(const ServerConfig &config, bool saved) {
     // Create owned connection state and bind its reconnect timer.
     auto server = std::make_unique<Server>();
     server->id = ++this->next_server_id_;
@@ -635,7 +635,7 @@ Server *IrcClientFrame::CreateServer(const ServerConfig &config, bool saved) {
     return result;
 }
 
-Server *IrcClientFrame::AddServer(const ServerConfig &config, bool saved) {
+Server *OakIrcFrame::AddServer(const ServerConfig &config, bool saved) {
     // Add ordinary server state to the visible buffer tree.
     auto result = this->CreateServer(config, saved);
     result->tree_item = this->tree_->AppendItem(
@@ -647,7 +647,7 @@ Server *IrcClientFrame::AddServer(const ServerConfig &config, bool saved) {
     return result;
 }
 
-void IrcClientFrame::ApplyIcon() {
+void OakIrcFrame::ApplyIcon() {
 #if defined(__WXMSW__)
     wxIcon icon("appicon", wxBITMAP_TYPE_ICO_RESOURCE, 32, 32);
 #else
@@ -658,17 +658,17 @@ void IrcClientFrame::ApplyIcon() {
     }
 }
 
-void IrcClientFrame::OnExit(wxCommandEvent &event) {
+void OakIrcFrame::OnExit(wxCommandEvent &event) {
     this->Close(true);
 }
 
-wxFrame *CreateIrcClientFrame(
+wxFrame *CreateOakIrcFrame(
         wxConfigBase *config,
         std::string config_path,
         std::string state_path,
         std::string history_path,
         bool show_config_name) {
-    return new IrcClientFrame(
+    return new OakIrcFrame(
             config,
             std::move(config_path),
             std::move(state_path),

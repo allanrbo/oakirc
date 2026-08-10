@@ -42,9 +42,9 @@ Each platform should keep its own build directory so CMake caches don't clash wh
     ./make-appimage.sh
 
     # Check which dynamic libraries this binary depends on.
-    ldd ./build-linux/project-build/ircclient
+    ldd ./build-linux/project-build/oakirc
     # Run it
-    ./build-linux/project-build/ircclient
+    ./build-linux/project-build/oakirc
 
     # Windows (MSYS2 MINGW64 shell, blue icon)
     cmake -S . -B build-windows -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release

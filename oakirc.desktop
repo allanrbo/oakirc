@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=IRC Client
+Name=OakIRC
 Comment=IRCv3 desktop client
-Icon=ircclient
-Exec=ircclient
+Icon=oakirc
+Exec=oakirc
 Terminal=false
-StartupWMClass=Ircclient
+StartupWMClass=OakIRC
 Categories=Utility;

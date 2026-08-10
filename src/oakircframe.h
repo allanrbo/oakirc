@@ -1,5 +1,5 @@
-#ifndef IRCCLIENTFRAME_H
-#define IRCCLIENTFRAME_H
+#ifndef OAKIRCFRAME_H
+#define OAKIRCFRAME_H
 
 #include <wx/config.h>
 #include <wx/notifmsg.h>
@@ -22,15 +22,15 @@ class AccountRegistrationDialog;
 class UserInformationDialog;
 class wxSplitterWindow;
 
-class IrcClientFrame : public wxFrame {
+class OakIrcFrame : public wxFrame {
 public:
-    IrcClientFrame(
+    OakIrcFrame(
             wxConfigBase *config,
             std::string config_path,
             std::string state_path,
             std::string history_path,
             bool show_config_name);
-    ~IrcClientFrame() override;
+    ~OakIrcFrame() override;
 
 private:
     struct RenderedMessageRange {
@@ -349,11 +349,11 @@ private:
     void OnAbout(wxCommandEvent &event);
 };
 
-wxFrame *CreateIrcClientFrame(
+wxFrame *CreateOakIrcFrame(
         wxConfigBase *config,
         std::string config_path,
         std::string state_path,
         std::string history_path,
         bool show_config_name);
 
-#endif  // IRCCLIENTFRAME_H
+#endif  // OAKIRCFRAME_H

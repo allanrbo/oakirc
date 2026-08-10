@@ -14,7 +14,7 @@
 #include <iomanip>
 #include <sstream>
 
-#include "ircclientframe.h"
+#include "oakircframe.h"
 
 namespace {
 std::string ProfileHistoryDirectory(const std::string &config_path) {
@@ -31,7 +31,7 @@ std::string ProfileHistoryDirectory(const std::string &config_path) {
 }
 }  // namespace
 
-class IrcClientApp : public wxApp {
+class OakIrcApp : public wxApp {
 public:
     void OnInitCmdLine(wxCmdLineParser &parser) override {
         wxApp::OnInitCmdLine(parser);
@@ -53,8 +53,8 @@ public:
 
 #if defined(__WXGTK__)
         // Keep the desktop-file identity stable even when an AppImage filename changes.
-        g_set_prgname("ircclient");
-        gdk_set_program_class("Ircclient");
+        g_set_prgname("oakirc");
+        gdk_set_program_class("OakIRC");
 #endif
 
         // Resolve either the requested config file or the XDG default.
@@ -69,8 +69,8 @@ public:
             }
         } else {
             config_file.AssignDir(wxStandardPaths::Get().GetUserConfigDir());
-            config_file.AppendDir("ircclient");
-            config_file.SetFullName("ircclient.conf");
+            config_file.AppendDir("oakirc");
+            config_file.SetFullName("oakirc.conf");
         }
 
         // Ensure the config directory exists before opening the file.
@@ -84,13 +84,13 @@ public:
         auto profile_id = ProfileHistoryDirectory(
                 config_file.GetFullPath().ToStdString(wxMBConvUTF8()));
         if (!this->instance_checker_.Create(
-                    "ircclient-" + wxString::FromUTF8(profile_id), config_file.GetPath())) {
+                    "oakirc-" + wxString::FromUTF8(profile_id), config_file.GetPath())) {
             wxLogError("Could not create the profile lock.");
             return false;
         }
         if (this->instance_checker_.IsAnotherRunning()) {
             wxMessageBox(
-                    "This IRC client profile is already open.",
+                    "This OakIRC profile is already open.",
                     "Profile Already Open",
                     wxOK | wxICON_ERROR);
             return false;
@@ -99,7 +99,7 @@ public:
         // Install the file-backed config as wxWidgets' application config.
         auto empty = wxEmptyString;
         auto *config = new wxFileConfig(
-                "ircclient", empty, config_file.GetFullPath(), empty, wxCONFIG_USE_LOCAL_FILE);
+                "oakirc", empty, config_file.GetFullPath(), empty, wxCONFIG_USE_LOCAL_FILE);
         config->EnableAutoSave();
         wxConfigBase::Set(config);
 
@@ -113,7 +113,7 @@ public:
             data_home = wxFileName::GetHomeDir() + "/.local/share";
         }
         history_directory.AssignDir(data_home);
-        history_directory.AppendDir("ircclient");
+        history_directory.AppendDir("oakirc");
 #else
         history_directory.AssignDir(wxStandardPaths::Get().GetUserDataDir());
 #endif
@@ -122,7 +122,7 @@ public:
                 config_file.GetFullPath().ToStdString(wxMBConvUTF8()))));
 
         // Create and show the application's main window.
-        auto *frame = CreateIrcClientFrame(
+        auto *frame = CreateOakIrcFrame(
                 config,
                 config_file.GetFullPath().ToStdString(wxMBConvUTF8()),
                 (config_file.GetFullPath() + ".state").ToStdString(wxMBConvUTF8()),
@@ -139,4 +139,4 @@ private:
     wxSingleInstanceChecker instance_checker_;
 };
 
-wxIMPLEMENT_APP(IrcClientApp);
+wxIMPLEMENT_APP(OakIrcApp);

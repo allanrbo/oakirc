@@ -112,8 +112,8 @@ appdir="${build_dir}/appdir"
 rm -rf "${appdir}"
 DESTDIR="${appdir}" cmake --install "${build_dir}" --prefix /usr
 
-desktop_path="${appdir}/usr/share/applications/ircclient.desktop"
-icon_path="${appdir}/usr/share/icons/hicolor/256x256/apps/ircclient.png"
+desktop_path="${appdir}/usr/share/applications/oakirc.desktop"
+icon_path="${appdir}/usr/share/icons/hicolor/256x256/apps/oakirc.png"
 
 # Verify the desktop integration files before invoking linuxdeploy.
 if [ ! -f "${desktop_path}" ]; then
@@ -132,13 +132,13 @@ fi
     LDAI_RUNTIME_FILE="${runtime_file}" \
         "${linuxdeploy_cmd}" \
         --appdir "${appdir}" \
-        --executable "${appdir}/usr/bin/ircclient" \
+        --executable "${appdir}/usr/bin/oakirc" \
         --desktop-file "${desktop_path}" \
         --icon-file "${icon_path}" \
         --output appimage
 )
 
-appimage_src="${script_dir}/IRC_Client-${arch}.AppImage"
+appimage_src="${script_dir}/OakIRC-${arch}.AppImage"
 if [ ! -f "${appimage_src}" ]; then
     echo "Expected AppImage not found: ${appimage_src}" >&2
     exit 1

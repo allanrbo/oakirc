@@ -1,17 +1,17 @@
-#include "ircclientframe_internal.h"
+#include "oakircframe_internal.h"
 
 #include <queue>
 
-bool IrcClientFrame::IsChannel(const Server &server, const std::string &target) const {
+bool OakIrcFrame::IsChannel(const Server &server, const std::string &target) const {
     return this->session_.IsChannel(server, target);
 }
 
-bool IrcClientFrame::BufferMatchesFilter(const std::string &target) const {
+bool OakIrcFrame::BufferMatchesFilter(const std::string &target) const {
     auto filter = Lowercase(this->buffer_filter_->GetValue().ToStdString(wxMBConvUTF8()));
     return filter.empty() || Lowercase(target).find(filter) != std::string::npos;
 }
 
-wxTreeItemId IrcClientFrame::BufferTreeItem(const Server &server, const std::string &target) const {
+wxTreeItemId OakIrcFrame::BufferTreeItem(const Server &server, const std::string &target) const {
     auto item = std::find_if(
             server.buffer_tree_items.begin(), server.buffer_tree_items.end(), [&](const auto &entry) {
                 return IrcEquals(entry.first, target, server.case_mapping);
@@ -19,7 +19,7 @@ wxTreeItemId IrcClientFrame::BufferTreeItem(const Server &server, const std::str
     return item == server.buffer_tree_items.end() ? wxTreeItemId() : item->second;
 }
 
-void IrcClientFrame::AddBufferTreeItem(Server &server, const std::string &target, Buffer &buffer) {
+void OakIrcFrame::AddBufferTreeItem(Server &server, const std::string &target, Buffer &buffer) {
     auto existing = std::find_if(
             server.buffer_tree_items.begin(), server.buffer_tree_items.end(), [&](const auto &entry) {
                 return IrcEquals(entry.first, target, server.case_mapping);
@@ -43,7 +43,7 @@ void IrcClientFrame::AddBufferTreeItem(Server &server, const std::string &target
     this->UpdateBufferLabel(server, target, buffer);
 }
 
-void IrcClientFrame::RebuildTree() {
+void OakIrcFrame::RebuildTree() {
     // Retain the semantic selection while replacing filtered tree items.
     auto selected = this->SelectedItem();
     auto *selected_server = selected == nullptr ? nullptr : selected->server;
@@ -102,7 +102,7 @@ void IrcClientFrame::RebuildTree() {
     }
 }
 
-Buffer &IrcClientFrame::EnsureBuffer(Server &server, const std::string &target, BufferKind kind) {
+Buffer &OakIrcFrame::EnsureBuffer(Server &server, const std::string &target, BufferKind kind) {
     auto result = this->session_.EnsureBuffer(server, target, kind);
     if (result.created) {
         this->LoadLocalHistory(server, target, *result.buffer);
@@ -112,7 +112,7 @@ Buffer &IrcClientFrame::EnsureBuffer(Server &server, const std::string &target, 
     return *result.buffer;
 }
 
-void IrcClientFrame::UpdateBufferLabel(Server &server, const std::string &target, Buffer &buffer) {
+void OakIrcFrame::UpdateBufferLabel(Server &server, const std::string &target, Buffer &buffer) {
     auto item = this->BufferTreeItem(server, target);
     if (!item.IsOk()) {
         return;
@@ -145,7 +145,7 @@ void IrcClientFrame::UpdateBufferLabel(Server &server, const std::string &target
     this->tree_->SetItemBold(item, buffer.unread_kind != UnreadKind::None);
 }
 
-void IrcClientFrame::ShowWelcome() {
+void OakIrcFrame::ShowWelcome() {
     if (this->servers_.empty()) {
         this->chat_output_->ChangeValue(
                 "No servers have been added.\n\n"
@@ -153,7 +153,7 @@ void IrcClientFrame::ShowWelcome() {
     }
 }
 
-void IrcClientFrame::UpdateServerLabel(Server &server) {
+void OakIrcFrame::UpdateServerLabel(Server &server) {
     if (!server.tree_item.IsOk()) {
         return;
     }
@@ -169,7 +169,7 @@ void IrcClientFrame::UpdateServerLabel(Server &server) {
     this->tree_->SetItemText(server.tree_item, label);
 }
 
-BufferTreeData *IrcClientFrame::SelectedItem() const {
+BufferTreeData *OakIrcFrame::SelectedItem() const {
     auto selection = this->tree_->GetSelection();
     if (!selection.IsOk()) {
         return nullptr;
@@ -177,12 +177,12 @@ BufferTreeData *IrcClientFrame::SelectedItem() const {
     return static_cast<BufferTreeData *>(this->tree_->GetItemData(selection));
 }
 
-Server *IrcClientFrame::SelectedServer() const {
+Server *OakIrcFrame::SelectedServer() const {
     auto item = this->SelectedItem();
     return item == nullptr ? nullptr : item->server;
 }
 
-void IrcClientFrame::DisplaySelection() {
+void OakIrcFrame::DisplaySelection() {
     // Resolve the selection and clear people from the previous buffer.
     auto item = this->SelectedItem();
     this->UpdatePeople(nullptr);
@@ -209,7 +209,7 @@ void IrcClientFrame::DisplaySelection() {
     this->UpdatePeople(buffer);
 }
 
-void IrcClientFrame::UpdateTopic() {
+void OakIrcFrame::UpdateTopic() {
     // Display topic state only for the selected channel.
     auto selected = this->SelectedItem();
     auto buffer = selected == nullptr || selected->target.empty() ? nullptr :
@@ -229,7 +229,7 @@ void IrcClientFrame::UpdateTopic() {
             buffer->channel_state == ChannelState::Joined);
 }
 
-void IrcClientFrame::UpdatePeople(const Buffer *buffer) {
+void OakIrcFrame::UpdatePeople(const Buffer *buffer) {
     // Replace the people list without rerendering or scrolling the transcript.
     this->people_->Clear();
     this->displayed_people_.clear();
@@ -280,7 +280,7 @@ void IrcClientFrame::UpdatePeople(const Buffer *buffer) {
     }
 }
 
-void IrcClientFrame::UpdateTypingStatus(const Buffer *buffer) {
+void OakIrcFrame::UpdateTypingStatus(const Buffer *buffer) {
     // Summarize a bounded number of active typists in the native status field.
     std::vector<std::string> nicks;
     if (buffer != nullptr) {
@@ -307,7 +307,7 @@ void IrcClientFrame::UpdateTypingStatus(const Buffer *buffer) {
     this->RenderStatus();
 }
 
-void IrcClientFrame::RenderStatus() {
+void OakIrcFrame::RenderStatus() {
     auto text = this->connection_status_;
     if (!this->typing_indicator_.empty()) {
         text += (text.empty() ? "" : " | ") + this->typing_indicator_;
@@ -315,7 +315,7 @@ void IrcClientFrame::RenderStatus() {
     this->SetStatusText(wxString::FromUTF8(text));
 }
 
-void IrcClientFrame::ApplyMessagePreferences() {
+void OakIrcFrame::ApplyMessagePreferences() {
     // Apply trace retention immediately to existing in-memory traces.
     this->protocol_trace_limit_ = std::clamp<long>(
             this->config_->ReadLong("/protocol_trace_lines", 2000), 100, 100000);
@@ -348,7 +348,7 @@ void IrcClientFrame::ApplyMessagePreferences() {
     this->UpdateConnectionStatus(std::chrono::steady_clock::now());
 }
 
-void IrcClientFrame::EraseLocalHistory() {
+void OakIrcFrame::EraseLocalHistory() {
     if (wxMessageBox(
                 "Erase all local history for this profile? This cannot be undone.",
                 "Erase Local History",
@@ -358,7 +358,7 @@ void IrcClientFrame::EraseLocalHistory() {
     }
 }
 
-wxTextAttr IrcClientFrame::MessageStyle() const {
+wxTextAttr OakIrcFrame::MessageStyle() const {
     wxTextAttr style;
     style.SetFont(this->chat_output_->GetFont());
     style.SetTextColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
@@ -367,7 +367,7 @@ wxTextAttr IrcClientFrame::MessageStyle() const {
     return style;
 }
 
-wxColour IrcClientFrame::IrcColour(const std::string &value, const wxColour &fallback) const {
+wxColour OakIrcFrame::IrcColour(const std::string &value, const wxColour &fallback) const {
     // Accept explicit hexadecimal colours from IRC's extended colour code.
     if (value.empty()) {
         return fallback;
@@ -392,7 +392,7 @@ wxColour IrcClientFrame::IrcColour(const std::string &value, const wxColour &fal
     return wxColour(colours[index]);
 }
 
-wxColour IrcClientFrame::NickColour(const std::string &nick) const {
+wxColour OakIrcFrame::NickColour(const std::string &nick) const {
     // Hash each nickname into a palette selected for the system appearance.
     unsigned int hash = 5381;
     for (unsigned char c : nick) {
@@ -409,12 +409,12 @@ wxColour IrcClientFrame::NickColour(const std::string &nick) const {
                            light_colours[hash % std::size(light_colours)]);
 }
 
-void IrcClientFrame::AppendStyledText(const std::string &text, const wxTextAttr &style) {
+void OakIrcFrame::AppendStyledText(const std::string &text, const wxTextAttr &style) {
     this->chat_output_->SetDefaultStyle(style);
     this->chat_output_->AppendText(wxString::FromUTF8(text));
 }
 
-void IrcClientFrame::AppendFormattedText(const std::string &text, const wxTextAttr &base) {
+void OakIrcFrame::AppendFormattedText(const std::string &text, const wxTextAttr &base) {
     // Translate parsed IRC spans into wxWidgets text attributes.
     for (auto &span : ParseIrcFormatting(text)) {
         auto style = base;
@@ -435,7 +435,7 @@ void IrcClientFrame::AppendFormattedText(const std::string &text, const wxTextAt
     }
 }
 
-void IrcClientFrame::AppendRenderedMessage(
+void OakIrcFrame::AppendRenderedMessage(
         const BufferMessage &message,
         const BufferMessage *reply_parent) {
     // Interpret IRCv3 server time as UTC and convert it to local time.
@@ -565,7 +565,7 @@ void IrcClientFrame::AppendRenderedMessage(
     }
 }
 
-void IrcClientFrame::RenderMessages(const Server &server, const std::vector<BufferMessage> &messages) {
+void OakIrcFrame::RenderMessages(const Server &server, const std::vector<BufferMessage> &messages) {
     // Bound server-console rendering independently from retained in-memory messages.
     this->chat_output_->Freeze();
     this->chat_output_->Clear();
@@ -621,7 +621,7 @@ void IrcClientFrame::RenderMessages(const Server &server, const std::vector<Buff
     }
 }
 
-void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buffer &buffer) {
+void OakIrcFrame::RenderBuffer(Server &server, const std::string &target, Buffer &buffer) {
     // Initialize and clamp the buffer's bounded message window.
     if (!buffer.view_initialized) {
         buffer.view_end = buffer.messages.size();
@@ -758,7 +758,7 @@ void IrcClientFrame::RenderBuffer(Server &server, const std::string &target, Buf
     });
 }
 
-BufferMessage IrcClientFrame::MessageFromIrc(
+BufferMessage OakIrcFrame::MessageFromIrc(
         Server &server,
         const std::string &target,
         MessageType type,
@@ -768,11 +768,11 @@ BufferMessage IrcClientFrame::MessageFromIrc(
             server, target, type, source, text, CurrentTimestamp());
 }
 
-bool IrcClientFrame::HasMessage(const Server &server, const BufferMessage &candidate) const {
+bool OakIrcFrame::HasMessage(const Server &server, const BufferMessage &candidate) const {
     return this->session_.HasMessage(server, candidate);
 }
 
-void IrcClientFrame::RebuildMessageIndex(Server &server) {
+void OakIrcFrame::RebuildMessageIndex(Server &server) {
     // Rebuild identities and accounting after a bulk mutation or removal.
     this->session_.RebuildMessageIndex(server);
     server.stored_message_count = server.messages.size();
@@ -788,7 +788,7 @@ void IrcClientFrame::RebuildMessageIndex(Server &server) {
     }
 }
 
-void IrcClientFrame::EnforceMessageLimit(Server &server) {
+void OakIrcFrame::EnforceMessageLimit(Server &server) {
     if (server.stored_message_count <= 30000 &&
             server.stored_message_bytes <= 100 * 1024 * 1024) {
         return;
@@ -875,7 +875,7 @@ void IrcClientFrame::EnforceMessageLimit(Server &server) {
     }
 }
 
-void IrcClientFrame::LoadLocalHistory(
+void OakIrcFrame::LoadLocalHistory(
         Server &server,
         const std::string &target,
         Buffer &buffer) {
@@ -886,7 +886,7 @@ void IrcClientFrame::LoadLocalHistory(
     this->local_history_worker_->Load(server.id, server.config, target);
 }
 
-void IrcClientFrame::OnLocalHistoryEvent(wxThreadEvent &thread_event) {
+void OakIrcFrame::OnLocalHistoryEvent(wxThreadEvent &thread_event) {
     auto event = thread_event.GetPayload<LocalHistoryEvent>();
     if (event.type == LocalHistoryEventType::Erased) {
         wxMessageBox("Local history was erased.", "Local History", wxOK | wxICON_INFORMATION, this);
@@ -945,7 +945,7 @@ void IrcClientFrame::OnLocalHistoryEvent(wxThreadEvent &thread_event) {
     }
 }
 
-void IrcClientFrame::StoreLocalHistory(
+void OakIrcFrame::StoreLocalHistory(
         const Server &server,
         const BufferMessage &message) {
     if (!this->local_history_enabled_ || message.pending_echo || message.target.empty()) {
@@ -957,7 +957,7 @@ void IrcClientFrame::StoreLocalHistory(
     }
 }
 
-void IrcClientFrame::Append(Server &server, BufferMessage message) {
+void OakIrcFrame::Append(Server &server, BufferMessage message) {
     // Replace an immediate local echo with the server-confirmed copy and metadata.
     if (IrcEquals(message.sender, server.config.nickname, server.case_mapping)) {
         auto buffer = this->FindBuffer(server, message.target);
@@ -1106,7 +1106,7 @@ void IrcClientFrame::Append(Server &server, BufferMessage message) {
     this->EnforceMessageLimit(server);
 }
 
-void IrcClientFrame::Append(Server &server, const std::string &target, const wxString &text) {
+void OakIrcFrame::Append(Server &server, const std::string &target, const wxString &text) {
     BufferMessage message;
     message.timestamp = CurrentTimestamp();
     message.target = target;
@@ -1114,7 +1114,7 @@ void IrcClientFrame::Append(Server &server, const std::string &target, const wxS
     this->Append(server, std::move(message));
 }
 
-void IrcClientFrame::SetChannelsOffline(Server &server) {
+void OakIrcFrame::SetChannelsOffline(Server &server) {
     for (auto &entry : server.buffers) {
         if (entry.second.kind != BufferKind::Channel) {
             continue;
@@ -1133,7 +1133,7 @@ void IrcClientFrame::SetChannelsOffline(Server &server) {
     this->DisplaySelection();
 }
 
-bool IrcClientFrame::ContainsHighlight(const Server &server, const std::string &text) const {
+bool OakIrcFrame::ContainsHighlight(const Server &server, const std::string &text) const {
     // Match the nickname only at IRC nickname boundaries.
     auto folded_text = IrcCasefold(text, server.case_mapping);
     auto folded_nick = IrcCasefold(server.config.nickname, server.case_mapping);
@@ -1154,7 +1154,7 @@ bool IrcClientFrame::ContainsHighlight(const Server &server, const std::string &
     return false;
 }
 
-void IrcClientFrame::CloseNotification(Server &server, const std::string &target) {
+void OakIrcFrame::CloseNotification(Server &server, const std::string &target) {
     if (this->notification_ == nullptr || this->notification_server_ != &server ||
             !IrcEquals(this->notification_target_, target, server.case_mapping)) {
         return;
@@ -1165,7 +1165,7 @@ void IrcClientFrame::CloseNotification(Server &server, const std::string &target
     this->notification_target_.clear();
 }
 
-void IrcClientFrame::OnNotificationClick(wxCommandEvent &event) {
+void OakIrcFrame::OnNotificationClick(wxCommandEvent &event) {
     if (this->notification_server_ == nullptr) {
         return;
     }
@@ -1192,7 +1192,7 @@ void IrcClientFrame::OnNotificationClick(wxCommandEvent &event) {
     });
 }
 
-void IrcClientFrame::MaybeShowNotification(
+void OakIrcFrame::MaybeShowNotification(
             Server &server,
             const std::string &target,
             const Buffer &buffer,
@@ -1236,9 +1236,9 @@ void IrcClientFrame::MaybeShowNotification(
     this->notification_server_ = &server;
     this->notification_target_ = target;
     this->notification_->Bind(
-            wxEVT_NOTIFICATION_MESSAGE_CLICK, &IrcClientFrame::OnNotificationClick, this);
+            wxEVT_NOTIFICATION_MESSAGE_CLICK, &OakIrcFrame::OnNotificationClick, this);
     this->notification_->Bind(
-            wxEVT_NOTIFICATION_MESSAGE_ACTION, &IrcClientFrame::OnNotificationClick, this);
+            wxEVT_NOTIFICATION_MESSAGE_ACTION, &OakIrcFrame::OnNotificationClick, this);
     this->notification_->AddAction(wxID_OPEN, "Open");
     auto *notification = this->notification_.get();
     this->notification_->Bind(wxEVT_NOTIFICATION_MESSAGE_DISMISSED, [this, notification](wxCommandEvent &event) {
@@ -1257,12 +1257,12 @@ void IrcClientFrame::MaybeShowNotification(
     }
 }
 
-bool IrcClientFrame::IsBufferAtBottom(const Buffer &buffer) const {
+bool OakIrcFrame::IsBufferAtBottom(const Buffer &buffer) const {
     return buffer.view_initialized && buffer.view_follow_bottom &&
             buffer.view_end == buffer.messages.size();
 }
 
-void IrcClientFrame::MarkBufferRead(Server &server, const std::string &target, Buffer &buffer) {
+void OakIrcFrame::MarkBufferRead(Server &server, const std::string &target, Buffer &buffer) {
     // Advance the durable marker to the latest chat-like message.
     auto latest = this->HistoryBoundary(buffer, false);
     if (latest != nullptr) {
@@ -1285,7 +1285,7 @@ void IrcClientFrame::MarkBufferRead(Server &server, const std::string &target, B
     }
 }
 
-void IrcClientFrame::RecalculateUnread(Server &server, const std::string &target, Buffer &buffer) {
+void OakIrcFrame::RecalculateUnread(Server &server, const std::string &target, Buffer &buffer) {
     // Resolve the durable message ID to its current vector position.
     std::optional<size_t> read_index;
     if (!buffer.last_read_message_id.empty()) {
@@ -1344,7 +1344,7 @@ void IrcClientFrame::RecalculateUnread(Server &server, const std::string &target
     }
 }
 
-void IrcClientFrame::OnTreeSelection(wxTreeEvent &event) {
+void OakIrcFrame::OnTreeSelection(wxTreeEvent &event) {
     // Save the previous buffer's native scroll offset before changing transcripts.
     auto old_item = event.GetOldItem();
     if (old_item.IsOk()) {
@@ -1388,7 +1388,7 @@ void IrcClientFrame::OnTreeSelection(wxTreeEvent &event) {
     }
 }
 
-void IrcClientFrame::OnTreeKeyDown(wxKeyEvent &event) {
+void OakIrcFrame::OnTreeKeyDown(wxKeyEvent &event) {
     // Connect a selected offline server with the tree's natural activation key.
     if (event.GetKeyCode() == WXK_RETURN || event.GetKeyCode() == WXK_NUMPAD_ENTER) {
         auto selected = this->SelectedItem();
@@ -1401,7 +1401,7 @@ void IrcClientFrame::OnTreeKeyDown(wxKeyEvent &event) {
     event.Skip();
 }
 
-void IrcClientFrame::OnActivate(wxActivateEvent &event) {
+void OakIrcFrame::OnActivate(wxActivateEvent &event) {
     if (event.GetActive()) {
         auto selected = this->SelectedItem();
         if (selected != nullptr && !selected->target.empty()) {
@@ -1415,7 +1415,7 @@ void IrcClientFrame::OnActivate(wxActivateEvent &event) {
     event.Skip();
 }
 
-void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
+void OakIrcFrame::MaybeMoveBufferWindow(int direction) {
     // Resolve the active conversation and remember its native scroll offset.
     auto selected = this->SelectedItem();
     if (selected == nullptr || selected->target.empty()) {
@@ -1493,7 +1493,7 @@ void IrcClientFrame::MaybeMoveBufferWindow(int direction) {
     }
 }
 
-void IrcClientFrame::OnChatMouseWheel(wxMouseEvent &event) {
+void OakIrcFrame::OnChatMouseWheel(wxMouseEvent &event) {
     int direction = event.GetWheelRotation() > 0 ? -1 : 1;
     event.Skip();
     this->CallAfter([this, direction]() {
@@ -1501,7 +1501,7 @@ void IrcClientFrame::OnChatMouseWheel(wxMouseEvent &event) {
     });
 }
 
-void IrcClientFrame::OnChatScroll(wxScrollWinEvent &event) {
+void OakIrcFrame::OnChatScroll(wxScrollWinEvent &event) {
     int direction = 0;
     if (event.GetEventType() == wxEVT_SCROLLWIN_TOP ||
             event.GetEventType() == wxEVT_SCROLLWIN_LINEUP ||
@@ -1518,7 +1518,7 @@ void IrcClientFrame::OnChatScroll(wxScrollWinEvent &event) {
     });
 }
 
-void IrcClientFrame::OnChatSize(wxSizeEvent &event) {
+void OakIrcFrame::OnChatSize(wxSizeEvent &event) {
     // Keep native layout changes pinned only when the transcript was already at bottom.
     auto selected = this->SelectedItem();
     auto buffer = selected != nullptr && !selected->target.empty() ?
@@ -1553,7 +1553,7 @@ void IrcClientFrame::OnChatSize(wxSizeEvent &event) {
 #endif
 }
 
-void IrcClientFrame::OnChatCharacter(wxKeyEvent &event) {
+void OakIrcFrame::OnChatCharacter(wxKeyEvent &event) {
     // Forward only ordinary text, preserving transcript navigation and shortcuts.
     auto character = event.GetUnicodeKey();
     if (!event.ControlDown() && !event.CmdDown() && !event.AltDown() &&
@@ -1569,7 +1569,7 @@ void IrcClientFrame::OnChatCharacter(wxKeyEvent &event) {
     event.Skip();
 }
 
-void IrcClientFrame::OnChatContextMenu(wxContextMenuEvent &event) {
+void OakIrcFrame::OnChatContextMenu(wxContextMenuEvent &event) {
     // Resolve the clicked character to a rendered message with a server-provided ID.
     long position = this->chat_output_->GetInsertionPoint();
     if (event.GetPosition() != wxDefaultPosition) {
@@ -1617,7 +1617,7 @@ void IrcClientFrame::OnChatContextMenu(wxContextMenuEvent &event) {
     this->PopupMenu(&menu);
 }
 
-void IrcClientFrame::OnTextUrl(wxTextUrlEvent &event) {
+void OakIrcFrame::OnTextUrl(wxTextUrlEvent &event) {
     if (event.GetMouseEvent().LeftUp()) {
         wxLaunchDefaultBrowser(this->chat_output_->GetRange(event.GetURLStart(), event.GetURLEnd()));
     }

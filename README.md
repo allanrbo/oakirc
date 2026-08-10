@@ -1,4 +1,4 @@
-# IRC Client
+# OakIRC
 
 A desktop IRC client written in C++ with wxWidgets. The client targets IRCv3 and
 Ergo, with offline channel history through IRCv3 `CHATHISTORY` as a core feature.
@@ -30,8 +30,8 @@ always-on setting for messages sent while the client is disconnected.
 See `README.DEVELOPER.md` for build instructions.
 
 The default settings file follows the XDG convention on Linux and is stored
-at `~/.config/ircclient/ircclient.conf`. Run independent saved identities by
+at `~/.config/oakirc/oakirc.conf`. Run independent saved identities by
 passing explicit settings files:
 
-    ./ircclient --config ~/.config/ircclient/work.conf
-    ./ircclient --config ~/.config/ircclient/test.conf
+    ./oakirc --config ~/.config/oakirc/work.conf
+    ./oakirc --config ~/.config/oakirc/test.conf

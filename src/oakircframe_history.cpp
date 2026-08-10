@@ -1,18 +1,18 @@
-#include "ircclientframe_internal.h"
+#include "oakircframe_internal.h"
 
-bool IrcClientFrame::CanRequestHistory(const Server &server) const {
+bool OakIrcFrame::CanRequestHistory(const Server &server) const {
     return this->session_.CanRequestHistory(server);
 }
 
-const BufferMessage *IrcClientFrame::HistoryBoundary(const Buffer &buffer, bool oldest) const {
+const BufferMessage *OakIrcFrame::HistoryBoundary(const Buffer &buffer, bool oldest) const {
     return this->session_.HistoryBoundary(buffer, oldest);
 }
 
-std::string IrcClientFrame::HistoryReference(const Server &server, const BufferMessage *message) const {
+std::string OakIrcFrame::HistoryReference(const Server &server, const BufferMessage *message) const {
     return this->session_.HistoryReference(server, message);
 }
 
-void IrcClientFrame::RequestLatestHistory(Server &server, const std::string &target) {
+void OakIrcFrame::RequestLatestHistory(Server &server, const std::string &target) {
     auto request = this->session_.PrepareLatestHistory(
             server, target, std::chrono::steady_clock::now());
     if (request.buffer_created) {
@@ -27,7 +27,7 @@ void IrcClientFrame::RequestLatestHistory(Server &server, const std::string &tar
     }
 }
 
-void IrcClientFrame::RequestCatchupHistory(
+void OakIrcFrame::RequestCatchupHistory(
         Server &server,
         const std::string &target,
         const std::string &reference) {
@@ -41,7 +41,7 @@ void IrcClientFrame::RequestCatchupHistory(
     }
 }
 
-void IrcClientFrame::RequestHistorySince(
+void OakIrcFrame::RequestHistorySince(
         Server &server,
         const std::string &target,
         const std::string &timestamp) {
@@ -60,7 +60,7 @@ void IrcClientFrame::RequestHistorySince(
     }
 }
 
-void IrcClientFrame::RequestOlderHistory(Server &server, const std::string &target) {
+void OakIrcFrame::RequestOlderHistory(Server &server, const std::string &target) {
     auto request = this->session_.PrepareOlderHistory(
             server, target, std::chrono::steady_clock::now());
     if (request.state_changed) {
@@ -71,7 +71,7 @@ void IrcClientFrame::RequestOlderHistory(Server &server, const std::string &targ
     }
 }
 
-void IrcClientFrame::RequestNewerHistory(Server &server, const std::string &target) {
+void OakIrcFrame::RequestNewerHistory(Server &server, const std::string &target) {
     auto request = this->session_.PrepareNewerHistory(
             server, target, std::chrono::steady_clock::now());
     if (request.state_changed) {
@@ -82,7 +82,7 @@ void IrcClientFrame::RequestNewerHistory(Server &server, const std::string &targ
     }
 }
 
-void IrcClientFrame::RequestHistoryTargets(Server &server, const std::string &upper_timestamp) {
+void OakIrcFrame::RequestHistoryTargets(Server &server, const std::string &upper_timestamp) {
     auto line = this->session_.PrepareHistoryTargets(server, upper_timestamp);
     if (line.has_value() && this->SendLabeled(server, *line)) {
         server.history_targets_deadline =
@@ -94,7 +94,7 @@ void IrcClientFrame::RequestHistoryTargets(Server &server, const std::string &up
     }
 }
 
-void IrcClientFrame::MergeHistory(Server &server, HistoryBatch batch) {
+void OakIrcFrame::MergeHistory(Server &server, HistoryBatch batch) {
     // Record the server batch's timestamp range before moving its messages into the buffer.
     std::string fetched_oldest_timestamp;
     std::string fetched_newest_timestamp;

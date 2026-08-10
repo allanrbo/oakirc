@@ -1,4 +1,4 @@
-# IRC Client Review 2
+# OakIRC Review 2
 
 Reviewed: 2026-07-17
 Revision: 3b66b4cbcee0dcf67364fabb6947ab8ffc1c16da
@@ -54,12 +54,12 @@ The direct-message discovery boundary is not a committed checkpoint:
 - On numeric 001, `history_since` is set to the new connection time and saved
   immediately after starting `CHATHISTORY TARGETS`, before the target batches
   or their child history requests complete
-  (`src/ircclientframe_protocol.cpp:207-215`).
+  (`src/oakircframe_protocol.cpp:207-215`).
 - Connection failure, explicit disconnect, and frame destruction replace the
   boundary with `CurrentTimestamp()`
-  (`src/ircclientframe_connection.cpp:5-8`,
-  `src/ircclientframe_connection.cpp:232-241`, and
-  `src/ircclientframe.cpp:87-100`).
+  (`src/oakircframe_connection.cpp:5-8`,
+  `src/oakircframe_connection.cpp:232-241`, and
+  `src/oakircframe.cpp:87-100`).
 - `CHATHISTORY TARGETS` is not requested at all when the saved lower boundary
   is empty (`src/ircsession.cpp:909-916`).
 
@@ -93,7 +93,7 @@ and a silent socket gap.
 Severity: High
 
 The health timer sends a PING every 30 seconds only when no PING is pending
-(`src/ircclientframe_connection.cpp:716-725`). Once `ping_token` is set, there
+(`src/oakircframe_connection.cpp:716-725`). Once `ping_token` is set, there
 is no deadline that disconnects when its matching PONG never arrives. The
 client can consequently remain "Connected" and "Ping waiting" forever on a
 half-open TCP connection, never scheduling reconnect or history recovery.
@@ -112,14 +112,14 @@ Severity: High when local history is enabled
 retention. `Load` then reads the entire file from the start, even though it
 retains at most 30,000 messages or 100 MiB in memory
 (`src/localhistory.cpp:277-338`). Buffer creation calls this load synchronously
-from the UI thread (`src/ircclientframe_view.cpp:83-89`), and enabling the
+from the UI thread (`src/oakircframe_view.cpp:83-89`), and enabling the
 preference loads every existing buffer synchronously
-(`src/ircclientframe_view.cpp:303-311`).
+(`src/oakircframe_view.cpp:303-311`).
 
 Over time, selecting or creating a buffer can freeze the application while it
 scans an arbitrarily large log. The in-memory cap does not bound this work.
 Disk-full and write failures are also silently ignored by
-`StoreLocalHistory` (`src/ircclientframe_view.cpp:782-791`).
+`StoreLocalHistory` (`src/oakircframe_view.cpp:782-791`).
 
 Use bounded on-disk retention and make loading asynchronous. A simple first
 version could compact each conversation file to the same 30,000-message or
@@ -149,10 +149,10 @@ Severity: High relative to the intended profile semantics
 The saved profile currently contains `history_since`, discovered query names,
 and connection intent. It is rewritten on successful registration, connection
 failure, disconnect, target discovery, incoming DMs, and application shutdown.
-Examples include `src/ircclientframe_protocol.cpp:207-215`,
-`src/ircclientframe_protocol.cpp:425-435`,
-`src/ircclientframe_protocol.cpp:919-925`, and
-`src/ircclientframe_connection.cpp:1-25`.
+Examples include `src/oakircframe_protocol.cpp:207-215`,
+`src/oakircframe_protocol.cpp:425-435`,
+`src/oakircframe_protocol.cpp:919-925`, and
+`src/oakircframe_connection.cpp:1-25`.
 
 This contradicts the intended rule that the profile changes when the user does
 something such as adding a server or joining a channel. It also makes profile
@@ -171,7 +171,7 @@ main problem is state ownership and churn, not a missing atomic-write helper.
 Severity: Medium to High
 
 `RecalculateUnread` skips every message marked historical
-(`src/ircclientframe_view.cpp:1111-1124`), and the existing integration test
+(`src/oakircframe_view.cpp:1111-1124`), and the existing integration test
 explicitly requires that behavior. This means messages recovered after an
 in-process disconnect do not mark a channel, DM, or mention as unread. They are
 visible only if the user happens to inspect the buffer.
@@ -188,16 +188,16 @@ clients and restarts.
 Severity: Medium
 
 `Send` returns `void` and reports an overlong line or disconnected transport by
-appending an error (`src/ircclientframe_connection.cpp:272-285`). Callers often
+appending an error (`src/oakircframe_connection.cpp:272-285`). Callers often
 continue as though sending succeeded:
 
 - `SendSingleMessage` always appends a local message after `SendLabeled`
-  (`src/ircclientframe_connection.cpp:372-389`). A sufficiently long target or
+  (`src/oakircframe_connection.cpp:372-389`). A sufficiently long target or
   label can push an otherwise 350-byte chunk over 510 bytes.
 - `/notice` can synthesize a local echo after a rejected send
-  (`src/ircclientframe_input.cpp:239-256`).
+  (`src/oakircframe_input.cpp:239-256`).
 - `/reply` neither chunks nor adds a pending/local echo and can fail only via a
-  server-console error (`src/ircclientframe_input.cpp:180-188`).
+  server-console error (`src/oakircframe_input.cpp:180-188`).
 - A multiline batch can partially enter the command queue before a component
   is rejected, yet the complete local message is still displayed.
 
@@ -211,7 +211,7 @@ while retaining its reply tag.
 Severity: Medium
 
 An incoming self-authored echo replaces the first pending message with the same
-type and text (`src/ircclientframe_view.cpp:794-821`). It does not correlate the
+type and text (`src/oakircframe_view.cpp:794-821`). It does not correlate the
 echo with the label already attached by `SendLabeled`. Two identical messages,
 or the same nickname/account sending identical text from another always-on
 client, can reconcile the wrong pending entry. If an echo never arrives, the
@@ -243,10 +243,10 @@ events before posting unlimited UI events.
 Severity: Medium
 
 `EnforceMessageLimit` repeatedly scans every server and buffer container to
-choose one oldest message (`src/ircclientframe_view.cpp:682-756`). At the
+choose one oldest message (`src/oakircframe_view.cpp:682-756`). At the
 allowed extremes of 30,000 messages and 30,000 discovered buffers, trimming a
 large excess is quadratic enough to freeze the UI. Target discovery itself can
-create up to 30,000 buffers (`src/ircclientframe_protocol.cpp:399-435`).
+create up to 30,000 buffers (`src/oakircframe_protocol.cpp:399-435`).
 
 The limits are sensible, but their enforcement should be linear or
 `O(n log n)`: identify removable prefixes in one ordered pass or maintain a
@@ -259,7 +259,7 @@ Severity: Medium
 
 The session correctly finds buffers with server-advertised IRC case folding,
 but `BufferTreeItem` uses an exact `std::map::find`
-(`src/ircclientframe_view.cpp:12-15`). If a configured `#Foo` is echoed by a
+(`src/oakircframe_view.cpp:12-15`). If a configured `#Foo` is echoed by a
 server as `#foo`, the session can update the right buffer while label/tree
 updates fail to find its item. Similar exact-key assumptions exist while
 retargeting query tree nodes.
@@ -285,7 +285,7 @@ IP literal as DNS-style SNI.
 Severity: Medium
 
 Every incoming or loaded message can compile and execute each user-supplied
-`std::regex` synchronously (`src/ircclientframe.cpp:331-371`). Backtracking-heavy
+`std::regex` synchronously (`src/oakircframe.cpp:331-371`). Backtracking-heavy
 expressions evaluated against server-controlled message text can cause severe
 CPU use and make the GUI unresponsive.
 
@@ -326,7 +326,7 @@ batches, and show progress/cancellation for large networks.
 Severity: Medium
 
 Password save and delete results are discarded
-(`src/ircclientframe_connection.cpp:52-75`). The UI can proceed as though an
+(`src/oakircframe_connection.cpp:52-75`). The UI can proceed as though an
 account password was stored when the keyring is locked or the operation failed.
 The next connection unexpectedly prompts again; a failed delete can also leave
 credentials behind.
@@ -353,7 +353,7 @@ Severity: Medium to Low
 
 When a history request times out, the buffer's loading flag is cleared, but its
 entry in `server.history_batches` is not removed
-(`src/ircclientframe_connection.cpp:689-707`). A late close can merge a request
+(`src/oakircframe_connection.cpp:689-707`). A late close can merge a request
 the UI already declared failed, and repeated timeouts can retain stale batches
 until disconnect or the active-batch limit is reached. The same general issue
 applies to unclosed multiline and labeled-response batches.
@@ -366,7 +366,7 @@ coherently on timeout. Ignore late components/closures for an expired batch.
 Severity: Medium to Low
 
 The context menu chooses Part versus Rejoin from `desired_joined`, not the
-actual channel state (`src/ircclientframe_dialogs.cpp:539-562`). A failed or
+actual channel state (`src/oakircframe_dialogs.cpp:539-562`). A failed or
 kicked channel normally still has `desired_joined == true`, so the menu offers
 Part instead of Rejoin. `/join` works, but the discoverable GUI action is wrong.
 
@@ -462,7 +462,7 @@ The following release issues remain:
   client's own source and CPack cannot attach one.
 - The desktop file has no stable `StartupWMClass`, and the application does not
   set a stable GTK application/class identity. The AppImage runtime changes
-  WM_CLASS to the AppImage filename unless launched with `--class=Ircclient`.
+  WM_CLASS to the AppImage filename unless launched with `--class=OakIRC`.
   This is why the launcher icon can be correct while GNOME Alt+Tab shows a
   generic icon. Put the stable identity in the application/desktop packaging
   rather than relying on a manual launch argument.
@@ -480,7 +480,7 @@ from widget code. The split frame implementation is much easier to navigate
 than one giant source file.
 
 The remaining architectural seam is that protocol transaction coordination is
-still largely in `IrcClientFrame`: batch lifetimes, capability side effects,
+still largely in `OakIrcFrame`: batch lifetimes, capability side effects,
 registration, message routing effects, history checkpointing, and pending
 echoes directly mutate widgets and persistence. This contributes to the cursor
 bug because session state, runtime recovery state, durable configuration, and
