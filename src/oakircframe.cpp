@@ -73,7 +73,7 @@ OakIrcFrame::OakIrcFrame(
     this->health_timer_.Bind(wxEVT_TIMER, &OakIrcFrame::OnHealthTimer, this);
     this->health_timer_.Start(1000);
 
-    // Initialize wx networking on the main thread before creating transport workers.
+    // Initialize platform networking before creating transport workers.
     wxSocketBase::Initialize();
 
     // Restore a supported, bounded profile and its initial transcript.

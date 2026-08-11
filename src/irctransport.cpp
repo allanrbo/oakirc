@@ -5,12 +5,13 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
 #include <sys/socket.h>
+#include <unistd.h>
 #endif
 
 #include "irctransport.h"
 
-#include <wx/socket.h>
 #include <wx/thread.h>
 
 #include <openssl/err.h>
@@ -29,6 +30,16 @@
 #include "ircmessage.h"
 
 namespace {
+#ifdef _WIN32
+using SocketHandle = SOCKET;
+using SocketLength = int;
+constexpr SocketHandle InvalidSocket = INVALID_SOCKET;
+#else
+using SocketHandle = int;
+using SocketLength = socklen_t;
+constexpr SocketHandle InvalidSocket = -1;
+#endif
+
 std::string OpenSslError(const std::string &message) {
     unsigned long code = ERR_get_error();
     if (code == 0) {
@@ -46,7 +57,7 @@ std::string Lowercase(std::string value) {
     return value;
 }
 
-bool SetNonblocking(wxSOCKET_T socket) {
+bool SetNonblocking(SocketHandle socket) {
 #ifdef _WIN32
     u_long enabled = 1;
     return ioctlsocket(static_cast<SOCKET>(socket), FIONBIO, &enabled) == 0;
@@ -56,12 +67,57 @@ bool SetNonblocking(wxSOCKET_T socket) {
 #endif
 }
 
+void CloseSocket(SocketHandle socket) {
+#ifdef _WIN32
+    closesocket(socket);
+#else
+    close(socket);
+#endif
+}
+
 bool SocketWouldBlock() {
 #ifdef _WIN32
     return WSAGetLastError() == WSAEWOULDBLOCK;
 #else
     return errno == EAGAIN || errno == EWOULDBLOCK;
 #endif
+}
+
+bool SocketConnectInProgress() {
+#ifdef _WIN32
+    auto error = WSAGetLastError();
+    return error == WSAEWOULDBLOCK || error == WSAEINPROGRESS || error == WSAEALREADY;
+#else
+    return errno == EINPROGRESS || errno == EALREADY;
+#endif
+}
+
+bool WaitForSocket(SocketHandle socket, bool read, int milliseconds) {
+    fd_set sockets;
+    FD_ZERO(&sockets);
+    FD_SET(socket, &sockets);
+    timeval timeout = {milliseconds / 1000, (milliseconds % 1000) * 1000};
+#ifdef _WIN32
+    return select(0, read ? &sockets : nullptr, read ? nullptr : &sockets, nullptr, &timeout) > 0;
+#else
+    return select(socket + 1, read ? &sockets : nullptr, read ? nullptr : &sockets, nullptr, &timeout) > 0;
+#endif
+}
+
+bool SocketConnected(SocketHandle socket) {
+    int error = 0;
+    SocketLength length = sizeof(error);
+    return getsockopt(
+                   socket,
+                   SOL_SOCKET,
+                   SO_ERROR,
+#ifdef _WIN32
+                   reinterpret_cast<char *>(&error),
+#else
+                   &error,
+#endif
+                   &length) == 0 &&
+            error == 0;
 }
 
 bool IsIpLiteral(const std::string &host) {
@@ -132,7 +188,7 @@ std::string CertificateDetails(X509 *certificate) {
 }  // namespace
 
 struct IrcTransport::Connection {
-    std::unique_ptr<wxSocketClient> socket;
+    SocketHandle socket = InvalidSocket;
     SSL_CTX *ssl_context = nullptr;
     SSL *ssl = nullptr;
     std::string received;
@@ -147,8 +203,8 @@ struct IrcTransport::Connection {
         if (ssl_context != nullptr) {
             SSL_CTX_free(ssl_context);
         }
-        if (socket != nullptr) {
-            socket->Close();
+        if (socket != InvalidSocket) {
+            CloseSocket(socket);
         }
     }
 };
@@ -321,13 +377,11 @@ std::vector<std::string> IrcTransport::TakeLines(unsigned long generation) {
     return lines;
 }
 
-std::vector<std::unique_ptr<wxSockAddress>> IrcTransport::Resolve(
+std::vector<IrcTransport::ResolvedAddress> IrcTransport::Resolve(
         const Command &command,
         std::string &error) {
     auto resolve_host = command.config.proxy_type.empty() ?
             command.config.host : command.config.proxy_host;
-    auto resolve_port = command.config.proxy_type.empty() ?
-            command.config.port : command.config.proxy_port;
 
     // Reuse one unresolved request so repeated reconnects cannot accumulate stuck threads.
     bool start_request = this->resolver_ == nullptr || this->resolver_->host != resolve_host;
@@ -397,29 +451,7 @@ std::vector<std::unique_ptr<wxSockAddress>> IrcTransport::Resolve(
         return {};
     }
 
-    // Convert copied native results without another hostname lookup.
-    std::vector<std::unique_ptr<wxSockAddress>> result;
-    for (auto &resolved : request->addresses) {
-        if (resolved.family == AF_INET) {
-            auto address = std::make_unique<wxIPV4address>();
-            if (address->Hostname(resolved.ipv4) && address->Service(resolve_port)) {
-                result.push_back(std::move(address));
-            }
-        }
-#if wxUSE_IPV6
-        if (resolved.family == AF_INET6) {
-            auto address = std::make_unique<wxIPV6address>();
-            if (address->Hostname(resolved.ipv6.data()) && address->Service(resolve_port)) {
-                result.push_back(std::move(address));
-            }
-        }
-#endif
-    }
-    if (!result.empty()) {
-        return result;
-    }
-    error = "Could not use the resolved address for " + resolve_host + ".";
-    return {};
+    return request->addresses;
 }
 
 bool IrcTransport::ProxyWrite(
@@ -439,12 +471,12 @@ bool IrcTransport::ProxyWrite(
             return false;
         }
         auto count = ::send(
-                connection.socket->GetSocket(),
+                connection.socket,
                 data.data() + offset,
                 static_cast<int>(data.size() - offset),
                 0);
         if (count < 0 && SocketWouldBlock()) {
-            connection.socket->WaitForWrite(0, 100);
+            WaitForSocket(connection.socket, false, 100);
             continue;
         }
         if (count <= 0) {
@@ -475,9 +507,9 @@ bool IrcTransport::ProxyRead(
         std::array<char, 512> buffer;
         auto wanted = std::min(buffer.size(), size - data.size());
         auto count = ::recv(
-                connection.socket->GetSocket(), buffer.data(), static_cast<int>(wanted), 0);
+                connection.socket, buffer.data(), static_cast<int>(wanted), 0);
         if (count < 0 && SocketWouldBlock()) {
-            connection.socket->WaitForRead(0, 100);
+            WaitForSocket(connection.socket, true, 100);
             continue;
         }
         if (count <= 0) {
@@ -582,28 +614,56 @@ std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
 
     // Try each resolved address within one bounded connection deadline.
     auto connect_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    auto connect_port = command.config.proxy_type.empty() ?
+            command.config.port : command.config.proxy_port;
     std::unique_ptr<Connection> connection;
     for (auto &address : addresses) {
         auto candidate = std::make_unique<Connection>();
-        candidate->socket = std::make_unique<wxSocketClient>(wxSOCKET_BLOCK);
-        if (!candidate->socket->Connect(*address, false) &&
-                candidate->socket->LastError() != wxSOCKET_WOULDBLOCK) {
+        candidate->socket = socket(address.family, SOCK_STREAM, 0);
+        if (candidate->socket == InvalidSocket || !SetNonblocking(candidate->socket)) {
             continue;
         }
+
+        // Start one native nonblocking connection so cancellation and deadlines remain effective.
+        sockaddr_storage native_address = {};
+        SocketLength native_length;
+        if (address.family == AF_INET) {
+            auto *ipv4 = reinterpret_cast<sockaddr_in *>(&native_address);
+            ipv4->sin_family = AF_INET;
+            ipv4->sin_port = htons(connect_port);
+            ipv4->sin_addr.s_addr = htonl(address.ipv4);
+            native_length = sizeof(*ipv4);
+        } else {
+            auto *ipv6 = reinterpret_cast<sockaddr_in6 *>(&native_address);
+            ipv6->sin6_family = AF_INET6;
+            ipv6->sin6_port = htons(connect_port);
+            std::copy(address.ipv6.begin(), address.ipv6.end(), ipv6->sin6_addr.s6_addr);
+            native_length = sizeof(*ipv6);
+        }
+        bool connected = ::connect(
+                candidate->socket,
+                reinterpret_cast<sockaddr *>(&native_address),
+                native_length) == 0;
+        if (!connected && !SocketConnectInProgress()) {
+            continue;
+        }
+
         auto address_deadline = addresses.size() == 1 ? connect_deadline :
                 std::min(connect_deadline, std::chrono::steady_clock::now() + std::chrono::seconds(5));
-        while (!candidate->socket->IsConnected() &&
+        while (!connected &&
                 std::chrono::steady_clock::now() < address_deadline) {
             if (this->Cancelled(command.generation)) {
                 error = "Connection cancelled.";
                 return nullptr;
             }
-            if (candidate->socket->WaitOnConnect(0, 100) &&
-                    !candidate->socket->IsConnected()) {
-                break;
+            if (WaitForSocket(candidate->socket, false, 100)) {
+                connected = SocketConnected(candidate->socket);
+                if (!connected) {
+                    break;
+                }
             }
         }
-        if (candidate->socket->IsConnected()) {
+        if (connected) {
             connection = std::move(candidate);
             break;
         }
@@ -617,11 +677,6 @@ std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
         return nullptr;
     }
 
-    // Keep subsequent plain and TLS IO nonblocking without registering GTK events.
-    if (!SetNonblocking(connection->socket->GetSocket())) {
-        error = "Could not configure the TCP connection.";
-        return nullptr;
-    }
     if (!command.config.proxy_type.empty() &&
             !this->OpenProxyTunnel(*connection, command, error)) {
         return nullptr;
@@ -663,7 +718,7 @@ std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
             (IsIpLiteral(command.config.host) ||
                     SSL_set_tlsext_host_name(connection->ssl, command.config.host.c_str()) == 1);
     if (!sni_ok ||
-            SSL_set_fd(connection->ssl, static_cast<int>(connection->socket->GetSocket())) != 1) {
+            SSL_set_fd(connection->ssl, static_cast<int>(connection->socket)) != 1) {
         error = OpenSslError("Could not initialize the TLS connection");
         return nullptr;
     }
@@ -683,9 +738,9 @@ std::unique_ptr<IrcTransport::Connection> IrcTransport::Open(
             return nullptr;
         }
         if (ssl_error == SSL_ERROR_WANT_READ) {
-            connection->socket->WaitForRead(0, 100);
+            WaitForSocket(connection->socket, true, 100);
         } else if (ssl_error == SSL_ERROR_WANT_WRITE) {
-            connection->socket->WaitForWrite(0, 100);
+            WaitForSocket(connection->socket, false, 100);
         } else {
             error = OpenSslError("TLS handshake failed");
             auto verify_result = SSL_get_verify_result(connection->ssl);
@@ -772,11 +827,11 @@ bool IrcTransport::Write(
             if (count <= 0) {
                 int ssl_error = SSL_get_error(connection.ssl, count);
                 if (ssl_error == SSL_ERROR_WANT_READ) {
-                    connection.socket->WaitForRead(0, 100);
+                    WaitForSocket(connection.socket, true, 100);
                     continue;
                 }
                 if (ssl_error == SSL_ERROR_WANT_WRITE) {
-                    connection.socket->WaitForWrite(0, 100);
+                    WaitForSocket(connection.socket, false, 100);
                     continue;
                 }
                 error = OpenSslError("TLS write failed");
@@ -784,13 +839,13 @@ bool IrcTransport::Write(
             }
         } else {
             count = static_cast<int>(::send(
-                    connection.socket->GetSocket(),
+                    connection.socket,
                     data.data() + offset,
                     static_cast<int>(data.size() - offset),
                     0));
             if (count <= 0) {
                 if (count < 0 && SocketWouldBlock()) {
-                    connection.socket->WaitForWrite(0, 100);
+                    WaitForSocket(connection.socket, false, 100);
                     continue;
                 }
                 error = "TCP write failed.";
@@ -814,11 +869,7 @@ bool IrcTransport::Read(
 
     // Wait briefly so commands remain responsive without polling continuously.
     if ((!connection.tls || SSL_pending(connection.ssl) == 0) &&
-            !connection.socket->WaitForRead(0, 25)) {
-        if (!connection.socket->IsConnected()) {
-            error = "Connection closed.";
-            return false;
-        }
+            !WaitForSocket(connection.socket, true, 25)) {
         return true;
     }
 
@@ -838,7 +889,7 @@ bool IrcTransport::Read(
                     break;
                 }
                 if (ssl_error == SSL_ERROR_WANT_WRITE) {
-                    connection.socket->WaitForWrite(0, 100);
+                    WaitForSocket(connection.socket, false, 100);
                     continue;
                 }
                 error = ssl_error == SSL_ERROR_ZERO_RETURN ? "Connection closed." :
@@ -847,7 +898,7 @@ bool IrcTransport::Read(
             }
         } else {
             count = static_cast<int>(::recv(
-                    connection.socket->GetSocket(), buffer, sizeof(buffer), 0));
+                    connection.socket, buffer, sizeof(buffer), 0));
             if (count <= 0) {
                 if (count < 0 && SocketWouldBlock()) {
                     break;

@@ -25,8 +25,6 @@ struct IrcTransportConfig {
     long proxy_port = 0;
 };
 
-class wxSockAddress;
-
 enum class IrcTransportEventType {
     Connected,
     Lines,
@@ -100,7 +98,7 @@ private:
     bool Queue(Command command);
     void Post(IrcTransportEvent event);
     bool QueueLines(std::vector<std::string> lines, unsigned long generation);
-    std::vector<std::unique_ptr<wxSockAddress>> Resolve(
+    std::vector<ResolvedAddress> Resolve(
             const Command &command,
             std::string &error);
     std::unique_ptr<Connection> Open(const Command &command, std::string &error);

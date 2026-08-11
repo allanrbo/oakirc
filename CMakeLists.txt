@@ -212,6 +212,8 @@ if(BUILD_TESTING)
         find_program(OPENSSL_EXECUTABLE openssl)
         if(Python3_Interpreter_FOUND AND XVFB_RUN AND XDOTOOL AND IMAGEMAGICK_IMPORT AND TESSERACT)
             add_library(slow_resolver SHARED tests/slow_resolver.cpp)
+            add_library(stalled_connect SHARED tests/stalled_connect.cpp)
+            target_link_libraries(stalled_connect PRIVATE ${CMAKE_DL_LIBS})
             add_test(
                 NAME protocol_integration_test
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/protocol_integration_test.py
@@ -372,6 +374,14 @@ if(BUILD_TESTING)
                         $<TARGET_FILE:slow_resolver>
             )
             set_tests_properties(dns_shutdown_integration_test PROPERTIES TIMEOUT 15)
+            add_test(
+                NAME tcp_connect_integration_test
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp_connect_integration_test.py
+                        $<TARGET_FILE:oakirc>
+                        $<TARGET_FILE:stalled_connect>
+            )
+            set_tests_properties(tcp_connect_integration_test PROPERTIES TIMEOUT 20)
             add_test(
                 NAME window_layout_integration_test
                 COMMAND ${Python3_EXECUTABLE}
