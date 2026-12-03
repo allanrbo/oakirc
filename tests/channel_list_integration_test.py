@@ -6,6 +6,8 @@ import tempfile
 import threading
 import time
 
+import gui_test
+
 
 def run_server(listener, wire, registered, joined, list_sent, pong_received):
     connection, address = listener.accept()
@@ -52,27 +54,8 @@ def run_server(listener, wire, registered, joined, list_sent, pong_received):
                     joined.set()
 
 
-def wait_for_window(title):
-    for attempt in range(100):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.splitlines()[0]
-        time.sleep(0.1)
-    raise RuntimeError("window did not appear: " + title)
-
-
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     #
     # Arrange
@@ -116,12 +99,12 @@ count=0
     client = subprocess.Popen([sys.argv[1], "--config", config.name])
     try:
         title = "OakIRC - " + os.path.basename(config.name).removesuffix(".conf")
-        window = wait_for_window(title)
+        window = gui_test.wait_for_window(title)
         assert registered.wait(5)
         time.sleep(0.5)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
         subprocess.run(["xdotool", "key", "Home", "ctrl+j"], check=True)
-        dialog = wait_for_window("Join Channel - Channel List Test")
+        dialog = gui_test.wait_for_window("Join Channel - Channel List Test")
         subprocess.run(["xdotool", "key", "alt+l"], check=True)
         assert list_sent.wait(5)
         assert pong_received.wait(5), "the GUI did not process PING during the large channel list"

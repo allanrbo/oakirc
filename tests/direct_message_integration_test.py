@@ -1,10 +1,13 @@
 import os
+import pathlib
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+
+import gui_test
 
 
 def run_server(listener, wire, empty_history_sent, history_sent):
@@ -62,31 +65,13 @@ def run_server(listener, wire, empty_history_sent, history_sent):
                     connection.sendall(b":test 401 integration bob :No such nick\r\n")
                 elif "PRIVMSG NickServ :REGISTER testpass" in line:
                     connection.sendall(
+                        b":integration!u@h PRIVMSG NickServ :REGISTER testpass\r\n"
                         b":NickServ!service@test NOTICE integration :NICKSERV RESPONSE 12345\r\n"
                     )
 
 
-def wait_for_window(title):
-    for attempt in range(100):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.splitlines()[0]
-        time.sleep(0.1)
-    raise RuntimeError("client window did not appear")
-
-
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     #
     # Arrange
@@ -105,7 +90,8 @@ def main():
     server.start()
 
     config = tempfile.NamedTemporaryFile(mode="w", suffix=".conf", delete=False)
-    config.write(f"""[servers]
+    config.write(f"""local_history=1
+[servers]
 count=1
 [servers/0]
 name=Direct Message Test
@@ -140,10 +126,12 @@ history_since=2026-07-13T00:00:00.000Z
     #
     # Act
     #
-    client = subprocess.Popen([sys.argv[1], "--config", config.name])
+    history = tempfile.TemporaryDirectory()
+    environment = dict(os.environ, XDG_DATA_HOME=history.name)
+    client = subprocess.Popen([sys.argv[1], "--config", config.name], env=environment)
     try:
         title = "OakIRC - " + os.path.basename(config.name).removesuffix(".conf")
-        window = wait_for_window(title)
+        window = gui_test.wait_for_window(title)
         assert empty_history_sent.wait(5)
         assert history_sent.wait(5)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
@@ -196,6 +184,7 @@ history_since=2026-07-13T00:00:00.000Z
             text=True,
             check=True,
         ).stdout
+        saved_history = "".join(path.read_text() for path in pathlib.Path(history.name).rglob("*.jsonl"))
     finally:
         client.terminate()
         client.wait(timeout=5)
@@ -206,6 +195,7 @@ history_since=2026-07-13T00:00:00.000Z
         os.unlink(screenshot.name)
         os.unlink(empty_screenshot.name)
         os.unlink(notice_screenshot.name)
+        history.cleanup()
 
     #
     # Assert
@@ -222,6 +212,9 @@ history_since=2026-07-13T00:00:00.000Z
     assert "message to offline bob" in transcript
     assert "be required" in empty_transcript.lower(), empty_transcript
     assert "12345" in notice_transcript, notice_transcript
+    assert "testpass" not in notice_transcript.lower()
+    assert "NICKSERV RESPONSE 12345" in saved_history
+    assert "testpass" not in saved_history
 
 
 if __name__ == "__main__":

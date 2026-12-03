@@ -7,6 +7,8 @@ import sys
 import tempfile
 import time
 
+import gui_test
+
 
 class IrcConnection:
     def __init__(self, port):
@@ -89,19 +91,6 @@ def start_server(server_directory, server_log, tls_port):
     raise RuntimeError("Ergo did not start")
 
 
-def wait_for_window(title, attempts=100):
-    for attempt in range(attempts):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.splitlines()[-1]
-        time.sleep(0.1)
-    return None
-
-
 def connect_user(port, nickname, password=None, read_marker=False):
     connection = IrcConnection(port)
     if read_marker:
@@ -142,13 +131,11 @@ def register_always_on_user(port):
 
 
 def enter_password():
-    prompt = wait_for_window("IRC Account Password")
-    if prompt is None:
-        raise RuntimeError("account password prompt did not appear")
+    prompt = gui_test.wait_for_window("IRC Account Password", last=True)
     subprocess.run(["xdotool", "windowfocus", prompt], check=True)
     subprocess.run(["xdotool", "type", "--clearmodifiers", "testpass"], check=True)
     subprocess.run(["xdotool", "key", "Return"], check=True)
-    keyring_error = wait_for_window("Password Not Saved", attempts=20)
+    keyring_error = gui_test.find_window("Password Not Saved", 20, last=True)
     if keyring_error is not None:
         subprocess.run(["xdotool", "windowfocus", keyring_error], check=True)
         subprocess.run(["xdotool", "key", "Return"], check=True)
@@ -165,13 +152,7 @@ def send_client_command(window, command):
 
 
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     #
     # Arrange
@@ -254,9 +235,7 @@ count=0
         client = subprocess.Popen([sys.argv[1], "--config", profile_name], env=environment)
         enter_password()
         title = "OakIRC - " + os.path.basename(profile_name).removesuffix(".conf")
-        window = wait_for_window(title)
-        if window is None:
-            raise RuntimeError("client window did not appear")
+        window = gui_test.wait_for_window(title, last=True)
         time.sleep(3)
         bob.send("PRIVMSG #history :retained boundary")
         time.sleep(1)

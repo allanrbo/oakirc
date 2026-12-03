@@ -6,6 +6,8 @@ import tempfile
 import threading
 import time
 
+import gui_test
+
 
 def run_server(listener, mode, reached_phase, wire):
     connection, address = listener.accept()
@@ -121,13 +123,7 @@ history_since=2026-07-13T09:00:00.000Z
 
 
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     #
     # Arrange

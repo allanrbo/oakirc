@@ -7,6 +7,8 @@ import tempfile
 import threading
 import time
 
+import gui_test
+
 
 def send_message(connection, batch, second_offset, message_id, text):
     timestamp = (
@@ -85,19 +87,6 @@ def run_server(listener, initial_sent, older_requested, received):
                     older_request_count += 1
 
 
-def wait_for_window(title):
-    for attempt in range(100):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.splitlines()[0]
-        time.sleep(0.1)
-    raise RuntimeError(f"window did not appear: {title}")
-
-
 def wait_for_window_closed(window):
     for attempt in range(100):
         result = subprocess.run(
@@ -121,13 +110,7 @@ def capture_text(window, path):
 
 
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     #
     # Arrange
@@ -176,24 +159,24 @@ count=0
     client = subprocess.Popen([sys.argv[1], "--config", config.name])
     try:
         title = "OakIRC - " + os.path.basename(config.name).removesuffix(".conf")
-        window = wait_for_window(title)
+        window = gui_test.wait_for_window(title)
         assert initial_sent.wait(5)
         time.sleep(1)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
         subprocess.run(["xdotool", "mousemove", "--window", window, "100", "106", "click", "1"], check=True)
         subprocess.run(["xdotool", "key", "shift+F3"], check=True)
 
-        find = wait_for_window("^Find in Buffer$")
+        find = gui_test.wait_for_window("^Find in Buffer$")
         subprocess.run(["xdotool", "windowfocus", find], check=True)
         subprocess.run(["xdotool", "type", "buried needle"], check=True)
         subprocess.run(["xdotool", "key", "Return"], check=True)
-        prompt = wait_for_window("^Find$")
+        prompt = gui_test.wait_for_window("^Find$")
         subprocess.run(["xdotool", "windowfocus", prompt], check=True)
         subprocess.run(["xdotool", "key", "alt+y"], check=True)
         assert older_requested[0].wait(5), received
         wait_for_window_closed(prompt)
 
-        prompt = wait_for_window("^Find$")
+        prompt = gui_test.wait_for_window("^Find$")
         fetched_range = capture_text(prompt, paths[0].name)
         subprocess.run(["xdotool", "windowfocus", prompt], check=True)
         subprocess.run(["xdotool", "key", "alt+y"], check=True)

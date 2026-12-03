@@ -8,6 +8,8 @@ import tempfile
 import threading
 import time
 
+import gui_test
+
 
 def send_history(connection, batch, first, last):
     connection.sendall(f":test BATCH +{batch} chathistory #scrollback\r\n".encode())
@@ -60,19 +62,6 @@ def run_server(listener, initial_sent, older_requested, older_release):
                     send_history(connection, "older", 0, 1000)
 
 
-def wait_for_window(title):
-    for attempt in range(100):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.splitlines()[0]
-        time.sleep(0.1)
-    raise RuntimeError("client window did not appear")
-
-
 def capture_messages(window, path):
     subprocess.run(["import", "-window", window, path], check=True)
     transcript = subprocess.run(
@@ -85,13 +74,7 @@ def capture_messages(window, path):
 
 
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     #
     # Arrange
@@ -143,7 +126,7 @@ count=0
     client = subprocess.Popen([sys.argv[1], "--config", config.name])
     try:
         title = "OakIRC - " + os.path.basename(config.name).removesuffix(".conf")
-        window = wait_for_window(title)
+        window = gui_test.wait_for_window(title)
         assert initial_sent.wait(5)
         time.sleep(1)
         subprocess.run(["xdotool", "windowsize", window, "1000", "700"], check=True)

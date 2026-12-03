@@ -5,18 +5,7 @@ import sys
 import tempfile
 import time
 
-
-def wait_for_window(title):
-    for attempt in range(100):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.splitlines()[0]
-        time.sleep(0.1)
-    raise RuntimeError("client window did not appear")
+import gui_test
 
 
 def read_layout(path):
@@ -34,13 +23,7 @@ def close_client(client, window):
 
 
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     #
     # Arrange
@@ -69,7 +52,7 @@ people_width=210
     #
     client = subprocess.Popen([sys.argv[1], "--config", config.name])
     try:
-        window = wait_for_window(title)
+        window = gui_test.wait_for_window(title)
         subprocess.run(["xdotool", "windowmove", window, "110", "80"], check=True)
         subprocess.run(["xdotool", "windowsize", window, "920", "610"], check=True)
         time.sleep(0.3)
@@ -95,7 +78,7 @@ people_width=210
     saved = read_layout(state_path)
     restarted = subprocess.Popen([sys.argv[1], "--config", config.name])
     try:
-        restarted_window = wait_for_window(title)
+        restarted_window = gui_test.wait_for_window(title)
         time.sleep(0.3)
         close_client(restarted, restarted_window)
     finally:

@@ -6,6 +6,8 @@ import tempfile
 import threading
 import time
 
+import gui_test
+
 
 def run_server(listener, wire, joined, topic_denied, topic_changed):
     connection, address = listener.accept()
@@ -48,19 +50,6 @@ def run_server(listener, wire, joined, topic_denied, topic_changed):
                     topic_changed.set()
 
 
-def wait_for_window(title):
-    for attempt in range(100):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.splitlines()[0]
-        time.sleep(0.1)
-    raise RuntimeError("window did not appear: " + title)
-
-
 def capture_topic(window, screenshot, crop):
     subprocess.run(["import", "-window", window, screenshot], check=True)
     subprocess.run(["convert", screenshot, "-crop", "800x65+150+25", crop], check=True)
@@ -73,13 +62,7 @@ def capture_topic(window, screenshot, crop):
 
 
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     #
     # Arrange
@@ -128,7 +111,7 @@ count=0
     client = subprocess.Popen([sys.argv[1], "--config", config.name])
     try:
         title = "OakIRC - " + os.path.basename(config.name).removesuffix(".conf")
-        window = wait_for_window(title)
+        window = gui_test.wait_for_window(title)
         assert joined.wait(5)
         time.sleep(0.5)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
@@ -137,7 +120,7 @@ count=0
         initial_topic = capture_topic(window, paths[0].name, paths[1].name)
 
         subprocess.run(["xdotool", "key", "alt+v"], check=True)
-        topic_window = wait_for_window("Channel Topic")
+        topic_window = gui_test.wait_for_window("Channel Topic")
         subprocess.run(["import", "-window", topic_window, paths[5].name], check=True)
         viewed_topic = subprocess.run(
             ["tesseract", paths[5].name, "stdout", "--psm", "6"],
@@ -149,7 +132,7 @@ count=0
         time.sleep(0.2)
 
         subprocess.run(["xdotool", "key", "alt+c"], check=True)
-        wait_for_window("Change Topic")
+        gui_test.wait_for_window("Change Topic")
         subprocess.run(["xdotool", "key", "ctrl+a"], check=True)
         subprocess.run(["xdotool", "type", "--clearmodifiers", "Denied channel topic"], check=True)
         subprocess.run(["xdotool", "key", "Return"], check=True)
@@ -180,7 +163,7 @@ count=0
         time.sleep(0.2)
 
         subprocess.run(["xdotool", "key", "alt+c"], check=True)
-        wait_for_window("Change Topic")
+        gui_test.wait_for_window("Change Topic")
         subprocess.run(["xdotool", "key", "ctrl+a"], check=True)
         subprocess.run(["xdotool", "type", "--clearmodifiers", "Updated channel topic"], check=True)
         subprocess.run(["xdotool", "key", "Return"], check=True)

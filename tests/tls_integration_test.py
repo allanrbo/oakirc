@@ -7,6 +7,8 @@ import tempfile
 import threading
 import time
 
+import gui_test
+
 
 def generate_certificates(directory):
     ca_key = os.path.join(directory, "ca-key.pem")
@@ -27,21 +29,16 @@ def generate_certificates(directory):
         "-out", request, "-subj", "/CN=localhost",
         "-addext", "subjectAltName=DNS:localhost",
     ], check=True, capture_output=True)
-    subprocess.run([
-        "openssl", "x509", "-req", "-in", request, "-CA", ca_certificate,
-        "-CAkey", ca_key, "-CAcreateserial", "-out", leaf_certificate,
-        "-days", "2", "-copy_extensions", "copy",
-    ], check=True, capture_output=True)
-    subprocess.run([
-        "openssl", "x509", "-req", "-in", request, "-CA", ca_certificate,
-        "-CAkey", ca_key, "-out", expired_certificate,
-        "-not_before", "20200101000000Z", "-not_after", "20210101000000Z",
-        "-copy_extensions", "copy",
-    ], check=True, capture_output=True)
+    for certificate, days in [(leaf_certificate, "2"), (expired_certificate, "0")]:
+        subprocess.run([
+            "openssl", "x509", "-req", "-in", request, "-CA", ca_certificate,
+            "-CAkey", ca_key, "-CAcreateserial", "-out", certificate, "-days", days,
+            "-copy_extensions", "copy",
+        ], check=True, capture_output=True)
     return ca_certificate, leaf_key, leaf_certificate, expired_certificate
 
 
-def run_server(listener, certificate, key, registered):
+def run_server(listener, certificate, key, registered, legacy):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(certificate, key)
     listener.settimeout(8)
@@ -72,6 +69,10 @@ def run_server(listener, certificate, key, registered):
                 continue
             line = pending.decode()
             pending = b""
+            if legacy:
+                if line.startswith("USER "):
+                    connection.sendall(b":test 001 tls_test :Welcome\r\n")
+                continue
             if "CAP LS" in line:
                 for byte in b":test CAP * LS :\r\n":
                     connection.sendall(bytes([byte]))
@@ -80,20 +81,8 @@ def run_server(listener, certificate, key, registered):
                 registered.set()
 
 
-def wait_for_window(title):
-    for attempt in range(100):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.splitlines()[0]
-        time.sleep(0.1)
-    raise RuntimeError("client window did not appear")
-
-
-def run_case(client_path, ca_certificate, key, certificate, host, fingerprint, expected_error):
+def run_case(client_path, ca_certificate, key, certificate, host, fingerprint, expected_error,
+             legacy=False):
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))
@@ -101,7 +90,7 @@ def run_case(client_path, ca_certificate, key, certificate, host, fingerprint, e
     registered = threading.Event()
     server = threading.Thread(
         target=run_server,
-        args=(listener, certificate, key, registered),
+        args=(listener, certificate, key, registered, legacy),
     )
     server.start()
 
@@ -122,6 +111,9 @@ count=0
 [servers/0/queries]
 count=0
 """)
+    if legacy:
+        # A saved certificate account requires SASL even on an IRC server without CAP.
+        config.write(f"[servers/0]\naccount=tls_test\nclient_certificate={certificate}\nclient_key={key}\n")
     config.close()
     screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     screenshot.close()
@@ -130,7 +122,7 @@ count=0
     environment["SSL_CERT_FILE"] = ca_certificate
     client = subprocess.Popen([client_path, "--config", config.name], env=environment)
     try:
-        window = wait_for_window("OakIRC - " + os.path.basename(config.name).removesuffix(".conf"))
+        window = gui_test.wait_for_window("OakIRC - " + os.path.basename(config.name).removesuffix(".conf"))
         if expected_error is None:
             assert registered.wait(5), "trusted TLS connection did not register"
         else:
@@ -156,13 +148,7 @@ count=0
 
 
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     #
     # Arrange
@@ -187,10 +173,15 @@ def main():
             "certificate has expired",
         )
 
+        run_case(
+            sys.argv[1], ca_certificate, key, certificate, "localhost", "",
+            "without account authentication", legacy=True,
+        )
+
         #
         # Assert
         #
-        # Each case verifies either complete registration or the exact TLS rejection.
+        # Each case verifies either complete registration or the exact rejection.
 
 
 if __name__ == "__main__":

@@ -51,12 +51,12 @@ jobs:
         run: >-
           xvfb-run -a --server-args="-screen 0 1280x800x24 -nolisten tcp"
           python3 tests/application_identity_integration_test.py
-          oakirc-*-Linux-x86_64.AppImage
+          ./oakirc-*-Linux-x86_64.AppImage
       - name: Test packaged application TLS
         run: >-
           xvfb-run -a --server-args="-screen 0 1280x800x24 -nolisten tcp"
           python3 tests/tls_integration_test.py
-          oakirc-*-Linux-x86_64.AppImage
+          ./oakirc-*-Linux-x86_64.AppImage
       - name: Create checksums
         run: >-
           sha256sum build-linux/project-build/oakirc-*.deb

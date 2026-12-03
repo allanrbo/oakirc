@@ -6,6 +6,8 @@ import tempfile
 import threading
 import time
 
+import gui_test
+
 
 def run_server(listener, ping_sent, disconnected, timings):
     connection, address = listener.accept()
@@ -35,27 +37,8 @@ def run_server(listener, ping_sent, disconnected, timings):
                     ping_sent.set()
 
 
-def wait_for_window(title):
-    for attempt in range(100):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return
-        time.sleep(0.1)
-    raise RuntimeError("client window did not appear")
-
-
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     #
     # Arrange
@@ -97,7 +80,7 @@ count=0
     client = subprocess.Popen([sys.argv[1], "--config", config.name])
     try:
         title = "OakIRC - " + os.path.basename(config.name).removesuffix(".conf")
-        wait_for_window(title)
+        gui_test.wait_for_window(title)
         assert ping_sent.wait(5)
         timed_out = disconnected.wait(35)
         with open(config.name) as saved_config_file:

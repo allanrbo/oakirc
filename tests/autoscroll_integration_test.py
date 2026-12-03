@@ -1,5 +1,4 @@
 import datetime
-import os
 import pathlib
 import re
 import signal
@@ -9,6 +8,8 @@ import sys
 import tempfile
 import threading
 import time
+
+import gui_test
 
 
 def send_history(connection):
@@ -64,19 +65,6 @@ def run_server(listener, connection_ready, history_sent, connection_holder):
                 elif "CHATHISTORY LATEST #autoscroll" in line:
                     send_history(connection)
                     history_sent.set()
-
-
-def wait_for_window(title):
-    for attempt in range(100):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.splitlines()[0]
-        time.sleep(0.1)
-    raise RuntimeError("client window did not appear")
 
 
 def capture(window, path):
@@ -181,7 +169,7 @@ def test_scroll_stability(window, connection, paths):
         ["xmessage", "-title", "Focus Test", "-buttons", "OK", "Focus Test"]
     )
     try:
-        other_window = wait_for_window("Focus Test")
+        other_window = gui_test.wait_for_window("Focus Test")
         subprocess.run(["xdotool", "windowfocus", other_window], check=True)
         subprocess.run(["xdotool", "windowfocus", window], check=True)
         time.sleep(0.4)
@@ -305,13 +293,7 @@ def test_send_from_scrollback(window, connection, paths):
 
 
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     #
     # Arrange
@@ -360,7 +342,7 @@ count=0
     client = subprocess.Popen([sys.argv[1], "--config", str(config_path)])
     try:
         title = "OakIRC - autoscroll"
-        window = wait_for_window(title)
+        window = gui_test.wait_for_window(title)
         assert connection_ready.wait(5)
         assert history_sent.wait(5)
         time.sleep(0.8)

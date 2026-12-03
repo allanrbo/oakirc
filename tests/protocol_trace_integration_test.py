@@ -7,6 +7,8 @@ import tempfile
 import threading
 import time
 
+import gui_test
+
 
 def run_server(listener, ready, connection_holder):
     connection, address = listener.accept()
@@ -35,19 +37,6 @@ def run_server(listener, ready, connection_holder):
                     ready.set()
 
 
-def wait_for_window(title):
-    for attempt in range(100):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.splitlines()[0]
-        time.sleep(0.1)
-    raise RuntimeError("window did not appear: " + title)
-
-
 def capture(window, path):
     subprocess.run(["import", "-window", window, path], check=True)
     transcript = subprocess.run(
@@ -60,13 +49,7 @@ def capture(window, path):
 
 
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     #
     # Arrange
@@ -106,14 +89,14 @@ count=0
     #
     client = subprocess.Popen([sys.argv[1], "--config", config.name])
     try:
-        main_window = wait_for_window(
+        main_window = gui_test.wait_for_window(
             "OakIRC - " + os.path.basename(config.name).removesuffix(".conf")
         )
         assert ready.wait(5)
         time.sleep(0.5)
         subprocess.run(["xdotool", "windowfocus", main_window], check=True)
         subprocess.run(["xdotool", "key", "alt+s", "p"], check=True)
-        trace_window = wait_for_window("Trace Test - Protocol Trace")
+        trace_window = gui_test.wait_for_window("Trace Test - Protocol Trace")
         time.sleep(0.5)
 
         subprocess.run(["xdotool", "windowfocus", trace_window], check=True)

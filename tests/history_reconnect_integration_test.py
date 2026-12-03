@@ -6,6 +6,8 @@ import tempfile
 import threading
 import time
 
+import gui_test
+
 
 def send_registration(connection):
     connection.sendall(b":test 001 integration :Welcome\r\n")
@@ -84,19 +86,6 @@ def run_server(listener, wire, truncated):
     serve_connection(listener, wire, 2, truncated)
 
 
-def wait_for_window(title):
-    for attempt in range(100):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.splitlines()[0]
-        time.sleep(0.1)
-    raise RuntimeError("client window did not appear")
-
-
 def run_case(executable, truncated):
     #
     # Arrange
@@ -149,7 +138,7 @@ history_since=2026-07-13T09:00:00.000Z
     #
     client = subprocess.Popen([executable, "--config", config.name])
     try:
-        window = wait_for_window("OakIRC - " + os.path.basename(config.name).removesuffix(".conf"))
+        window = gui_test.wait_for_window("OakIRC - " + os.path.basename(config.name).removesuffix(".conf"))
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline and not any(
             "CHATHISTORY BEFORE #integration msgid=new-2" in line for line in wire
@@ -216,13 +205,7 @@ history_since=2026-07-13T09:00:00.000Z
 
 
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     run_case(sys.argv[1], False)
     run_case(sys.argv[1], True)

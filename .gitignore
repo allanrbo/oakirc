@@ -14,3 +14,4 @@
 /_CPack_Packages/
 /a.conf
 /b.conf
+/tests/__pycache__/

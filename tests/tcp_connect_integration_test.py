@@ -6,18 +6,7 @@ import tempfile
 import threading
 import time
 
-
-def wait_for_window(title):
-    for attempt in range(100):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.splitlines()[0]
-        time.sleep(0.1)
-    raise RuntimeError("window did not appear: " + title)
+import gui_test
 
 
 def remove_profile(config_path):
@@ -82,10 +71,10 @@ count=0
     client = subprocess.Popen([client_path, "--config", config.name], env=environment)
     try:
         title = "OakIRC - " + os.path.basename(config.name).removesuffix(".conf")
-        main_window = wait_for_window(title)
+        main_window = gui_test.wait_for_window(title)
         subprocess.run(["xdotool", "windowfocus", main_window], check=True)
         subprocess.run(["xdotool", "key", "alt+s", "e"], check=True)
-        edit_window = wait_for_window("Edit IRC Server")
+        edit_window = gui_test.wait_for_window("Edit IRC Server")
         subprocess.run(["xdotool", "windowfocus", edit_window], check=True)
         subprocess.run(["xdotool", "key", "Tab", "ctrl+a"], check=True)
         subprocess.run(["xdotool", "type", "127.0.0.1"], check=True)
@@ -141,7 +130,7 @@ count=0
     client = subprocess.Popen([client_path, "--config", config.name], env=environment)
     try:
         title = "OakIRC - " + os.path.basename(config.name).removesuffix(".conf")
-        window = wait_for_window(title)
+        window = gui_test.wait_for_window(title)
         time.sleep(0.2)
         started = time.monotonic()
         subprocess.run(["xdotool", "windowfocus", window], check=True)
@@ -161,13 +150,7 @@ count=0
 
 
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     environment = os.environ.copy()
     environment["LD_PRELOAD"] = sys.argv[2]

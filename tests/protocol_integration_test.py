@@ -6,6 +6,8 @@ import tempfile
 import threading
 import time
 
+import gui_test
+
 
 def run_server(
         listener,
@@ -85,19 +87,6 @@ def run_server(
                     )
 
 
-def wait_for_window(title):
-    for attempt in range(100):
-        result = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", title],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.splitlines()[0]
-        time.sleep(0.1)
-    raise RuntimeError("client window did not appear")
-
-
 def message_position(window, screenshot, word):
     subprocess.run(["import", "-window", window, screenshot], check=True)
     rows = subprocess.run(
@@ -135,13 +124,7 @@ def message_line_left(screenshot, word):
 
 
 def main():
-    if os.environ.get("OAKIRC_TEST_XVFB") != "1":
-        os.environ["OAKIRC_TEST_XVFB"] = "1"
-        os.execvp(
-            "xvfb-run",
-            ["xvfb-run", "-a", "--server-args=-screen 0 1280x800x24 -nolisten tcp", sys.executable] +
-            sys.argv,
-        )
+    gui_test.run_under_xvfb()
 
     #
     # Arrange
@@ -216,7 +199,7 @@ history_since=2026-07-12T09:00:00.000Z
     environment["TZ"] = "America/Los_Angeles"
     client = subprocess.Popen([sys.argv[1], "--config", config.name], env=environment)
     try:
-        window = wait_for_window("OakIRC - " + os.path.basename(config.name).removesuffix(".conf"))
+        window = gui_test.wait_for_window("OakIRC - " + os.path.basename(config.name).removesuffix(".conf"))
         assert targets_requested.wait(5)
         with open(state_path) as pending_state_file:
             pending_state = pending_state_file.read()
