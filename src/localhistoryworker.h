@@ -34,8 +34,8 @@ public:
             int event_id);
     ~LocalHistoryWorker();
 
-    void Load(unsigned long server_id, ServerConfig server, std::string target);
-    void Append(unsigned long server_id, ServerConfig server, BufferMessage message);
+    void Load(unsigned long server_id, const ServerConfig &server, std::string target);
+    void Append(unsigned long server_id, const ServerConfig &server, BufferMessage message);
     void EraseAll();
     void Shutdown();
 
@@ -61,10 +61,11 @@ private:
     std::mutex mutex_;
     std::condition_variable condition_;
     std::deque<Task> tasks_;
+    size_t queued_appends_ = 0;
     bool stopping_ = false;
     std::thread thread_;
 
-    void Queue(Task task);
+    bool Queue(Task &task);
     void Post(LocalHistoryEvent event);
     void Run();
 };

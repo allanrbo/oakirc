@@ -7,6 +7,10 @@
 #include <set>
 #include <string>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
 namespace {
 bool Check(bool condition, const std::string &message) {
     if (!condition) {
@@ -210,9 +214,55 @@ bool TestEraseAll() {
             Check(!std::filesystem::exists(root), "history directory remained after erasing") &&
             Check(loaded.empty(), "erased history could still be loaded");
 }
+
+bool TestPrivateHistoryPermissions() {
+    //
+    // Arrange
+    //
+    auto root = std::filesystem::temp_directory_path() /
+            ("oakirc-localhistory-permissions-" + std::to_string(
+                    std::chrono::steady_clock::now().time_since_epoch().count()));
+    LocalHistoryStore store(root.u8string());
+    ServerConfig server;
+    server.host = "irc.example";
+    server.account = "alice";
+    BufferMessage message;
+    message.target = "#private";
+    message.text = "private history";
+
+    //
+    // Act
+    //
+    auto appended = store.Append(server, message);
+
+    //
+    // Assert
+    //
+    auto result = Check(appended, "private history could not be appended");
+#ifndef _WIN32
+    struct stat root_status;
+    result = Check(stat(root.c_str(), &root_status) == 0,
+                     "history root permissions could not be read") && result;
+    result = Check((root_status.st_mode & 0777) == static_cast<mode_t>(0700),
+                     "history root was not owner-only") && result;
+    for (auto &entry : std::filesystem::recursive_directory_iterator(root)) {
+        struct stat status;
+        if (stat(entry.path().c_str(), &status) != 0) {
+            result = Check(false, "history permissions could not be read");
+            break;
+        }
+        mode_t expected = entry.is_directory() ? 0700 : 0600;
+        result = Check((status.st_mode & 0777) == expected,
+                         "history path was not owner-only") && result;
+    }
+#endif
+    std::filesystem::remove_all(root);
+    return result;
+}
 }  // namespace
 
 int main() {
     return TestHistoryRoundTrip() && TestNewestHistoryRetention() &&
-            TestOversizedHistoryCompaction() && TestEraseAll() ? 0 : 1;
+            TestOversizedHistoryCompaction() && TestEraseAll() &&
+            TestPrivateHistoryPermissions() ? 0 : 1;
 }

@@ -15,45 +15,94 @@ LocalHistoryWorker::~LocalHistoryWorker() {
     this->Shutdown();
 }
 
-void LocalHistoryWorker::Queue(Task task) {
+bool LocalHistoryWorker::Queue(Task &task) {
+    bool dropped_append = false;
+    unsigned long dropped_server_id = 0;
     {
         std::lock_guard<std::mutex> lock(this->mutex_);
         if (this->stopping_) {
-            return;
+            return false;
+        }
+
+        // Retain recent writes while bounding remote-message backlog and total queued work.
+        if (this->queued_appends_ >= 1000 || this->tasks_.size() >= 30000) {
+            auto oldest_append = std::find_if(
+                    this->tasks_.begin(), this->tasks_.end(), [](const auto &queued) {
+                        return queued.type == TaskType::Append;
+                    });
+            if (oldest_append == this->tasks_.end()) {
+                return false;
+            }
+            dropped_append = true;
+            dropped_server_id = oldest_append->server_id;
+            this->tasks_.erase(oldest_append);
+            --this->queued_appends_;
+        }
+        if (task.type == TaskType::Append) {
+            ++this->queued_appends_;
         }
         this->tasks_.push_back(std::move(task));
     }
     this->condition_.notify_one();
+    if (dropped_append) {
+        LocalHistoryEvent event;
+        event.type = LocalHistoryEventType::WriteFailed;
+        event.server_id = dropped_server_id;
+        this->Post(std::move(event));
+    }
+    return true;
 }
 
 void LocalHistoryWorker::Load(
         unsigned long server_id,
-        ServerConfig server,
+        const ServerConfig &server,
         std::string target) {
     Task task;
     task.type = TaskType::Load;
     task.server_id = server_id;
-    task.server = std::move(server);
+    task.server.host = server.host;
+    task.server.port = server.port;
+    task.server.nickname = server.nickname;
+    task.server.account = server.account;
     task.target = std::move(target);
-    this->Queue(std::move(task));
+    if (!this->Queue(task)) {
+        LocalHistoryEvent event;
+        event.type = LocalHistoryEventType::Loaded;
+        event.server_id = server_id;
+        event.target = std::move(task.target);
+        this->Post(std::move(event));
+    }
 }
 
 void LocalHistoryWorker::Append(
         unsigned long server_id,
-        ServerConfig server,
+        const ServerConfig &server,
         BufferMessage message) {
     Task task;
     task.type = TaskType::Append;
     task.server_id = server_id;
-    task.server = std::move(server);
+    task.server.host = server.host;
+    task.server.port = server.port;
+    task.server.nickname = server.nickname;
+    task.server.account = server.account;
     task.message = std::move(message);
-    this->Queue(std::move(task));
+    if (!this->Queue(task)) {
+        LocalHistoryEvent event;
+        event.type = LocalHistoryEventType::WriteFailed;
+        event.server_id = server_id;
+        event.target = std::move(task.message.target);
+        this->Post(std::move(event));
+    }
 }
 
 void LocalHistoryWorker::EraseAll() {
     Task task;
     task.type = TaskType::EraseAll;
-    this->Queue(std::move(task));
+    if (!this->Queue(task)) {
+        LocalHistoryEvent event;
+        event.type = LocalHistoryEventType::EraseFailed;
+        this->Post(std::move(event));
+    }
 }
 
 void LocalHistoryWorker::Shutdown() {
@@ -94,6 +143,9 @@ void LocalHistoryWorker::Run() {
             });
             task = std::move(this->tasks_.front());
             this->tasks_.pop_front();
+            if (task.type == TaskType::Append) {
+                --this->queued_appends_;
+            }
         }
 
         if (task.type == TaskType::Stop) {

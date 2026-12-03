@@ -239,6 +239,30 @@ bool WriteRecord(std::ostream &output, const BufferMessage &message) {
     return output.good();
 }
 
+bool SecureConversationPath(
+        const std::filesystem::path &root,
+        const std::filesystem::path &path) {
+    std::error_code error;
+    for (auto &directory : {root, path.parent_path().parent_path(), path.parent_path()}) {
+        std::filesystem::permissions(
+                directory,
+                std::filesystem::perms::owner_all,
+                std::filesystem::perm_options::replace,
+                error);
+        if (error) {
+            return false;
+        }
+    }
+    if (std::filesystem::exists(path, error)) {
+        std::filesystem::permissions(
+                path,
+                std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+                std::filesystem::perm_options::replace,
+                error);
+    }
+    return !error;
+}
+
 bool ReplaceFile(
         const std::filesystem::path &temporary,
         const std::filesystem::path &destination) {
@@ -258,6 +282,17 @@ bool CompactFile(
     auto temporary = path;
     temporary += ".tmp";
     std::ofstream compacted(temporary, std::ios::binary | std::ios::trunc);
+    std::error_code error;
+    std::filesystem::permissions(
+            temporary,
+            std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+            std::filesystem::perm_options::replace,
+            error);
+    if (error) {
+        compacted.close();
+        std::filesystem::remove(temporary, error);
+        return false;
+    }
     for (auto &message : messages) {
         if (!WriteRecord(compacted, message)) {
             break;
@@ -267,7 +302,7 @@ bool CompactFile(
     if (compacted && ReplaceFile(temporary, path)) {
         return true;
     }
-    std::error_code error;
+    error.clear();
     std::filesystem::remove(temporary, error);
     return false;
 }
@@ -350,6 +385,11 @@ bool LocalHistoryStore::Append(
     if (error) {
         return false;
     }
+
+    // Keep history private, including paths created by older versions.
+    if (!SecureConversationPath(this->root_, path)) {
+        return false;
+    }
     if (LastRecordMatches(path, message)) {
         return true;
     }
@@ -357,6 +397,14 @@ bool LocalHistoryStore::Append(
     // Append one self-contained record so an interrupted final write is disposable.
     std::ofstream output(path, std::ios::binary | std::ios::app);
     if (!output) {
+        return false;
+    }
+    std::filesystem::permissions(
+            path,
+            std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+            std::filesystem::perm_options::replace,
+            error);
+    if (error) {
         return false;
     }
     if (!WriteRecord(output, message)) {
@@ -384,7 +432,15 @@ bool LocalHistoryStore::Append(
 std::vector<BufferMessage> LocalHistoryStore::Load(
         const ServerConfig &server,
         const std::string &target) const {
-    std::ifstream input(this->ConversationPath(server, target), std::ios::binary);
+    auto path = this->ConversationPath(server, target);
+    std::error_code error;
+    if (!std::filesystem::exists(path, error) || error) {
+        return {};
+    }
+    if (!SecureConversationPath(this->root_, path)) {
+        return {};
+    }
+    std::ifstream input(path, std::ios::binary);
     if (!input) {
         return {};
     }
@@ -399,7 +455,7 @@ std::vector<BufferMessage> LocalHistoryStore::Load(
             continue;
         }
         std::map<std::string, std::string> values;
-        MessageType type;
+        MessageType type = MessageType::Status;
         if (!ParseJsonObject(line, values) || values["version"] != "1" ||
                 values["target"] != target || !ParseMessageType(values["type"], type)) {
             continue;
@@ -446,10 +502,9 @@ std::vector<BufferMessage> LocalHistoryStore::Load(
     // Compact an oversized pre-existing log after retaining its bounded window.
     auto read_failed = input.bad();
     input.close();
-    std::error_code error;
-    auto size = std::filesystem::file_size(this->ConversationPath(server, target), error);
+    auto size = std::filesystem::file_size(path, error);
     if (!read_failed && !error && size > 110 * 1024 * 1024) {
-        CompactFile(this->ConversationPath(server, target), result);
+        CompactFile(path, result);
     }
     return result;
 }
