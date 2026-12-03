@@ -1,8 +1,8 @@
 # OakIRC
 
-OakIRC is a desktop IRC client for catching up on conversations after you
-reconnect. It retrieves channel and direct-message history from servers that
-support IRCv3 chat history, including Ergo.
+OakIRC is a lightweight desktop IRC client for Linux, macOS, and Windows.
+On servers that support IRCv3 chat history, you can read channel and direct
+messages you missed while offline.
 
 ![OakIRC showing the server list, a channel conversation, and the nick list](docs/screenshot.png)
 
