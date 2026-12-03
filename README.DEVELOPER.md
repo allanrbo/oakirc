@@ -75,6 +75,4 @@ then run `./ergo mkcerts` and `./ergo run`. To retain unregistered channel
 history across server restarts, enable `datastore.sqlite.enabled`,
 `history.persistent.enabled`, and `history.persistent.unregistered-channels`.
 
-The [CI workflow](.github/workflows/build.yml) includes the pinned Ergo download,
-Clang sanitizer build, and IRC parser fuzz command. For platform icon generation,
-see the [icon guide](graphics/appicon/README.md).
+For platform icon generation, see the [icon guide](graphics/appicon/README.md).
