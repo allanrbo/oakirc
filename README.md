@@ -4,10 +4,10 @@ OakIRC is a lightweight desktop IRC client for Linux, macOS, and Windows.
 On servers that support IRCv3 chat history, you can read channel and direct
 messages you missed while offline.
 
-![OakIRC showing the server list, a channel conversation, and the nick list](docs/screenshot.png)
-
 You can search conversations, sync read markers across clients, and keep a
 limited local message history.
+
+![OakIRC showing the server list, a channel conversation, and the nick list](docs/screenshot.png)
 
 ## Getting started
 
