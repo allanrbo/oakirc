@@ -11,17 +11,8 @@ limited local message history.
 
 ## Getting started
 
-Open a successful build in the repository's **Actions** tab to download its
-artifacts. Linux builds provide an AppImage, Debian package, and tarball.
-The macOS DMG and Windows ZIP are unsigned. For source builds, see the
+Build OakIRC from source on Linux, macOS, or Windows using the
 [developer guide](README.DEVELOPER.md).
-
-Run the Linux AppImage from the directory where you extracted it.
-
-```sh
-chmod +x oakirc-*-Linux-x86_64.AppImage
-./oakirc-*-Linux-x86_64.AppImage
-```
 
 Choose **Server > Add Server** to save a connection. Once connected, enter
 `/join #channel` to join a channel or `/query nickname` to open a direct
