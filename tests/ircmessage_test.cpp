@@ -226,6 +226,29 @@ bool TestCaseMapping() {
            Check(rfc1459 == "alice{|~", "RFC1459 case mapping was incorrect");
 }
 
+bool TestOutboundLineValidation() {
+    //
+    // Arrange
+    //
+    std::string longest(510, 'a');
+
+    //
+    // Act
+    //
+    auto valid = IrcLineError(longest);
+    auto oversized = IrcLineError(longest + "a");
+    auto cr = IrcLineError("a\rb");
+    auto lf = IrcLineError("a\nb");
+    auto nul = IrcLineError(std::string("a\0b", 3));
+
+    //
+    // Assert
+    //
+    return Check(valid == nullptr, "valid maximum length rejected") &&
+            Check(oversized != nullptr, "oversized line accepted") &&
+            Check(cr && lf && nul, "embedded control character accepted");
+}
+
 bool TestProtocolSecretRedaction() {
     //
     // Arrange
@@ -234,13 +257,17 @@ bool TestProtocolSecretRedaction() {
             {"AUTHENTICATE dGVzdAB0ZXN0AHNlY3JldA==", "AUTHENTICATE [redacted]"},
             {"AUTHENTICATE +", "AUTHENTICATE +"},
             {"@label=one REGISTER account * secret", "@label=one REGISTER account * [redacted]"},
+            {"OPER alice ", "OPER alice "},
+            {"REGISTER alice * ", "REGISTER alice * "},
+            {"PRIVMSG NickServ@services :continued", "PRIVMSG NickServ@services :[redacted]"},
+            {"NOTICE bob,nickserv :continued", "NOTICE bob,nickserv :[redacted]"},
             {"OPER alice secret", "OPER alice [redacted]"},
             {"PASS :secret", "PASS [redacted]"},
             {":alice!u@h PRIVMSG NickServ :IDENTIFY account secret",
-                    ":alice!u@h PRIVMSG NickServ :IDENTIFY [redacted]"},
-            {"NICKSERV IDENTIFY account secret", "NICKSERV IDENTIFY [redacted]"},
+                    ":alice!u@h PRIVMSG NickServ :[redacted]"},
+            {"NICKSERV IDENTIFY account secret", "NICKSERV [redacted]"},
             {"@time=now :alice!u@h PRIVMSG NickServ :SET always-on true secret",
-                    "@time=now :alice!u@h PRIVMSG NickServ :SET [redacted]"},
+                    "@time=now :alice!u@h PRIVMSG NickServ :[redacted]"},
             {":alice!u@h PRIVMSG #chat :ordinary message",
                     ":alice!u@h PRIVMSG #chat :ordinary message"}};
 
@@ -261,7 +288,7 @@ int main() {
             !TestFormattingRemoval() || !TestMultilineFormattingRemoval() ||
             !TestMultilineIndentation() || !TestFormattingSpans() ||
             !TestStructuredMessageFormatting() || !TestCaseMapping() ||
-            !TestProtocolSecretRedaction()) {
+            !TestOutboundLineValidation() || !TestProtocolSecretRedaction()) {
         return 1;
     }
     return 0;

@@ -65,6 +65,17 @@ struct IgnoreRule {
     long expires = 0;
 };
 
+enum class HistoryRequestKind {
+    Initial, Catchup, Since, Older, Newer
+};
+
+struct PendingHistoryRequest {
+    HistoryRequestKind kind;
+    std::chrono::steady_clock::time_point deadline;
+    std::string catchup_reference;
+    bool mark_unread;
+};
+
 struct Buffer {
     // Store the conversation contents and channel membership.
     std::vector<BufferMessage> messages;
@@ -75,16 +86,10 @@ struct Buffer {
     std::map<char, std::vector<std::string>> modes;
 
     // Track history requests and whether all available pages are loaded.
-    bool history_loading = false;
+    std::optional<PendingHistoryRequest> history_request;
     bool history_complete = false;
-    bool history_request_prepend = false;
-    bool history_request_initial = false;
-    bool history_request_catchup = false;
-    bool history_request_newer = false;
-    bool history_request_unread = false;
-    std::string history_catchup_reference;
     bool newer_history_complete = false;
-    std::chrono::steady_clock::time_point request_deadline;
+    std::chrono::steady_clock::time_point join_deadline;
 
     // Retain read state independently from the rendered transcript.
     size_t unread_count = 0;
@@ -168,6 +173,7 @@ struct ServerState {
     bool transport_connected = false;
     std::string certificate_details;
     bool sasl_in_progress = false;
+    bool sasl_authenticated = false;
     bool sasl_password_available = false;
     bool sasl_scram_available = false;
     std::string sasl_mechanism;

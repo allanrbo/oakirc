@@ -176,6 +176,7 @@ void OakIrcFrame::HandleConnectionMessage(Server &server, const IrcMessage &mess
             return;
         }
         server.sasl_in_progress = false;
+        server.sasl_authenticated = true;
         server.connection_stage = "IRC registration";
         server.connection_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         this->Append(
@@ -192,14 +193,19 @@ void OakIrcFrame::HandleConnectionMessage(Server &server, const IrcMessage &mess
     if ((message.command == "902" || message.command == "904" || message.command == "905" ||
                 message.command == "906" || message.command == "907") && server.sasl_in_progress) {
         server.sasl_in_progress = false;
-        this->DeleteAuthenticationPassword(server.config);
-        server.password = wxSecretValue();
         this->Disconnect(server, wxString::FromUTF8(message.params.back()));
         return;
     }
 
     // Publish a successful registration, rejoin, and recover history.
     if (message.command == "001") {
+        if (server.state != ConnectionState::Connecting) {
+            return;
+        }
+        if (!server.config.account.empty() && !server.sasl_authenticated) {
+            this->Disconnect(server, "Server finished registration without account authentication.");
+            return;
+        }
         server.state = ConnectionState::Connected;
         server.connection_stage.clear();
         server.connection_deadline = std::chrono::steady_clock::time_point();
@@ -330,8 +336,8 @@ bool OakIrcFrame::HandleBatchMessage(Server &server, const IrcMessage &message) 
         }
         if (reference[0] == '+' && message.params.size() >= 3 && message.params[1] == "chathistory") {
             auto buffer = this->FindBuffer(server, message.params[2]);
-            if (buffer == nullptr || !buffer->history_loading ||
-                    buffer->request_deadline <= now) {
+            if (buffer == nullptr || !buffer->history_request ||
+                    buffer->history_request->deadline <= now) {
                 server.expired_batches[batch_name] = now + std::chrono::seconds(60);
                 return true;
             }
@@ -342,22 +348,14 @@ bool OakIrcFrame::HandleBatchMessage(Server &server, const IrcMessage &message) 
             }
             HistoryBatch batch;
             batch.target = message.params[2];
-            batch.prepend = buffer->history_request_prepend;
-            batch.newer = buffer->history_request_newer;
-            batch.mark_unread = buffer->history_request_unread;
-            batch.can_mark_complete = buffer->history_request_prepend || buffer->history_request_initial;
+            auto &request = *buffer->history_request;
+            batch.prepend = request.kind == HistoryRequestKind::Older;
+            batch.newer = request.kind == HistoryRequestKind::Newer;
+            batch.mark_unread = request.mark_unread;
+            batch.can_mark_complete = batch.prepend || request.kind == HistoryRequestKind::Initial;
             batch.end = message.tags.count("draft/chathistory-end") != 0;
-            batch.deadline = buffer->request_deadline.time_since_epoch().count() == 0 ?
-                    std::chrono::steady_clock::now() + std::chrono::seconds(30) :
-                    buffer->request_deadline;
-            if (buffer->history_request_catchup) {
-                batch.catchup_reference = buffer->history_catchup_reference;
-            }
-            buffer->history_request_prepend = false;
-            buffer->history_request_initial = false;
-            buffer->history_request_catchup = false;
-            buffer->history_request_newer = false;
-            buffer->history_request_unread = false;
+            batch.deadline = request.deadline;
+            batch.catchup_reference = request.catchup_reference;
             server.history_batches[reference.substr(1)] = std::move(batch);
         } else if (reference[0] == '+' && message.params.size() >= 2 &&
                 message.params[1] == "draft/chathistory-targets") {
@@ -816,8 +814,7 @@ void OakIrcFrame::HandleStandardReplyMessage(Server &server, const IrcMessage &m
                 auto buffer = this->FindBuffer(server, message.params[i]);
                 if (buffer != nullptr) {
                     target = message.params[i];
-                    buffer->history_loading = false;
-                    buffer->history_catchup_reference.clear();
+                    buffer->history_request.reset();
                     if (server.id == this->search_server_id_ &&
                             IrcEquals(target, this->search_target_, server.case_mapping)) {
                         this->search_waiting_direction_ = 0;

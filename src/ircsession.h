@@ -29,7 +29,8 @@ struct HistoryRequestResult {
     Buffer *buffer = nullptr;
     bool buffer_created = false;
     bool state_changed = false;
-    std::optional<std::string> line;
+    std::string line;
+    PendingHistoryRequest pending{};
 };
 
 enum class IrcMessageRoute {
@@ -117,6 +118,7 @@ public:
             ServerState &server,
             const std::string &target,
             const std::string &reference,
+            const std::string &catchup_reference,
             std::chrono::steady_clock::time_point now) const;
     HistoryRequestResult PrepareHistorySince(
             ServerState &server,

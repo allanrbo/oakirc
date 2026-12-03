@@ -172,9 +172,9 @@ Buffer &IrcSession::SetChannelState(
     auto &buffer = *this->EnsureBuffer(server, channel, BufferKind::Channel).buffer;
     buffer.channel_state = state;
     if (state == ChannelState::Joining) {
-        buffer.request_deadline = now + std::chrono::seconds(30);
-    } else if (!buffer.history_loading) {
-        buffer.request_deadline = std::chrono::steady_clock::time_point();
+        buffer.join_deadline = now + std::chrono::seconds(30);
+    } else {
+        buffer.join_deadline = std::chrono::steady_clock::time_point();
     }
     if (state != ChannelState::Joined) {
         buffer.people.clear();
@@ -795,7 +795,8 @@ IrcSessionActions IrcSession::HandleCapabilityMessage(
                 server.enabled_capabilities.insert(capability);
             }
         }
-        if (server.enabled_capabilities.count("sasl") != 0 && !server.config.account.empty()) {
+        if (!server.cap_ended && !server.sasl_in_progress &&
+                server.enabled_capabilities.count("sasl") != 0 && !server.config.account.empty()) {
             auto offered = server.offered_capability_values["sasl"];
             auto offers = [&offered](const std::string &wanted) {
                 std::istringstream mechanisms(offered);
@@ -834,7 +835,9 @@ IrcSessionActions IrcSession::HandleCapabilityMessage(
             result.disconnect_reason = "Server rejected SASL authentication.";
             return result;
         }
-        result.lines.push_back(this->EndCapabilityNegotiation(server));
+        if (!server.sasl_in_progress) {
+            result.lines.push_back(this->EndCapabilityNegotiation(server));
+        }
     }
     return result;
 }
@@ -887,21 +890,15 @@ HistoryRequestResult IrcSession::PrepareLatestHistory(
     HistoryRequestResult result;
     result.buffer = ensured.buffer;
     result.buffer_created = ensured.created;
-    if (!this->CanRequestHistory(server) || ensured.buffer->history_loading) {
+    if (!this->CanRequestHistory(server) || ensured.buffer->history_request) {
         return result;
     }
 
     auto reference = this->HistoryReference(
             server, this->HistoryBoundary(*ensured.buffer, false));
-    ensured.buffer->history_loading = true;
-    ensured.buffer->request_deadline = now + std::chrono::seconds(30);
-    ensured.buffer->history_request_prepend = false;
-    ensured.buffer->history_request_initial = reference.empty();
-    ensured.buffer->history_request_catchup = !reference.empty();
-    ensured.buffer->history_request_newer = false;
-    ensured.buffer->history_request_unread = !reference.empty();
-    ensured.buffer->history_catchup_reference = reference;
-    result.state_changed = true;
+    result.pending = {
+            reference.empty() ? HistoryRequestKind::Initial : HistoryRequestKind::Catchup,
+            now + std::chrono::seconds(30), reference, !reference.empty()};
     result.line = "CHATHISTORY LATEST " + target + " * " + std::to_string(server.history_limit);
     return result;
 }
@@ -910,22 +907,18 @@ HistoryRequestResult IrcSession::PrepareCatchupHistory(
         ServerState &server,
         const std::string &target,
         const std::string &reference,
+        const std::string &catchup_reference,
         std::chrono::steady_clock::time_point now) const {
     HistoryRequestResult result;
     result.buffer = this->FindBuffer(server, target);
     if (result.buffer == nullptr || !this->CanRequestHistory(server) ||
-            result.buffer->history_loading || reference.empty()) {
+            result.buffer->history_request || reference.empty()) {
         return result;
     }
 
-    result.buffer->history_loading = true;
-    result.buffer->request_deadline = now + std::chrono::seconds(30);
-    result.buffer->history_request_prepend = false;
-    result.buffer->history_request_initial = false;
-    result.buffer->history_request_catchup = true;
-    result.buffer->history_request_newer = false;
-    result.buffer->history_request_unread = true;
-    result.state_changed = true;
+    result.pending = {
+            HistoryRequestKind::Catchup,
+            now + std::chrono::seconds(30), catchup_reference, true};
     result.line = "CHATHISTORY BEFORE " + target + " " + reference + " " +
             std::to_string(server.history_limit);
     return result;
@@ -940,19 +933,13 @@ HistoryRequestResult IrcSession::PrepareHistorySince(
     HistoryRequestResult result;
     result.buffer = ensured.buffer;
     result.buffer_created = ensured.created;
-    if (!this->CanRequestHistory(server) || ensured.buffer->history_loading) {
+    if (!this->CanRequestHistory(server) || ensured.buffer->history_request) {
         return result;
     }
 
-    ensured.buffer->history_loading = true;
-    ensured.buffer->request_deadline = now + std::chrono::seconds(30);
-    ensured.buffer->history_request_prepend = false;
-    ensured.buffer->history_request_initial = false;
-    ensured.buffer->history_request_catchup = false;
-    ensured.buffer->history_request_newer = false;
-    ensured.buffer->history_request_unread = false;
-    ensured.buffer->history_catchup_reference.clear();
-    result.state_changed = true;
+    result.pending = {
+            HistoryRequestKind::Since,
+            now + std::chrono::seconds(30), {}, !server.history_since.empty()};
     result.line = "CHATHISTORY LATEST " + target + " timestamp=" + timestamp + " " +
             std::to_string(server.history_limit);
     return result;
@@ -965,7 +952,7 @@ HistoryRequestResult IrcSession::PrepareOlderHistory(
     HistoryRequestResult result;
     result.buffer = this->FindBuffer(server, target);
     if (result.buffer == nullptr || !this->CanRequestHistory(server) ||
-            result.buffer->history_loading || result.buffer->history_complete) {
+            result.buffer->history_request || result.buffer->history_complete) {
         return result;
     }
 
@@ -977,15 +964,9 @@ HistoryRequestResult IrcSession::PrepareOlderHistory(
         return result;
     }
 
-    result.buffer->history_loading = true;
-    result.buffer->request_deadline = now + std::chrono::seconds(30);
-    result.buffer->history_request_prepend = true;
-    result.buffer->history_request_initial = false;
-    result.buffer->history_request_catchup = false;
-    result.buffer->history_request_newer = false;
-    result.buffer->history_request_unread = false;
-    result.buffer->history_catchup_reference.clear();
-    result.state_changed = true;
+    result.pending = {
+            HistoryRequestKind::Older,
+            now + std::chrono::seconds(30), {}, false};
     result.line = "CHATHISTORY BEFORE " + target + " " + reference + " " +
             std::to_string(server.history_limit);
     return result;
@@ -998,7 +979,7 @@ HistoryRequestResult IrcSession::PrepareNewerHistory(
     HistoryRequestResult result;
     result.buffer = this->FindBuffer(server, target);
     if (result.buffer == nullptr || !this->CanRequestHistory(server) ||
-            result.buffer->history_loading || result.buffer->newer_history_complete) {
+            result.buffer->history_request || result.buffer->newer_history_complete) {
         return result;
     }
 
@@ -1010,15 +991,9 @@ HistoryRequestResult IrcSession::PrepareNewerHistory(
         return result;
     }
 
-    result.buffer->history_loading = true;
-    result.buffer->request_deadline = now + std::chrono::seconds(30);
-    result.buffer->history_request_prepend = false;
-    result.buffer->history_request_initial = false;
-    result.buffer->history_request_catchup = false;
-    result.buffer->history_request_newer = true;
-    result.buffer->history_request_unread = false;
-    result.buffer->history_catchup_reference.clear();
-    result.state_changed = true;
+    result.pending = {
+            HistoryRequestKind::Newer,
+            now + std::chrono::seconds(30), {}, false};
     result.line = "CHATHISTORY AFTER " + target + " " + reference + " " +
             std::to_string(server.history_limit);
     return result;

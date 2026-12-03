@@ -420,29 +420,32 @@ bool LocalHistoryStore::Append(
     if (error || size <= 110 * 1024 * 1024) {
         return !error;
     }
-    auto retained = this->Load(server, message.target);
-    error.clear();
-    auto compacted_size = std::filesystem::file_size(path, error);
-    if (!error && compacted_size <= 110 * 1024 * 1024) {
-        return true;
-    }
-    return CompactFile(path, retained);
+    std::vector<BufferMessage> retained;
+    return this->LoadAndCompact(path, message.target, retained);
 }
 
 std::vector<BufferMessage> LocalHistoryStore::Load(
         const ServerConfig &server,
         const std::string &target) const {
-    auto path = this->ConversationPath(server, target);
+    std::vector<BufferMessage> result;
+    this->LoadAndCompact(this->ConversationPath(server, target), target, result);
+    return result;
+}
+
+bool LocalHistoryStore::LoadAndCompact(
+        const std::filesystem::path &path,
+        const std::string &target,
+        std::vector<BufferMessage> &result) const {
     std::error_code error;
     if (!std::filesystem::exists(path, error) || error) {
-        return {};
+        return false;
     }
     if (!SecureConversationPath(this->root_, path)) {
-        return {};
+        return false;
     }
     std::ifstream input(path, std::ios::binary);
     if (!input) {
-        return {};
+        return false;
     }
 
     // Retain the chronologically newest records even when older history was appended later.
@@ -493,20 +496,19 @@ std::vector<BufferMessage> LocalHistoryStore::Load(
         }
     }
 
-    std::vector<BufferMessage> result;
+    if (!input.eof() || input.bad()) {
+        return false;
+    }
+    input.close();
+
     result.reserve(retained.size());
     for (auto &entry : retained) {
         result.push_back(std::move(entry.second.message));
     }
 
     // Compact an oversized pre-existing log after retaining its bounded window.
-    auto read_failed = input.bad();
-    input.close();
     auto size = std::filesystem::file_size(path, error);
-    if (!read_failed && !error && size > 110 * 1024 * 1024) {
-        CompactFile(path, result);
-    }
-    return result;
+    return !error && (size <= 110 * 1024 * 1024 || CompactFile(path, result));
 }
 
 bool LocalHistoryStore::EraseAll() const {

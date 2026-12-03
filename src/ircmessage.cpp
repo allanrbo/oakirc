@@ -128,6 +128,37 @@ std::string FormatBufferMessage(const BufferMessage &message) {
     return timestamp + StripIrcFormatting(message.text);
 }
 
+const char *IrcLineError(const std::string &line) {
+    if (line.find_first_of("\r\n\0", 0, 3) != std::string::npos) {
+        return "IRC commands cannot contain line breaks or NUL bytes.";
+    }
+    if (line.size() > 510) {
+        return "IRC command exceeds the 512-byte protocol limit.";
+    }
+    return nullptr;
+}
+
+bool IsNickServTarget(const std::string &target) {
+    size_t start = 0;
+    while (start < target.size()) {
+        auto end = target.find(',', start);
+        auto nick_end = std::min(end, target.find('@', start));
+        if (Lowercase(target.substr(start, nick_end - start)) == "nickserv") {
+            return true;
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return false;
+}
+
+bool BufferMessage::IsNickServCommand() const {
+    return (type == MessageType::Chat || type == MessageType::Notice || type == MessageType::Action) &&
+            IsNickServTarget(target) && !IsNickServTarget(sender);
+}
+
 std::string RedactIrcLine(const std::string &line) {
     auto redacted = line;
 
@@ -150,6 +181,10 @@ std::string RedactIrcLine(const std::string &line) {
         }
         ++command_start;
     }
+    command_start = redacted.find_first_not_of(' ', command_start);
+    if (command_start == std::string::npos) {
+        return redacted;
+    }
     auto command_end = redacted.find(' ', command_start);
     auto command = Lowercase(redacted.substr(command_start, command_end - command_start));
     if (command_end == std::string::npos) {
@@ -167,20 +202,14 @@ std::string RedactIrcLine(const std::string &line) {
     }
 
     // Preserve the OPER name and REGISTER identity while hiding their passwords.
-    if (command == "oper") {
+    if (command == "oper" || command == "register") {
         auto password_start = redacted.find(' ', argument_start);
-        if (password_start != std::string::npos) {
-            password_start = redacted.find_first_not_of(' ', password_start);
-            redacted.replace(password_start, std::string::npos, "[redacted]");
+        if (command == "register") {
+            auto email_start = redacted.find_first_not_of(' ', password_start);
+            password_start = redacted.find(' ', email_start);
         }
-        return redacted;
-    }
-    if (command == "register") {
-        auto email_start = redacted.find(' ', argument_start);
-        auto password_start = email_start == std::string::npos ? email_start :
-                redacted.find(' ', redacted.find_first_not_of(' ', email_start));
+        password_start = redacted.find_first_not_of(' ', password_start);
         if (password_start != std::string::npos) {
-            password_start = redacted.find_first_not_of(' ', password_start);
             redacted.replace(password_start, std::string::npos, "[redacted]");
         }
         return redacted;
@@ -188,10 +217,10 @@ std::string RedactIrcLine(const std::string &line) {
 
     // Locate a NickServ command sent through PRIVMSG or a direct service alias.
     size_t message_start = std::string::npos;
-    if (command == "privmsg") {
+    if (command == "privmsg" || command == "notice") {
         auto target_end = redacted.find(' ', argument_start);
         if (target_end == std::string::npos ||
-                Lowercase(redacted.substr(argument_start, target_end - argument_start)) != "nickserv") {
+                !IsNickServTarget(redacted.substr(argument_start, target_end - argument_start))) {
             return redacted;
         }
         message_start = redacted.find_first_not_of(' ', target_end);
@@ -206,17 +235,7 @@ std::string RedactIrcLine(const std::string &line) {
     if (redacted[message_start] == ':') {
         ++message_start;
     }
-    auto nickserv_command_end = redacted.find(' ', message_start);
-    auto nickserv_command = Lowercase(
-            redacted.substr(message_start, nickserv_command_end - message_start));
-    static const std::set<std::string> password_commands = {
-            "ghost", "id", "identify", "login", "recover", "register", "release", "set"};
-    if (nickserv_command_end != std::string::npos && password_commands.count(nickserv_command) != 0) {
-        auto secret_start = redacted.find_first_not_of(' ', nickserv_command_end);
-        if (secret_start != std::string::npos) {
-            redacted.replace(secret_start, std::string::npos, "[redacted]");
-        }
-    }
+    redacted.replace(message_start, std::string::npos, "[redacted]");
     return redacted;
 }
 

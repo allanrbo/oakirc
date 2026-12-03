@@ -67,25 +67,19 @@ void OakIrcFrame::OnEditServer(wxCommandEvent &event) {
     }
 
     // Replace editable fields while preserving saved conversations.
-    auto old_account = server->config.account;
     auto updated_config = dialog.GetServer();
     updated_config.channels = server->config.channels;
     updated_config.queries = server->config.queries;
     server->config = std::move(updated_config);
 
-    // Retain the old password unless the dialog supplied one or changed accounts.
+    // A saved password belongs to one host, port, and account.
     auto password = dialog.GetPassword();
     if (password.GetSize() != 0) {
         server->password = password;
-    } else if (server->config.account != old_account) {
+        this->SaveAuthenticationPassword(*server);
+    } else if (this->PasswordKey(old_config) != this->PasswordKey(server->config)) {
         server->password = wxSecretValue();
     }
-
-    // Move the secret-store entry when its identity changed.
-    if (this->PasswordKey(old_config) != this->PasswordKey(server->config)) {
-        this->DeleteAuthenticationPassword(old_config);
-    }
-    this->SaveAuthenticationPassword(*server);
 
     // Persist the profile and restore its previous connection intent.
     server->desired_connected = reconnect;
@@ -835,7 +829,7 @@ void OakIrcFrame::FindBufferMatch(int direction) {
 
     // Offer to extend a conversation search beyond locally retained history.
     bool can_fetch = buffer != nullptr && selected->server->state == ConnectionState::Connected &&
-            this->CanRequestHistory(*selected->server) && !buffer->history_loading &&
+            this->CanRequestHistory(*selected->server) && !buffer->history_request &&
             (direction < 0 ? !buffer->history_complete : !buffer->newer_history_complete);
     auto direction_name = direction < 0 ? "earlier" : "later";
     wxString fetch_prompt = "No " + wxString(direction_name) +
@@ -859,7 +853,7 @@ void OakIrcFrame::FindBufferMatch(int direction) {
         } else {
             this->RequestNewerHistory(*selected->server, selected->target);
         }
-        if (!buffer->history_loading) {
+        if (!buffer->history_request) {
             this->search_waiting_direction_ = 0;
             this->search_anchor_.reset();
         }

@@ -21,6 +21,10 @@ public:
 private:
     std::filesystem::path root_;
 
+    bool LoadAndCompact(
+            const std::filesystem::path &path,
+            const std::string &target,
+            std::vector<BufferMessage> &result) const;
     std::filesystem::path ConversationPath(
             const ServerConfig &server,
             const std::string &target) const;

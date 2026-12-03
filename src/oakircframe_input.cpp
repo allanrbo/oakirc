@@ -20,6 +20,20 @@ std::string EscapeTagValue(const std::string &value) {
     }
     return escaped;
 }
+
+bool IsSensitiveInput(const BufferTreeData *selected, const std::string &input) {
+    auto end = input.find(' ');
+    auto command = Lowercase(input.substr(0, end));
+    if (command == "/raw" || command == "/quote") {
+        return true;
+    }
+    if ((command == "/msg" || command == "/notice") && end != std::string::npos) {
+        auto start = input.find_first_not_of(' ', end);
+        return start != std::string::npos &&
+                IsNickServTarget(input.substr(start, input.find(' ', start) - start));
+    }
+    return selected != nullptr && IsNickServTarget(selected->target);
+}
 }  // namespace
 
 void OakIrcFrame::Join(Server &server, const std::string &channel) {
@@ -375,7 +389,8 @@ void OakIrcFrame::NavigateInputHistory(bool older) {
     }
     if (older) {
         if (history.position == history.entries.size()) {
-            history.draft = this->input_->GetValue().ToStdString(wxMBConvUTF8());
+            auto draft = this->input_->GetValue().ToStdString(wxMBConvUTF8());
+            history.draft = IsSensitiveInput(this->SelectedItem(), draft) ? "" : std::move(draft);
         }
         if (history.position > 0) {
             --history.position;
@@ -477,6 +492,8 @@ void OakIrcFrame::OnInput(wxCommandEvent &event) {
         return;
     }
     auto *history = &this->SelectedInputHistory();
+    auto selected = this->SelectedItem();
+    bool sensitive = IsSensitiveInput(selected, input);
     if (input[0] == '/') {
         if (input.find('\n') != std::string::npos || input.find('\r') != std::string::npos) {
             this->chat_output_->AppendText("Commands cannot contain line breaks.\n");
@@ -486,7 +503,6 @@ void OakIrcFrame::OnInput(wxCommandEvent &event) {
             return;
         }
     } else {
-        auto selected = this->SelectedItem();
         if (selected == nullptr) {
             return;
         }
@@ -507,16 +523,6 @@ void OakIrcFrame::OnInput(wxCommandEvent &event) {
     }
 
     // Keep arbitrary raw commands and NickServ secrets out of input history.
-    auto lowered = Lowercase(input);
-    auto command_end = lowered.find(' ');
-    auto command = lowered.substr(0, command_end);
-    bool sensitive = command == "/raw" || command == "/quote";
-    if (command == "/msg" && command_end != std::string::npos) {
-        auto target_start = lowered.find_first_not_of(' ', command_end);
-        auto target_end = lowered.find(' ', target_start);
-        sensitive = target_start != std::string::npos &&
-                lowered.substr(target_start, target_end - target_start) == "nickserv";
-    }
     if (!sensitive) {
         this->RecordInput(*history, input);
     } else {

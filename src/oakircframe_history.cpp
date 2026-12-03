@@ -12,74 +12,41 @@ std::string OakIrcFrame::HistoryReference(const Server &server, const BufferMess
     return this->session_.HistoryReference(server, message);
 }
 
-void OakIrcFrame::RequestLatestHistory(Server &server, const std::string &target) {
-    auto request = this->session_.PrepareLatestHistory(
-            server, target, std::chrono::steady_clock::now());
+void OakIrcFrame::SendHistoryRequest(
+        Server &server, const std::string &target, HistoryRequestResult request) {
     if (request.buffer_created) {
+        this->LoadLocalHistory(server, target, *request.buffer);
         this->AddBufferTreeItem(server, target, *request.buffer);
         this->tree_->Expand(server.tree_item);
     }
+    if (!request.line.empty() && this->SendLabeled(server, request.line)) {
+        request.buffer->history_request = std::move(request.pending);
+        request.state_changed = true;
+    }
     if (request.state_changed) {
         this->DisplaySelection();
-    }
-    if (request.line.has_value()) {
-        this->SendLabeled(server, *request.line);
     }
 }
 
-void OakIrcFrame::RequestCatchupHistory(
-        Server &server,
-        const std::string &target,
-        const std::string &reference) {
-    auto request = this->session_.PrepareCatchupHistory(
-            server, target, reference, std::chrono::steady_clock::now());
-    if (request.state_changed) {
-        this->DisplaySelection();
-    }
-    if (request.line.has_value()) {
-        this->SendLabeled(server, *request.line);
-    }
+void OakIrcFrame::RequestLatestHistory(Server &server, const std::string &target) {
+    this->SendHistoryRequest(server, target, this->session_.PrepareLatestHistory(
+            server, target, std::chrono::steady_clock::now()));
 }
 
 void OakIrcFrame::RequestHistorySince(
-        Server &server,
-        const std::string &target,
-        const std::string &timestamp) {
-    auto request = this->session_.PrepareHistorySince(
-            server, target, timestamp, std::chrono::steady_clock::now());
-    if (request.buffer_created) {
-        this->AddBufferTreeItem(server, target, *request.buffer);
-        this->tree_->Expand(server.tree_item);
-    }
-    if (request.state_changed) {
-        request.buffer->history_request_unread = !server.history_since.empty();
-        this->DisplaySelection();
-    }
-    if (request.line.has_value()) {
-        this->SendLabeled(server, *request.line);
-    }
+        Server &server, const std::string &target, const std::string &timestamp) {
+    this->SendHistoryRequest(server, target, this->session_.PrepareHistorySince(
+            server, target, timestamp, std::chrono::steady_clock::now()));
 }
 
 void OakIrcFrame::RequestOlderHistory(Server &server, const std::string &target) {
-    auto request = this->session_.PrepareOlderHistory(
-            server, target, std::chrono::steady_clock::now());
-    if (request.state_changed) {
-        this->DisplaySelection();
-    }
-    if (request.line.has_value()) {
-        this->SendLabeled(server, *request.line);
-    }
+    this->SendHistoryRequest(server, target, this->session_.PrepareOlderHistory(
+            server, target, std::chrono::steady_clock::now()));
 }
 
 void OakIrcFrame::RequestNewerHistory(Server &server, const std::string &target) {
-    auto request = this->session_.PrepareNewerHistory(
-            server, target, std::chrono::steady_clock::now());
-    if (request.state_changed) {
-        this->DisplaySelection();
-    }
-    if (request.line.has_value()) {
-        this->SendLabeled(server, *request.line);
-    }
+    this->SendHistoryRequest(server, target, this->session_.PrepareNewerHistory(
+            server, target, std::chrono::steady_clock::now()));
 }
 
 void OakIrcFrame::RequestHistoryTargets(Server &server, const std::string &upper_timestamp) {
@@ -229,21 +196,12 @@ void OakIrcFrame::MergeHistory(Server &server, HistoryBatch batch) {
     }
 
     // Complete the request and recalculate the buffer's read state.
-    buffer.history_loading = false;
-    buffer.request_deadline = std::chrono::steady_clock::time_point();
+    buffer.history_request.reset();
     if (batch.can_mark_complete && (batch.end || batch.messages.empty())) {
         buffer.history_complete = true;
     }
     if (batch.newer && (batch.end || batch.messages.empty())) {
         buffer.newer_history_complete = true;
-    }
-    std::string next_reference;
-    if (!batch.catchup_reference.empty()) {
-        if (batch.overlaps_catchup || missing_history) {
-            buffer.history_catchup_reference.clear();
-        } else {
-            next_reference = batch.oldest_reference;
-        }
     }
     this->RecalculateUnread(server, batch.target, buffer);
 
@@ -255,7 +213,10 @@ void OakIrcFrame::MergeHistory(Server &server, HistoryBatch batch) {
             server, batch.target, fetched_oldest_timestamp, fetched_newest_timestamp);
 
     // Continue catch-up until the local boundary or server retention limit.
-    if (!next_reference.empty()) {
-        this->RequestCatchupHistory(server, batch.target, next_reference);
+    if (!batch.catchup_reference.empty() && !batch.overlaps_catchup && !missing_history &&
+            !batch.oldest_reference.empty()) {
+        this->SendHistoryRequest(server, batch.target, this->session_.PrepareCatchupHistory(
+                server, batch.target, batch.oldest_reference, batch.catchup_reference,
+                std::chrono::steady_clock::now()));
     }
 }

@@ -145,7 +145,8 @@ bool OakIrcFrame::GetAuthenticationPassword(Server &server) {
     this->RequestUserAttention(wxUSER_ATTENTION_INFO);
     wxTextEntryDialog dialog(
             this,
-            "Password for IRC account " + wxString::FromUTF8(server.config.account),
+            "Password for IRC account " + wxString::FromUTF8(server.config.account) + " on " +
+                    wxString::FromUTF8(server.config.host) + ":" + std::to_string(server.config.port),
             "IRC Account Password",
             wxEmptyString,
             wxOK | wxCANCEL | wxTE_PASSWORD);
@@ -246,19 +247,10 @@ void OakIrcFrame::StartConnection(Server &server) {
     server.multiline_max_lines = 0;
     server.multiline_batches.clear();
 
-    // Clear per-buffer request state left by the previous connection.
-    for (auto &entry : server.buffers) {
-        entry.second.history_loading = false;
-        entry.second.history_request_prepend = false;
-        entry.second.history_request_initial = false;
-        entry.second.history_request_catchup = false;
-        entry.second.history_request_unread = false;
-        entry.second.history_catchup_reference.clear();
-    }
-
     // Reset registration and connection-health state before connecting.
     server.cap_ended = false;
     server.sasl_in_progress = false;
+    server.sasl_authenticated = false;
     server.sasl_password_available = server.password.GetSize() != 0;
     server.sasl_scram_available = server.sasl_password_available &&
             std::all_of(
@@ -341,9 +333,9 @@ void OakIrcFrame::ScheduleReconnect(Server &server) {
 }
 
 bool OakIrcFrame::Send(Server &server, const std::string &line) {
-    // Reject protocol overflow before handing the line to the transport worker.
-    if (line.size() > 510) {
-        this->Append(server, "", "IRC command exceeds the 512-byte protocol limit.");
+    // Enqueue exactly one IRC line within the protocol limit.
+    if (auto error = IrcLineError(line)) {
+        this->Append(server, "", error);
         return false;
     }
     if (!server.transport_connected) {
@@ -574,11 +566,11 @@ bool OakIrcFrame::SendMultilineMessage(
         lines.push_back(component_tags + " PRIVMSG " + target + " :" + component.first);
     }
     lines.push_back("BATCH -" + batch);
-    if (std::any_of(lines.begin(), lines.end(), [](const auto &line) {
-        return line.size() > 510;
-    })) {
-        this->Append(server, "", "IRC command exceeds the 512-byte protocol limit.");
-        return false;
+    for (auto &line : lines) {
+        if (auto error = IrcLineError(line)) {
+            this->Append(server, "", error);
+            return false;
+        }
     }
 
     // Enqueue the validated batch and echo only the fully accepted composition.
@@ -842,6 +834,9 @@ void OakIrcFrame::OnTransportEvent(wxThreadEvent &event) {
         result.lines = server.transport->TakeLines(result.generation);
         server.last_received = std::chrono::steady_clock::now();
         for (auto &line : result.lines) {
+            if (server.transport_generation != result.generation) {
+                break;
+            }
             this->TraceProtocol(server, true, line);
             this->HandleMessage(server, IrcMessage::Parse(line));
         }
@@ -908,15 +903,13 @@ void OakIrcFrame::OnHealthTimer(wxTimerEvent &event) {
             }
             typing_changed = typing_changed || typing.size() != old_size;
             auto &buffer = entry.second;
-            if (buffer.request_deadline.time_since_epoch().count() == 0 || now < buffer.request_deadline) {
-                continue;
-            }
-            buffer.request_deadline = std::chrono::steady_clock::time_point();
-            if (buffer.channel_state == ChannelState::Joining) {
+            if (buffer.channel_state == ChannelState::Joining && now >= buffer.join_deadline) {
+                buffer.join_deadline = {};
                 buffer.channel_state = ChannelState::Failed;
                 this->Append(*server, entry.first, "Join timed out.");
                 this->UpdateBufferLabel(*server, entry.first, buffer);
-            } else if (buffer.history_loading) {
+            }
+            if (buffer.history_request && now >= buffer.history_request->deadline) {
                 for (auto batch = server->history_batches.begin();
                         batch != server->history_batches.end();) {
                     if (IrcEquals(batch->second.target, entry.first, server->case_mapping)) {
@@ -926,8 +919,7 @@ void OakIrcFrame::OnHealthTimer(wxTimerEvent &event) {
                         ++batch;
                     }
                 }
-                buffer.history_loading = false;
-                buffer.history_catchup_reference.clear();
+                buffer.history_request.reset();
                 if (server->id == this->search_server_id_ &&
                         IrcEquals(entry.first, this->search_target_, server->case_mapping)) {
                     this->search_waiting_direction_ = 0;

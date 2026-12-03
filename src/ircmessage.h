@@ -47,6 +47,8 @@ struct BufferMessage {
     bool unread_replay = false;
     bool pending_echo = false;
     bool unconfirmed = false;
+
+    bool IsNickServCommand() const;
 };
 
 struct IrcTextSpan {
@@ -61,6 +63,8 @@ struct IrcTextSpan {
 };
 
 std::string FormatBufferMessage(const BufferMessage &message);
+const char *IrcLineError(const std::string &line);
+bool IsNickServTarget(const std::string &target);
 std::string RedactIrcLine(const std::string &line);
 std::vector<IrcTextSpan> ParseIrcFormatting(const std::string &text);
 std::vector<std::string> ExtractIrcLines(std::string &received);

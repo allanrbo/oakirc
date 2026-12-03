@@ -660,7 +660,7 @@ void OakIrcFrame::RenderBuffer(Server &server, const std::string &target, Buffer
             messages_by_id[message.message_id] = &message;
         }
     }
-    if (buffer.view_start == 0 && buffer.history_loading) {
+    if (buffer.view_start == 0 && buffer.history_request) {
         this->AppendStyledText("[Loading history...]\n", muted);
     } else if (buffer.view_start == 0 && buffer.history_complete) {
         this->AppendStyledText("[Beginning of available history]\n", muted);
@@ -924,7 +924,8 @@ void OakIrcFrame::OnLocalHistoryEvent(wxThreadEvent &thread_event) {
 
     // Merge retained records through the same identity index used for server history.
     for (auto &message : event.messages) {
-        if (this->ShouldIgnore(server, message) || this->HasMessage(server, message)) {
+        if (message.IsNickServCommand() ||
+                this->ShouldIgnore(server, message) || this->HasMessage(server, message)) {
             continue;
         }
         buffer->messages.push_back(std::move(message));
@@ -958,6 +959,11 @@ void OakIrcFrame::StoreLocalHistory(
 }
 
 void OakIrcFrame::Append(Server &server, BufferMessage message) {
+    // Service commands can contain credentials, including in replayed echoes.
+    if (message.IsNickServCommand()) {
+        return;
+    }
+
     // Replace an immediate local echo with the server-confirmed copy and metadata.
     if (IrcEquals(message.sender, server.config.nickname, server.case_mapping)) {
         auto buffer = this->FindBuffer(server, message.target);
@@ -971,10 +977,11 @@ void OakIrcFrame::Append(Server &server, BufferMessage message) {
                 this->session_.IndexMessage(server, *pending);
                 server.stored_message_bytes += this->session_.MessageStorageBytes(*pending);
                 this->StoreLocalHistory(server, *pending);
-                this->EnforceMessageLimit(server);
                 auto selected = this->SelectedItem();
-                if (selected != nullptr && selected->server == &server &&
-                        IrcEquals(selected->target, pending->target, server.case_mapping)) {
+                bool refresh = selected != nullptr && selected->server == &server &&
+                        IrcEquals(selected->target, pending->target, server.case_mapping);
+                this->EnforceMessageLimit(server);
+                if (refresh) {
                     this->DisplaySelection();
                 }
                 return;
@@ -1116,18 +1123,13 @@ void OakIrcFrame::Append(Server &server, const std::string &target, const wxStri
 
 void OakIrcFrame::SetChannelsOffline(Server &server) {
     for (auto &entry : server.buffers) {
+        entry.second.history_request.reset();
+        entry.second.join_deadline = {};
         if (entry.second.kind != BufferKind::Channel) {
             continue;
         }
         entry.second.channel_state = ChannelState::Offline;
         entry.second.people.clear();
-        entry.second.history_loading = false;
-        entry.second.history_request_prepend = false;
-        entry.second.history_request_initial = false;
-        entry.second.history_request_catchup = false;
-        entry.second.history_request_newer = false;
-        entry.second.history_request_unread = false;
-        entry.second.history_catchup_reference.clear();
         this->UpdateBufferLabel(server, entry.first, entry.second);
     }
     this->DisplaySelection();

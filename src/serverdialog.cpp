@@ -55,6 +55,13 @@ ServerDialog::ServerDialog(
     if (password_set) {
         this->password_->SetHint("Password stored");
     }
+    for (auto *field : {this->host_, this->port_, this->account_}) {
+        field->Bind(wxEVT_TEXT, [this](wxCommandEvent &event) {
+            this->registered_password_ = wxSecretValue();
+            this->password_->SetHint("");
+            event.Skip();
+        });
+    }
     fields->Add(this->password_, 1, wxEXPAND);
     sizer->Add(fields, 0, wxEXPAND | wxALL, 12);
 

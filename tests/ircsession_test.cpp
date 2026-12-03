@@ -200,9 +200,8 @@ bool TestHistoryRequest() {
     // Assert
     //
     return Check(request.buffer_created, "history did not create its destination buffer") &&
-           Check(request.state_changed, "history request state was not reported") &&
-           Check(request.buffer->history_loading, "history buffer was not marked as loading") &&
-           Check(request.buffer->history_request_initial, "initial history request was not marked") &&
+           Check(!request.buffer->history_request, "preparing a request marked it as sent") &&
+           Check(request.pending.kind == HistoryRequestKind::Initial, "wrong initial request kind") &&
            Check(
                    request.line == "CHATHISTORY LATEST #chat * 1000",
                    "history command was incorrect");
@@ -390,7 +389,7 @@ bool TestNewerHistoryRequest() {
     //
     return Check(request.line == "CHATHISTORY AFTER #chat msgid=message-42 1000",
                    "newer history command was incorrect") &&
-           Check(request.buffer->history_request_newer,
+           Check(request.pending.kind == HistoryRequestKind::Newer,
                    "newer history request state was not retained");
 }
 
