@@ -1,12 +1,8 @@
-# Security Policy
+# Reporting a vulnerability
 
-Please report suspected security vulnerabilities through the repository
-host's private security-advisory or vulnerability-reporting feature. Do not
-include credentials, private server information, or exploit details in a
-public issue.
+Use **Security > Report a vulnerability** on GitHub to contact the maintainers
+privately. If the option is unavailable, open an issue asking for a private
+contact method. Share technical details privately and omit credentials.
 
-If private reporting is unavailable, open a public issue containing only a
-request for a private contact channel.
-
-Security fixes are made on the current development branch. Reports about an
-older release may require confirmation against the newest release.
+Security fixes are made on the current development branch. Include the affected
+version or commit when reporting a problem.

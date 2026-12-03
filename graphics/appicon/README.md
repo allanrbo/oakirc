@@ -1,46 +1,30 @@
-Icon was drawn in Inkscape and exported manually in each resolution. Nothing seemed to beat the Inkscape renderer in terms of sharpness.
+# Application icons
 
+Edit [icon.svg](icon.svg) in Inkscape and export each PNG at its target size.
+Run the commands below from this directory.
 
-Windows ICO file
-================
+## Windows and Linux
 
-Run on Linux:
+Use ImageMagick on Linux to assemble the Windows icon and generate the XPM
+embedded in the client.
 
-    convert icon_256x256.png icon_128x128.png icon_96x96.png icon_64x64.png icon_48x48.png icon_32x32.png icon_16x16.png icon.ico
+```bash
+convert icon_{256x256,128x128,96x96,64x64,48x48,32x32,16x16}.png icon.ico
+convert icon_48x48.png appicon.xpm
+sed -i 's/^static char /static const char /' appicon.xpm
+```
 
+## macOS
 
-Linux XPM file
-==============
+Create the standard and Retina icon pairs, then build the ICNS file with
+`iconutil` on macOS.
 
-Run on Linux:
-
-    convert icon_48x48.png icon.xpm
-    sed -i 's/^static char /const static char/g' icon.xpm
-
-
-
-MacOS
-==============
-
-Run on MacOS:
-
-    mkdir icon.iconset
-
-    cp icon_16x16.png icon.iconset/icon_16x16.png
-    cp icon_32x32.png icon.iconset/icon_16x16@2x.png
-
-    cp icon_32x32.png icon.iconset/icon_32x32.png
-    cp icon_64x64.png icon.iconset/icon_32x32@2x.png
-
-    cp icon_128x128.png icon.iconset/icon_128x128.png
-    cp icon_256x256.png icon.iconset/icon_128x128@2x.png
-
-    cp icon_256x256.png icon.iconset/icon_256x256.png
-    cp icon_512x512.png icon.iconset/icon_256x256@2x.png
-
-    cp icon_512x512.png icon.iconset/icon_512x512.png
-    cp icon_1024x1024.png icon.iconset/icon_512x512@2x.png
-
-    iconutil --convert icns icon.iconset
-
-    rm -fr icon.iconset
+```sh
+mkdir -p icon.iconset
+for size in 16 32 128 256 512; do
+    retina=$((size * 2))
+    cp "icon_${size}x${size}.png" "icon.iconset/icon_${size}x${size}.png"
+    cp "icon_${retina}x${retina}.png" "icon.iconset/icon_${size}x${size}@2x.png"
+done
+iconutil --convert icns icon.iconset -o icon.icns
+```

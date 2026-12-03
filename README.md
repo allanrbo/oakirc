@@ -1,60 +1,53 @@
 # OakIRC
 
-A desktop IRC client written in C++ with wxWidgets. The client targets IRCv3 and
-Ergo, with offline channel history through IRCv3 `CHATHISTORY` as a core feature.
+OakIRC is a desktop IRC client for catching up on conversations after you
+reconnect. It retrieves channel and direct-message history from servers that
+support IRCv3 chat history, including Ergo.
 
-The client supports multiple saved servers, channel and direct-message buffers,
-reconnecting saved channels, paginated IRCv3 history, synchronized read markers,
-unread state, search, notifications, and optional bounded local history.
+![OakIRC showing the server list, a channel conversation, and the nick list](docs/screenshot.png)
 
-## Installation
+You can search conversations, sync read markers across clients, and keep a
+limited local message history.
 
-Release builds are provided as a Linux AppImage and Debian package, a macOS
-DMG, and a Windows ZIP. Download the package for your system together with
-`SHA256SUMS` from the release page.
+## Getting started
 
-On Linux, make the AppImage executable and run it directly:
+Open a successful build in the repository's **Actions** tab to download its
+artifacts. Linux builds provide an AppImage, Debian package, and tarball.
+The macOS DMG and Windows ZIP are unsigned. For source builds, see the
+[developer guide](README.DEVELOPER.md).
 
-    chmod +x oakirc-*-Linux-x86_64.AppImage
-    ./oakirc-*-Linux-x86_64.AppImage
+Run the Linux AppImage from the directory where you extracted it.
 
-Linux is covered by the complete automated test suite. macOS and Windows are
-built in CI; their native package verification is tracked in `TODO.md`.
+```sh
+chmod +x oakirc-*-Linux-x86_64.AppImage
+./oakirc-*-Linux-x86_64.AppImage
+```
 
-To build from source, see `README.DEVELOPER.md`.
+Choose **Server > Add Server** to save a connection. Once connected, enter
+`/join #channel` to join a channel or `/query nickname` to open a direct
+conversation. Use `/help` for the full command list.
 
-## Usage
+## Accounts and profiles
 
-Add a saved server from **Server > Add Server**, or use these commands in the
-message entry:
+TLS verifies the server certificate and hostname by default. OakIRC supports
+SASL login with SCRAM-SHA-256, PLAIN, or a TLS client certificate (EXTERNAL).
+Saved passwords go in the operating system keyring. Server profiles also
+support SOCKS5 and HTTP CONNECT proxies.
 
-    /connect host[:port]
-    /join #channel
-    /disconnect
+On Ergo, enable always-on for your account to receive direct messages while
+offline. You can do this when you choose **Register New Account** in the
+server dialog.
 
-TLS connections verify the server certificate and hostname by default.
-Certificate verification can be disabled per server for self-signed certificates.
-An optional IRC account can authenticate with SCRAM-SHA-256 or PLAIN, or with
-SASL EXTERNAL when a TLS client certificate is configured. Account passwords
-are stored in the operating system key store and are never written to the
-settings file. Server profiles can also connect through unauthenticated SOCKS5
-or HTTP CONNECT proxies.
+On Linux, the default profile is `~/.config/oakirc/oakirc.conf`, or
+`$XDG_CONFIG_HOME/oakirc/oakirc.conf` if set. To keep a separate identity,
+launch OakIRC with its own settings file.
 
-Ergo associates direct-message history with authenticated accounts. Connect
-over TLS without an account, edit the server, and choose **Register New
-Account...**. The dialog stores the new account for SASL and can enable Ergo's
-always-on setting for messages sent while the client is disconnected.
+```sh
+oakirc --config ~/.config/oakirc/work.conf
+```
 
-The default settings file follows the XDG convention on Linux and is stored
-at `~/.config/oakirc/oakirc.conf`. Run independent saved identities by
-passing explicit settings files:
+## Project
 
-    ./oakirc --config ~/.config/oakirc/work.conf
-    ./oakirc --config ~/.config/oakirc/test.conf
-
-## Security and license
-
-Please report security problems as described in `SECURITY.md`.
-
-OakIRC is distributed under the MIT License in `LICENSE`. Binary packages also
-include the licenses for the statically linked wxWidgets library.
+OakIRC is written in C++ with wxWidgets and distributed under the
+[MIT License](LICENSE). To report a vulnerability, see the
+[security policy](SECURITY.md).

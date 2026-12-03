@@ -1,27 +1,23 @@
-# Release TODO
+# Release checklist
 
 ## macOS
 
-- Bundle the Homebrew OpenSSL dylibs inside the application and repair their
-  install names. Verify the DMG with `otool -L` and launch it on a clean Mac
-  without Homebrew.
-- Choose the permanent reverse-DNS application identifier and apply it to the
-  bundle and Linux AppStream metadata. Install the validated metadata as
-  `oakirc.appdata.xml` so the AppImage tooling also discovers it.
-- Verify all license files are present in the mounted DMG.
-- Sign and notarize the application and DMG, then test Gatekeeper behavior on
-  a second Mac.
+- Bundle the OpenSSL libraries and update their install names. Check the DMG
+  with `otool -L` and launch the app on a Mac without Homebrew.
+- Verify the mounted DMG includes all required license notices.
+- Sign and notarize the app and DMG. Test Gatekeeper on a second Mac.
 
 ## Windows
 
-- Install and run the ZIP on a clean Windows machine without MSYS2. Verify TLS,
-  OS keyring storage, desktop identity, icons, and uninstall/manual cleanup.
-- Audit the statically linked OpenSSL contents and include every required
-  license notice in the ZIP.
-- Sign the executable, then test the ZIP's SmartScreen behavior on a second
-  Windows machine.
+- Test the ZIP on a clean Windows installation without MSYS2. Check TLS,
+  keyring access, application identity, icons, and manual removal.
+- Verify the license notices for the statically linked OpenSSL components.
+- Sign the executable and check SmartScreen on a second machine.
 
-## Publishing
+## Project metadata
 
-- Add the permanent project homepage and source-repository URLs to the README
-  and AppStream metadata after the public repository exists.
+- Set a permanent reverse-DNS identifier in the macOS bundle and Linux
+  AppStream metadata. Install the validated metadata as `oakirc.appdata.xml`
+  for AppImage discovery.
+- Add the project homepage and repository links to the README and AppStream
+  metadata when the public URLs are available.
