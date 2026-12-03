@@ -137,6 +137,8 @@ history_since=2026-07-13T09:00:00.000Z
 """)
     screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     screenshot.close()
+    transcript_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    transcript_screenshot.close()
     unread_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     unread_screenshot.close()
     unread_crop = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
@@ -173,8 +175,15 @@ history_since=2026-07-13T09:00:00.000Z
         )
         time.sleep(1)
         subprocess.run(["import", "-window", window, screenshot.name], check=True)
+        subprocess.run(
+            ["convert", screenshot.name, "-resize", "300%", "-colorspace", "Gray", transcript_screenshot.name],
+            check=True,
+        )
         transcript = subprocess.run(
-            ["tesseract", screenshot.name, "stdout"], capture_output=True, text=True, check=True
+            ["tesseract", transcript_screenshot.name, "stdout"],
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout
     finally:
         client.terminate()
@@ -184,6 +193,7 @@ history_since=2026-07-13T09:00:00.000Z
         os.unlink(config.name)
         os.unlink(state_path)
         os.unlink(screenshot.name)
+        os.unlink(transcript_screenshot.name)
         os.unlink(unread_screenshot.name)
         os.unlink(unread_crop.name)
 

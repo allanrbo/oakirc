@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>oakirc.desktop</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>OakIRC</name>
+  <summary>IRCv3 desktop client</summary>
+  <description>
+    <p>
+      OakIRC is a native desktop IRC client with multiple saved servers,
+      IRCv3 history, synchronized read markers, search, notifications, and
+      optional local history.
+    </p>
+  </description>
+  <launchable type="desktop-id">oakirc.desktop</launchable>
+  <provides>
+    <binary>oakirc</binary>
+  </provides>
+  <categories>
+    <category>Network</category>
+    <category>Chat</category>
+  </categories>
+</component>

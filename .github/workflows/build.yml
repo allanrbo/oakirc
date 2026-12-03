@@ -4,16 +4,26 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   linux:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake libgtk-3-dev libnotify-dev \
-            libsecret-1-dev libssl-dev imagemagick tesseract-ocr xdotool x11-utils xvfb
+            libsecret-1-dev libssl-dev imagemagick tesseract-ocr xdotool x11-utils xvfb \
+            appstream desktop-file-utils fakeroot libfuse2
+      - name: Validate desktop metadata
+        run: |
+          desktop-file-validate oakirc.desktop
+          appstreamcli validate \
+            --override=cid-desktopapp-is-not-rdns=info,url-homepage-missing=info \
+            oakirc.metainfo.xml
       - name: Configure
         run: cmake -S . -B build-linux -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -23,22 +33,49 @@ jobs:
       - name: Download pinned Ergo
         run: |
           curl -fL -o /tmp/ergo.tar.gz \
-            https://github.com/ergochat/ergo/releases/download/v2.18.0/ergo-2.18.0-linux-x86_64.tar.gz
-          echo 'cbd888d9f89224eced6af76dae4b729eaa41ea04afd2e85fe9be8169a790a1da  /tmp/ergo.tar.gz' \
+            https://github.com/ergochat/ergo/releases/download/v2.19.1/ergo-2.19.1-linux-x86_64.tar.gz
+          echo 'c275f2de8e8eb074c38707136392290172400b5b78616cb9f660351527924b47  /tmp/ergo.tar.gz' \
             | sha256sum --check
           tar -xzf /tmp/ergo.tar.gz -C /tmp
       - name: Test against Ergo
         run: >-
           xvfb-run -a --server-args="-screen 0 1280x800x24 -nolisten tcp"
           python3 tests/ergo_integration_test.py build-linux/project-build/oakirc
-          /tmp/ergo-2.18.0-linux-x86_64
-      - name: Package
-        run: cpack --config build-linux/project-build/CPackConfig.cmake -D CPACK_GENERATOR=TGZ
+          /tmp/ergo-2.19.1-linux-x86_64
+      - name: Package Linux archives
+        run: |
+          cpack --config build-linux/project-build/CPackConfig.cmake -D CPACK_GENERATOR=DEB
+          fakeroot cpack --config build-linux/project-build/CPackConfig.cmake -D CPACK_GENERATOR=TGZ
+          ./make-appimage.sh
+      - name: Test packaged application identity
+        run: >-
+          xvfb-run -a --server-args="-screen 0 1280x800x24 -nolisten tcp"
+          python3 tests/application_identity_integration_test.py
+          oakirc-*-Linux-x86_64.AppImage
+      - name: Test packaged application TLS
+        run: >-
+          xvfb-run -a --server-args="-screen 0 1280x800x24 -nolisten tcp"
+          python3 tests/tls_integration_test.py
+          oakirc-*-Linux-x86_64.AppImage
+      - name: Create checksums
+        run: >-
+          sha256sum build-linux/project-build/oakirc-*.deb
+          build-linux/project-build/oakirc-*.tar.gz
+          oakirc-*.AppImage > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: oakirc-linux
+          path: |
+            build-linux/project-build/oakirc-*.deb
+            build-linux/project-build/oakirc-*.tar.gz
+            oakirc-*.AppImage
+            SHA256SUMS
+          if-no-files-found: error
 
   security:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -63,7 +100,7 @@ jobs:
   macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install dependencies
         run: brew install cmake openssl@3
       - name: Configure
@@ -74,6 +111,11 @@ jobs:
         run: cmake --build build-macos --parallel 8
       - name: Package
         run: cpack --config build-macos/project-build/CPackConfig.cmake -D CPACK_GENERATOR=DragNDrop
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: oakirc-macos-unsigned
+          path: build-macos/project-build/oakirc-*.dmg
+          if-no-files-found: error
 
   windows:
     runs-on: windows-2025
@@ -81,8 +123,8 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
-      - uses: msys2/setup-msys2@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 # v2
         with:
           msystem: MINGW64
           update: true
@@ -97,3 +139,8 @@ jobs:
         run: cmake --build build-windows --parallel 8
       - name: Package
         run: cpack --config build-windows/project-build/CPackConfig.cmake -D CPACK_GENERATOR=ZIP
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: oakirc-windows-unsigned
+          path: build-windows/project-build/oakirc-*.zip
+          if-no-files-found: error

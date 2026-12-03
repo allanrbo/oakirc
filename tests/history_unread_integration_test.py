@@ -68,7 +68,16 @@ def wait_for_window(title):
 
 def capture_tree(window, screenshot, crop):
     subprocess.run(["import", "-window", window, screenshot], check=True)
-    subprocess.run(["convert", screenshot, "-crop", "230x150+0+20", crop], check=True)
+    subprocess.run(
+        [
+            "convert", screenshot,
+            "-crop", "230x150+0+20",
+            "-resize", "300%",
+            "-colorspace", "Gray",
+            crop,
+        ],
+        check=True,
+    )
     return subprocess.run(
         ["tesseract", crop, "stdout", "--psm", "6"],
         capture_output=True,

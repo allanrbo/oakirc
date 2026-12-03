@@ -6,7 +6,7 @@ option(SUPERBUILD "Build dependencies first, then this project" ON)
 option(ENABLE_SANITIZERS "Build project targets with address and undefined behavior sanitizers" OFF)
 option(ENABLE_FUZZING "Build the Clang libFuzzer protocol target" OFF)
 
-set(WX_VERSION 3.2.8)
+set(WX_VERSION 3.2.11)
 set(WX_PREFIX "${CMAKE_BINARY_DIR}/wx-install")
 
 if(SUPERBUILD)
@@ -28,7 +28,7 @@ if(SUPERBUILD)
     # Build a small static wxWidgets tailored to the client.
     ExternalProject_Add(wx
         URL https://github.com/wxWidgets/wxWidgets/releases/download/v${WX_VERSION}/wxWidgets-${WX_VERSION}.tar.bz2
-        URL_HASH SHA256=c74784904109d7229e6894c85cfa068f1106a4a07c144afd78af41f373ee0fe6
+        URL_HASH SHA256=6a129015bce2e914e4bf61ec4411854ad962801d47e92f2eb8340adb6a90af08
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         CMAKE_ARGS
             -DwxBUILD_SHARED=OFF
@@ -110,6 +110,10 @@ if(MSVC)
     add_compile_options(/W4 /permissive- /wd4100)
 else()
     add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
+endif()
+if(UNIX AND NOT APPLE AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    add_compile_options(-fstack-protector-strong -D_FORTIFY_SOURCE=2)
+    add_link_options(-Wl,-z,relro,-z,now)
 endif()
 if(ENABLE_SANITIZERS AND NOT MSVC)
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
@@ -443,12 +447,23 @@ if(NOT APPLE)
     install(TARGETS oakirc RUNTIME DESTINATION bin)
 endif()
 
+# Install application and statically linked wxWidgets license documents.
+install(FILES LICENSE README.md DESTINATION share/doc/oakirc)
+install(FILES
+    licenses/wxWindows-Library-Licence-3.1.txt
+    licenses/LGPL-2.0.txt
+    licenses/NanoSVG.txt
+    DESTINATION share/doc/oakirc/licenses
+)
+
 # Install Linux desktop integration and Debian package metadata.
 if(UNIX AND NOT APPLE)
     set(CPACK_PACKAGE_FILE_NAME "${CMAKE_PROJECT_NAME}-${PROJECT_VERSION}-Linux-${CMAKE_SYSTEM_PROCESSOR}")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
     set(CPACK_DEBIAN_ARCHITECTURE ${CMAKE_SYSTEM_PROCESSOR})
+    set(CPACK_DEBIAN_PACKAGE_SECTION net)
     install(FILES oakirc.desktop DESTINATION share/applications)
+    install(FILES oakirc.metainfo.xml DESTINATION share/metainfo)
     install(FILES graphics/appicon/icon_256x256.png
         DESTINATION share/icons/hicolor/256x256/apps
         RENAME oakirc.png
@@ -462,6 +477,11 @@ set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(CPACK_PACKAGE_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
 set(CPACK_PACKAGE_VERSION_MINOR ${PROJECT_VERSION_MINOR})
 set(CPACK_PACKAGE_VERSION_PATCH ${PROJECT_VERSION_PATCH})
+set(CPACK_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE
+    GROUP_READ GROUP_EXECUTE
+    WORLD_READ WORLD_EXECUTE
+)
 set(CPACK_RESOURCE_FILE_README "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
     set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")

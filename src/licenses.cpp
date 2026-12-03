@@ -32,5 +32,7 @@ const char *kLicensesText =
         "https://www.wxwidgets.org/\n"
         "\n"
         "This product includes the wxWidgets library, distributed under the\n"
-        "wxWindows Library Licence 3.1. See the wxWidgets documentation for the\n"
-        "full licence text.\n";
+        "wxWindows Library Licence 3.1. Complete licence texts are included in\n"
+        "the licenses directory of each binary package.\n"
+        "\n"
+        "OakIRC also includes NanoSVG by Mikko Mononen under the zlib license.\n";

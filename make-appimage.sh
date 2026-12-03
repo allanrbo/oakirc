@@ -114,6 +114,7 @@ DESTDIR="${appdir}" cmake --install "${build_dir}" --prefix /usr
 
 desktop_path="${appdir}/usr/share/applications/oakirc.desktop"
 icon_path="${appdir}/usr/share/icons/hicolor/256x256/apps/oakirc.png"
+metainfo_path="${appdir}/usr/share/metainfo/oakirc.metainfo.xml"
 
 # Verify the desktop integration files before invoking linuxdeploy.
 if [ ! -f "${desktop_path}" ]; then
@@ -123,6 +124,11 @@ fi
 
 if [ ! -f "${icon_path}" ]; then
     echo "Missing icon file: ${icon_path}" >&2
+    exit 1
+fi
+
+if [ ! -f "${metainfo_path}" ]; then
+    echo "Missing AppStream metadata: ${metainfo_path}" >&2
     exit 1
 fi
 

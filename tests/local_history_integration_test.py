@@ -180,8 +180,12 @@ def main():
     disabled_client, disabled_window = launch_client(sys.argv[1], str(disabled_config), environment)
     try:
         disabled_transcript = capture_channel(disabled_window, str(disabled_screenshot))
-        subprocess.run(["xdotool", "key", "alt+e", "End", "Return"], check=True)
+        subprocess.run(["xdotool", "windowfocus", disabled_window], check=True)
+        subprocess.run(["xdotool", "key", "alt+e"], check=True)
+        time.sleep(0.2)
+        subprocess.run(["xdotool", "key", "End", "Return"], check=True)
         preferences_window = wait_for_window("Preferences")
+        time.sleep(1)
         subprocess.run(
             ["import", "-window", preferences_window, str(preferences_screenshot)], check=True
         )

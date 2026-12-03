@@ -6,4 +6,4 @@ Icon=oakirc
 Exec=oakirc
 Terminal=false
 StartupWMClass=OakIRC
-Categories=Utility;
+Categories=Network;Chat;

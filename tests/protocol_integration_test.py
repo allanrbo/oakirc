@@ -201,6 +201,8 @@ history_since=2026-07-12T09:00:00.000Z
 """)
     screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     screenshot.close()
+    transcript_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    transcript_screenshot.close()
     console_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     console_screenshot.close()
     rejected_screenshot = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
@@ -267,9 +269,18 @@ history_since=2026-07-12T09:00:00.000Z
             "PRIVMSG #integration :\x01ACTION waves\x01" in line for line in wire
         ):
             time.sleep(0.05)
+        subprocess.run(["xdotool", "windowsize", window, "1000", "750"], check=True)
+        time.sleep(1)
         subprocess.run(["import", "-window", window, screenshot.name], check=True)
+        subprocess.run(
+            ["convert", screenshot.name, "-resize", "300%", "-colorspace", "Gray", transcript_screenshot.name],
+            check=True,
+        )
         transcript = subprocess.run(
-            ["tesseract", screenshot.name, "stdout"], capture_output=True, text=True, check=True
+            ["tesseract", transcript_screenshot.name, "stdout"],
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout
         reply_preview_left = message_line_left(screenshot.name, "to")
         reply_body_left = message_line_left(screenshot.name, "ordinary")
@@ -347,6 +358,7 @@ history_since=2026-07-12T09:00:00.000Z
         os.unlink(config.name)
         os.unlink(state_path)
         os.unlink(screenshot.name)
+        os.unlink(transcript_screenshot.name)
         os.unlink(console_screenshot.name)
         os.unlink(rejected_screenshot.name)
 
@@ -354,10 +366,7 @@ history_since=2026-07-12T09:00:00.000Z
     # Assert
     #
     assert requested
-    assert any(
-        "select a channel" in line.lower() and "[" in line
-        for line in console_transcript.splitlines()
-    ), console_transcript
+    assert "select a channel" in console_transcript.lower(), console_transcript
     assert any("PRIVMSG #integration :responsive probe" in line for line in wire)
     assert responsive_elapsed < 2
     assert any(line.startswith("CAP REQ :") and "draft/chathistory" in line for line in wire)

@@ -7,7 +7,7 @@ You need CMake plus GTK 3 on Linux, the Xcode command line tools on macOS, or Mi
 
 ```
 # Linux (Debian/Ubuntu):
-sudo apt install build-essential libgtk-3-dev libnotify-dev libsecret-1-dev libssl-dev cmake imagemagick tesseract-ocr xdotool xvfb
+sudo apt install build-essential libgtk-3-dev libnotify-dev libsecret-1-dev libssl-dev cmake imagemagick tesseract-ocr xdotool x11-utils xvfb desktop-file-utils appstream
 
 # macOS
 xcode-select --install
@@ -54,7 +54,10 @@ cmake --build build-macos --parallel 8
 cpack --config build-macos/project-build/CPackConfig.cmake -D CPACK_GENERATOR=DragNDrop
 ```
 
-The first build downloads and builds wxWidgets 3.2.8, installing it under the platform build directory, for example `build-windows/wx-install`. Subsequent builds reuse it.
+The first build downloads and builds wxWidgets 3.2.11, installing it under the platform build directory, for example `build-windows/wx-install`. Subsequent builds reuse it.
+
+Official Linux AppImages are built on Ubuntu 22.04 so their glibc and libstdc++
+requirements remain compatible with newer distributions.
 
 Set `-DCMAKE_BUILD_TYPE=Debug` during the initial configure (with your per-OS build directory) if you prefer a debug wxWidgets build; the cached libraries match whatever configuration you build first.
 
@@ -81,9 +84,9 @@ Download and run Ergo from `/tmp`:
 
 ```
 cd /tmp
-curl -OJL https://github.com/ergochat/ergo/releases/download/v2.18.0/ergo-2.18.0-linux-x86_64.tar.gz
-tar -xzf ergo-2.18.0-linux-x86_64.tar.gz
-cd ergo-2.18.0-linux-x86_64
+curl -OJL https://github.com/ergochat/ergo/releases/download/v2.19.1/ergo-2.19.1-linux-x86_64.tar.gz
+tar -xzf ergo-2.19.1-linux-x86_64.tar.gz
+cd ergo-2.19.1-linux-x86_64
 cp default.yaml ircd.yaml
 ./ergo mkcerts
 ./ergo run

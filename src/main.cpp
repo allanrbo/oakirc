@@ -7,10 +7,6 @@
 
 #include <openssl/evp.h>
 
-#if defined(__WXGTK__)
-#include <gdk/gdk.h>
-#endif
-
 #include <iomanip>
 #include <sstream>
 
@@ -51,11 +47,9 @@ public:
             return false;
         }
 
-#if defined(__WXGTK__)
-        // Keep the desktop-file identity stable even when an AppImage filename changes.
-        g_set_prgname("oakirc");
-        gdk_set_program_class("OakIRC");
-#endif
+        // Keep native application identity stable when a packaged executable is renamed.
+        this->SetAppName("oakirc");
+        this->SetAppDisplayName("OakIRC");
 
         // Resolve either the requested config file or the XDG default.
         wxStandardPaths::Get().SetFileLayout(wxStandardPaths::FileLayout_XDG);
